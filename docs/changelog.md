@@ -6,6 +6,11 @@ description: What shipped in each voicetest release. User-facing changes, in rev
 
 User-facing changes by release. For the full commit log, see the [GitHub releases](https://github.com/voicetestdev/voicetest/releases).
 
+## Unreleased
+
+- **Conversation nodes only move to transitions the model was offered.** If the model names a node that isn't one of the current node's transitions, global nodes or go-back targets, the conversation stays on the current node and a warning is logged. Previously it moved to any node in the graph, and could also take an equation transition whose condition was false.
+- Global nodes whose IDs contain uppercase letters can now be entered from conversation nodes.
+
 ## v0.58 — Parallel runs in the UI
 
 - **Choose how many tests run at once from the Tests tab.** The **Parallel** selector next to **Run All** sets concurrency (1, 2, 4, 8 or 16) for Run All, Run Selected and Re-run, and is remembered per agent in your browser. While a parallel run is in progress the Runs tab shows how many tests are running at a time. See [Features: Parallel test execution](features.md#parallel-test-execution).

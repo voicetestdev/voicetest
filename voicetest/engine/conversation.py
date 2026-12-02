@@ -282,9 +282,24 @@ class ConversationEngine:
         # Global-node entries and go-back targets aren't in `node.transitions`
         # — they're synthesized into `available_transitions` for the LLM only.
         # If the LLM picked one, fire it directly.
-        target = transition_result.transition_to.strip().lower()
-        if target and target != "none" and target in self.graph.nodes:
-            await self._apply_transition(result, target)
+        pick = transition_result.transition_to.strip().lower()
+        if not pick or pick == "none":
+            return result
+        llm_targets = {
+            t.target.lower(): t.target
+            for t in available_transitions
+            if t.condition_type == "llm_prompt" and t.target in self.graph.nodes
+        }
+        target = llm_targets.get(pick)
+        if target is None:
+            logger.warning(
+                "LLM picked transition target %r from node %s, which was not offered; "
+                "staying on the current node",
+                transition_result.transition_to,
+                node.id,
+            )
+            return result
+        await self._apply_transition(result, target)
         return result
 
     async def _generate_response(
