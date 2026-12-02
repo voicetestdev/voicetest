@@ -9,6 +9,8 @@ User-facing changes by release. For the full commit log, see the [GitHub release
 ## Unreleased
 
 - **The storage database URL is now read from `VOICETEST_DATABASE_URL` instead of `DATABASE_URL`.** voicetest no longer picks up a `DATABASE_URL` set by another app in the same environment and runs its migrations against that database. If you store data in PostgreSQL, rename the variable before upgrading, or voicetest will fall back to the local DuckDB file. See [Configuration](configuration.md#environment-variables).
+- **Conversation nodes only move to transitions the model was offered.** If the model names a node that isn't one of the current node's transitions, global nodes or go-back targets, the conversation stays on the current node and a warning is logged. Previously it moved to any node in the graph, and could also take an equation transition whose condition was false.
+- Global nodes whose IDs contain uppercase letters can now be entered from conversation nodes.
 
 ## v0.58 — Parallel runs in the UI
 

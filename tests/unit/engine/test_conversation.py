@@ -2420,3 +2420,125 @@ class TestGlobalNodeConversation:
             await engine.advance()
             assert engine.originator_stack == []
             assert engine.current_node == "greeting"
+
+
+def _transition_then_respond(pick: str):
+    call_count = 0
+
+    async def mock_call_llm(model, signature, **kwargs):
+        nonlocal call_count
+        call_count += 1
+
+        class Pick:
+            objectives_complete = True
+            transition_to = pick
+            reasoning = ""
+
+        class ResponseResult:
+            response = "OK!"
+
+        return Pick() if call_count == 1 else ResponseResult()
+
+    return mock_call_llm
+
+
+class TestConversationTransitionFallbackValidation:
+    """The conversation-node fallback only fires LLM picks that were offered (#53)."""
+
+    @pytest.mark.asyncio
+    async def test_unoffered_graph_node_is_not_entered(self, graph_with_global_node, caplog):
+        engine = ConversationEngine(graph_with_global_node, model="openai/gpt-4o-mini")
+
+        with (
+            patch(
+                "voicetest.engine.conversation.call_llm",
+                side_effect=_transition_then_respond("confirm"),
+            ),
+            caplog.at_level(logging.WARNING, logger="voicetest.engine.conversation"),
+        ):
+            await engine.add_user_message("Pepperoni please")
+            await engine.advance()
+
+        assert engine.current_node == "greeting"
+        assert engine.nodes_visited == ["greeting"]
+        assert "'confirm'" in caplog.text
+        assert "not offered" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_failed_equation_target_is_not_entered_via_llm_pick(self):
+        graph = AgentGraph(
+            nodes={
+                "talk": AgentNode(
+                    id="talk",
+                    state_prompt="Ask the caller something.",
+                    transitions=[
+                        Transition(
+                            target_node_id="vip_branch",
+                            condition=TransitionCondition(
+                                type="equation",
+                                value="tier == vip",
+                                equations=[EquationClause(left="tier", operator="==", right="vip")],
+                            ),
+                        ),
+                        Transition(
+                            target_node_id="llm_branch",
+                            condition=TransitionCondition(
+                                type="llm_prompt", value="User asked about billing"
+                            ),
+                        ),
+                    ],
+                    node_type=NodeType.CONVERSATION,
+                ),
+                "vip_branch": AgentNode(
+                    id="vip_branch", state_prompt="vip", node_type=NodeType.CONVERSATION
+                ),
+                "llm_branch": AgentNode(
+                    id="llm_branch", state_prompt="billing", node_type=NodeType.CONVERSATION
+                ),
+            },
+            entry_node_id="talk",
+            source_type="retell",
+        )
+        engine = ConversationEngine(
+            graph, model="openai/gpt-4o-mini", dynamic_variables={"tier": "basic"}
+        )
+
+        with patch(
+            "voicetest.engine.conversation.call_llm",
+            side_effect=_transition_then_respond("vip_branch"),
+        ):
+            await engine.add_user_message("hi")
+            await engine.advance()
+
+        assert engine.current_node == "talk"
+
+    @pytest.mark.asyncio
+    async def test_global_node_with_mixed_case_id_is_entered(self):
+        graph = AgentGraph(
+            nodes={
+                "greeting": AgentNode(
+                    id="greeting",
+                    state_prompt="Greet the caller.",
+                    node_type=NodeType.CONVERSATION,
+                ),
+                "Cancel_Request": AgentNode(
+                    id="Cancel_Request",
+                    state_prompt="Confirm cancellation.",
+                    global_node_setting=GlobalNodeSetting(condition="Caller wants to cancel"),
+                    node_type=NodeType.CONVERSATION,
+                ),
+            },
+            entry_node_id="greeting",
+            source_type="retell",
+        )
+        engine = ConversationEngine(graph, model="openai/gpt-4o-mini")
+
+        with patch(
+            "voicetest.engine.conversation.call_llm",
+            side_effect=_transition_then_respond("Cancel_Request"),
+        ):
+            await engine.add_user_message("Cancel my order")
+            await engine.advance()
+
+        assert engine.current_node == "Cancel_Request"
+        assert engine.originator_stack == ["greeting"]
