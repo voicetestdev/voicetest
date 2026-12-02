@@ -6,6 +6,10 @@ description: What shipped in each voicetest release. User-facing changes, in rev
 
 User-facing changes by release. For the full commit log, see the [GitHub releases](https://github.com/voicetestdev/voicetest/releases).
 
+## Unreleased
+
+- **The storage database URL is now read from `VOICETEST_DATABASE_URL` instead of `DATABASE_URL`.** voicetest no longer picks up a `DATABASE_URL` set by another app in the same environment and runs its migrations against that database. If you store data in PostgreSQL, rename the variable before upgrading, or voicetest will fall back to the local DuckDB file. See [Configuration](configuration.md#environment-variables).
+
 ## v0.58 — Parallel runs in the UI
 
 - **Choose how many tests run at once from the Tests tab.** The **Parallel** selector next to **Run All** sets concurrency (1, 2, 4, 8 or 16) for Run All, Run Selected and Re-run, and is remembered per agent in your browser. While a parallel run is in progress the Runs tab shows how many tests are running at a time. See [Features: Parallel test execution](features.md#parallel-test-execution).
