@@ -105,14 +105,14 @@ class TestSessionScopeByBackend:
         assert not _is_postgres_url("")
 
     def test_duckdb_sessions_are_singleton(self, fresh_container):
-        """DuckDB (no DATABASE_URL) uses singleton sessions."""
+        """DuckDB (no VOICETEST_DATABASE_URL) uses singleton sessions."""
         session1 = fresh_container.resolve(Session)
         session2 = fresh_container.resolve(Session)
         assert session1 is session2
 
     def test_postgres_sessions_are_transient(self, tmp_path, monkeypatch):
-        """PostgreSQL DATABASE_URL produces transient (non-shared) sessions."""
-        monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost/testdb")
+        """PostgreSQL VOICETEST_DATABASE_URL produces transient (non-shared) sessions."""
+        monkeypatch.setenv("VOICETEST_DATABASE_URL", "postgresql://user:pass@localhost/testdb")
 
         # Keep mock active through resolution — engine factory is lazy.
         with patch("voicetest.container.create_db_engine") as mock_engine_fn:
@@ -128,7 +128,7 @@ class TestSessionScopeByBackend:
 
     def test_postgres_repos_get_independent_sessions(self, tmp_path, monkeypatch):
         """With PostgreSQL, each repository gets its own session."""
-        monkeypatch.setenv("DATABASE_URL", "postgresql://user:pass@localhost/testdb")
+        monkeypatch.setenv("VOICETEST_DATABASE_URL", "postgresql://user:pass@localhost/testdb")
 
         with patch("voicetest.container.create_db_engine") as mock_engine_fn:
             sqlite_engine = sa_create_engine("sqlite:///:memory:")

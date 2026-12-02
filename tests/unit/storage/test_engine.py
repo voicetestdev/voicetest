@@ -105,9 +105,9 @@ class TestCreateDbEngine:
 
     def test_engine_from_database_url_env(self, tmp_path, monkeypatch):
         db_path = tmp_path / "env.duckdb"
-        monkeypatch.setenv("DATABASE_URL", f"duckdb:///{db_path}")
+        monkeypatch.setenv("VOICETEST_DATABASE_URL", f"duckdb:///{db_path}")
 
-        engine = create_db_engine(os.environ.get("DATABASE_URL"))
+        engine = create_db_engine(os.environ.get("VOICETEST_DATABASE_URL"))
 
         assert engine is not None
         assert db_path.exists()

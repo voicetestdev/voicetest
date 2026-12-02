@@ -94,7 +94,7 @@ def create_container() -> punq.Container:
     """Create and configure the DI container."""
     container = punq.Container()
 
-    db_url = os.environ.get("DATABASE_URL")
+    db_url = os.environ.get("VOICETEST_DATABASE_URL")
 
     container.register(
         Engine,
