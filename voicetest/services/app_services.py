@@ -14,12 +14,17 @@ from voicetest.services.decompose import DecomposeService
 from voicetest.services.diagnosis import DiagnosisService
 from voicetest.services.discovery import DiscoveryService
 from voicetest.services.evaluation import EvaluationService
+from voicetest.services.findings import FindingService
+from voicetest.services.fix_loop_runner import FixLoopRunner
+from voicetest.services.fix_loops import FixLoopService
+from voicetest.services.guidelines import GuidelineService
 from voicetest.services.platforms import PlatformService
 from voicetest.services.runs import RunService
 from voicetest.services.settings import SettingsService
 from voicetest.services.snippets import SnippetService
 from voicetest.services.testing import TestCaseService
 from voicetest.services.testing import TestExecutionService
+from voicetest.services.versions import AgentVersionService
 
 
 @dataclass(frozen=True)
@@ -31,12 +36,17 @@ class AppServices:
     diagnosis: DiagnosisService
     discovery: DiscoveryService
     eval: EvaluationService
+    findings: FindingService
+    fix_loops: FixLoopService
+    fix_loop_runner: FixLoopRunner
+    guidelines: GuidelineService
     platforms: PlatformService
     runs: RunService
     settings: SettingsService
     snippets: SnippetService
     test_cases: TestCaseService
     test_execution: TestExecutionService
+    versions: AgentVersionService
 
 
 def build_app_services(container: punq.Container) -> AppServices:
@@ -47,10 +57,15 @@ def build_app_services(container: punq.Container) -> AppServices:
         diagnosis=container.resolve(DiagnosisService),
         discovery=container.resolve(DiscoveryService),
         eval=container.resolve(EvaluationService),
+        findings=container.resolve(FindingService),
+        fix_loops=container.resolve(FixLoopService),
+        fix_loop_runner=container.resolve(FixLoopRunner),
+        guidelines=container.resolve(GuidelineService),
         platforms=container.resolve(PlatformService),
         runs=container.resolve(RunService),
         settings=container.resolve(SettingsService),
         snippets=container.resolve(SnippetService),
         test_cases=container.resolve(TestCaseService),
         test_execution=container.resolve(TestExecutionService),
+        versions=container.resolve(AgentVersionService),
     )

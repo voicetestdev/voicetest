@@ -53,13 +53,20 @@ REST_SURFACED = {
     "AgentService.list_agents",
     "AgentService.get_agent",
     "AgentService.create_agent",
+    "AgentService.create_agent_from_graph",
     "AgentService.update_agent",
     "AgentService.delete_agent",
     "AgentService.import_agent",
     "AgentService.export_agent",
+    # Agent versions
+    "AgentVersionService.list_versions",
+    "AgentVersionService.get_version",
+    "AgentVersionService.diff",
+    "AgentVersionService.revert",
+    "AgentVersionService.plot",
+    "FindingService.plot_coverage",
     # Agent graph & prompts
     "AgentService.load_graph",
-    "AgentService.save_graph",
     "AgentService.get_graph_with_etag",
     "AgentService.get_variables",
     "AgentService.update_prompt",
@@ -92,6 +99,27 @@ REST_SURFACED = {
     "DiagnosisService.diagnose_failure",
     "DiagnosisService.apply_and_rerun",
     "DiagnosisService.revise_fix",
+    # Findings
+    "FindingService.diagnose",
+    "FindingService.get",
+    "FindingService.list_for_agent",
+    "FindingService.set_status",
+    "FindingService.diagnose_run",
+    "FindingService.split",
+    # Guidelines and improvement skill
+    "GuidelineService.list_for_agent",
+    "GuidelineService.propose_for_findings",
+    "GuidelineService.decide",
+    "GuidelineService.edit",
+    "GuidelineService.get_skill",
+    "GuidelineService.export_skill",
+    "GuidelineService.set_notes",
+    # Fix loops
+    "FixLoopService.start",
+    "FixLoopService.get",
+    "FixLoopService.list_for_agent",
+    "FixLoopService.cancel",
+    "FixLoopService.save_attempt",
     # Snippets
     "SnippetService.get_snippets",
     "SnippetService.update_all_snippets",
@@ -106,7 +134,8 @@ REST_SURFACED = {
     "RunService.get_run",
     "RunService.delete_run",
     "RunService.import_calls",
-    "RunService.replay_run",
+    "RunService.start_replay",
+    "RunService.set_result_metrics",
     # Platforms
     "PlatformService.list_platforms",
     "PlatformService.get_status",
@@ -133,8 +162,13 @@ CLI_SURFACED = {
     "AgentService.update_agent",
     "AgentService.delete_agent",
     "AgentService.load_graph",
-    "AgentService.save_graph",
     "AgentService.migrate_node_types",
+    # Agent versions
+    "AgentVersionService.list_versions",
+    "AgentVersionService.get_version",
+    "AgentVersionService.diff",
+    "AgentVersionService.revert",
+    "AgentVersionService.find_version",
     # Discovery
     "DiscoveryService.list_importers",
     "DiscoveryService.list_export_formats",
@@ -150,6 +184,19 @@ CLI_SURFACED = {
     # Test execution
     "TestExecutionService.run_test",
     "TestExecutionService.run_tests",
+    # Findings
+    "FindingService.get",
+    "FindingService.list_for_agent",
+    "FindingService.set_status",
+    "FindingService.diagnose_run",
+    # Guidelines and improvement skill
+    "GuidelineService.list_for_agent",
+    "GuidelineService.propose_for_findings",
+    "GuidelineService.decide",
+    "GuidelineService.export_skill",
+    # Fix loops
+    "FixLoopService.start",
+    "FixLoopService.get",
     # Run history
     "RunService.create_run",
     "RunService.add_result",
@@ -158,6 +205,7 @@ CLI_SURFACED = {
     "RunService.delete_run",
     "RunService.import_calls",
     "RunService.replay_run",
+    "RunService.set_result_metrics",
     # Snippets
     "SnippetService.get_snippets",
     "SnippetService.update_all_snippets",
@@ -201,6 +249,39 @@ TUI_SURFACED = {
 # Each MUST have a justification explaining why.
 INTERNAL_ONLY = {
     "AgentService.get_start_speaker": "Read by RunRunner; clients get it from the agent record",
+    "AgentService.register_linked_agent": "Called at server startup for VOICETEST_LINKED_AGENTS",
+    "AgentVersionService.load": "Every service loads agent graphs through it",
+    "AgentVersionService.commit": "Every agent graph write path goes through it",
+    "AgentVersionService.create_candidate": "Called by the fix loop for each attempt",
+    "AgentVersionService.promote": "Called by the fix loop when a fix is saved",
+    "AgentVersionService.graph_at": (
+        "Called by AgentVersionService.plot and FindingService.plot_coverage to load a version"
+    ),
+    "RunService.set_agent_version": "Called by RunRunner once it has loaded the graph",
+    "FindingService.create_from_diagnosis": (
+        "Called by FindingService.diagnose and the fix loop to store a diagnosis"
+    ),
+    "FindingService.advance": "Called by the fix loop to move a finding as its attempts run",
+    "DiagnosisService.suggest_fix": (
+        "Called by the fix loop to propose a first fix for a stored finding"
+    ),
+    "DiagnosisService.diagnose": "Called by FindingService.diagnose_run for each failing result",
+    "DiagnosisService.group_failures": (
+        "Called by FindingService.diagnose_run to merge failures at one place by root cause"
+    ),
+    "DiagnosisService.propose_guideline": (
+        "Called by GuidelineService to word a guideline proposed from a closed finding"
+    ),
+    "GuidelineService.withdraw_for_findings": "Called by FindingService when findings reopen",
+    "GuidelineService.select": (
+        "Called by FindingService and FixLoopService to pick guidelines for their prompts"
+    ),
+    "GuidelineService.record_uses": (
+        "Called after a diagnosis or fix attempt to log the guidelines it used or matched"
+    ),
+    "GuidelineService.current_revision": (
+        "Called before a diagnosis or fix loop to record the skill revision it used"
+    ),
     # RunService — orchestration helpers called by _execute_run / background tasks
     "RunService.create_pending_result": "Called by REST _execute_run background task",
     "RunService.complete_result": "Called by REST _execute_run background task",
@@ -212,6 +293,7 @@ INTERNAL_ONLY = {
     "RunService.add_result_from_call": "Called by RunService.save_call_as_run internally",
     "RunService.result_to_dict": "ORM-to-dict helper called by REST result/diagnosis handlers",
     "RunService.save_call_as_run": "Called by REST end_call/end_chat handlers",
+    "RunService.execute_replay": "Background task scheduled by the REST replay endpoint",
     "TestExecutionService.evaluate_metrics": (
         "Called by RunService.save_call_as_run to judge a live call, not a standalone operation"
     ),
@@ -220,7 +302,6 @@ INTERNAL_ONLY = {
     "DecomposeService.build_manifest": "Called by decompose internally to build manifest",
     # DiagnosisService — helpers called by other diagnosis methods
     "DiagnosisService.apply_fix_to_graph": "Called by apply_and_rerun and save-fix handler",
-    "DiagnosisService.scores_improved": "Called by apply_and_rerun internally",
     # TestCaseService — internal helpers
     "TestCaseService.to_model": "Type conversion helper, not a user operation",
     "TestCaseService.find_linked_test": "Internal lookup used by other service methods",
@@ -232,7 +313,36 @@ INTERNAL_ONLY = {
 # REST methods intentionally not in the CLI, with justifications.
 CLI_EXCLUDED_FROM_REST = {
     "RunService.count_runs": "Web UI runs tab badge, CLI lists runs directly",
+    "AgentVersionService.plot": (
+        "Web UI plot with element IDs for overlays; CLI `export --format mermaid` draws the graph"
+    ),
+    "FindingService.plot_coverage": "Web UI plot overlay counts; CLI lists findings and runs",
+    "FindingService.diagnose": (
+        "CLI `diagnose` works on agent and result files; diagnosing stored results is a web flow"
+    ),
+    "RunService.start_replay": (
+        "REST starts a background replay; CLI `replay` waits for it with RunService.replay_run"
+    ),
+    "FixLoopService.list_for_agent": (
+        "Web UI recovers running loops after a reload; CLI `fix-loop` runs one in the foreground"
+    ),
+    "FixLoopService.cancel": "CLI `fix-loop` runs in the foreground; Ctrl-C cancels it",
+    "FindingService.split": (
+        "Splitting a merged finding is a review action on its evidence in the web UI"
+    ),
+    "GuidelineService.edit": "Rewording a guideline is a review action in the web UI",
+    "GuidelineService.get_skill": "CLI `agent skill export` writes the same rendered files",
+    "GuidelineService.set_notes": (
+        "Notes are edited in the web UI; exported skills carry them in references/notes.md"
+    ),
+    "FixLoopService.save_attempt": (
+        "CLI `fix-loop --save` saves a fixed attempt as the loop ends; saving an earlier "
+        "attempt is a review action in the web UI"
+    ),
     "AgentService.get_graph_with_etag": "HTTP caching optimization (ETag), not relevant for CLI",
+    "AgentService.create_agent_from_graph": (
+        "Web UI upload and demo flows; CLI creates agents with `agent create` or `demo`"
+    ),
     "AgentService.get_variables": "Web UI helper for variable picker, CLI uses file-based workflow",
     "AgentService.update_prompt": "Web UI inline edit, CLI edits files directly",
     "AgentService.update_global_node_setting": "Web UI inline edit, CLI edits files directly",
@@ -336,10 +446,14 @@ class TestSurfaceCoverage:
         services = _discover_service_methods()
         expected = {
             "AgentService",
+            "AgentVersionService",
             "DecomposeService",
             "DiagnosisService",
             "DiscoveryService",
             "EvaluationService",
+            "FindingService",
+            "FixLoopService",
+            "GuidelineService",
             "PlatformService",
             "RunService",
             "SettingsService",

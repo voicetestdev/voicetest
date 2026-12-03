@@ -400,7 +400,7 @@ def _convert_node(
 def _convert_transition_to_edge(transition, source_node_id: str, index: int) -> dict[str, Any]:
     """Convert a Transition to a Retell Conversation Flow edge."""
     edge: dict[str, Any] = {
-        "id": f"edge_{source_node_id}_to_{transition.target_node_id}_{index}",
+        "id": transition.id or f"edge_{source_node_id}_to_{transition.target_node_id}_{index}",
         "destination_node_id": transition.target_node_id,
     }
 

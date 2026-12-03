@@ -69,3 +69,12 @@ class TestEvaluateTranscript:
             _mock_mode=True,
         )
         assert results == []
+
+
+class TestEvaluateTranscriptIdentity:
+    @pytest.mark.asyncio
+    async def test_results_are_external_with_their_criterion(self, svc, transcript, scripted_lm):
+        results = await svc.evaluate_transcript(transcript=transcript, metrics=["Was it polite?"])
+        assert [(r.kind, r.key, r.criterion) for r in results] == [
+            ("external", "Was it polite?", "Was it polite?")
+        ]

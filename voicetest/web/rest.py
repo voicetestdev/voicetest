@@ -10,10 +10,12 @@ import logging
 import os
 from pathlib import Path
 import tempfile
+from typing import Annotated
 from typing import Any
 
 from fastapi import APIRouter
 from fastapi import BackgroundTasks
+from fastapi import Depends
 from fastapi import FastAPI
 from fastapi import Header
 from fastapi import HTTPException
@@ -24,8 +26,11 @@ from fastapi import UploadFile
 from fastapi import WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from pydantic import Field
+from pydantic import ValidationError
 from pydantic import model_validator
 from sqlalchemy import bindparam
 from sqlalchemy import text
@@ -36,14 +41,41 @@ from starlette.websockets import WebSocketState
 from voicetest.container import create_container
 from voicetest.demo import get_demo_agent
 from voicetest.demo import get_demo_tests
+from voicetest.exceptions import InvalidAnchorError
+from voicetest.exceptions import InvalidTransitionError
+from voicetest.exceptions import NotFoundError
+from voicetest.exceptions import NotRejudgeableError
+from voicetest.exceptions import PromoteRefusedError
+from voicetest.exceptions import ReadOnlyAgentError
+from voicetest.exceptions import RoundTripError
 from voicetest.exceptions import StaleGraphSchemaError
+from voicetest.exceptions import VersionConflictError
 from voicetest.importers.transcripts.retell import parse_retell_file
+from voicetest.llm.usage import UsageReport
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import GlobalMetric
 from voicetest.models.agent import MetricsConfig
+from voicetest.models.anchor import Anchor
+from voicetest.models.anchor import AnchorKind
 from voicetest.models.diagnosis import Diagnosis as DiagnosisModel
+from voicetest.models.diagnosis import FixAttemptResult
+from voicetest.models.diagnosis import FixSuggestion
 from voicetest.models.diagnosis import PromptChange as PromptChangeModel
 from voicetest.models.events import JudgeEvent
+from voicetest.models.finding import FindingRecord
+from voicetest.models.finding import FindingSplit
+from voicetest.models.finding import FindingStatus
+from voicetest.models.finding import RunDiagnosis
+from voicetest.models.fix_loop import FixLoopEstimate
+from voicetest.models.fix_loop import FixLoopRecord
+from voicetest.models.fix_loop import FixLoopStatus
+from voicetest.models.fix_loop import SavedAttempt
+from voicetest.models.guideline import GuidelineDecision
+from voicetest.models.guideline import GuidelineRecord
+from voicetest.models.guideline import GuidelineStatus
+from voicetest.models.guideline import SkillRecord
+from voicetest.models.plot import AgentCoverage
+from voicetest.models.plot import AgentPlot
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
@@ -51,26 +83,43 @@ from voicetest.models.results import TestRun
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import StartSpeaker
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.anchors import complete_anchor
+from voicetest.rsi.formatting import DynamicVariableContext
+from voicetest.rsi.formatting import variable_values
+from voicetest.rsi.metrics import external_metric
+from voicetest.rsi.metrics import external_metrics_by_call
 from voicetest.services.agents import AgentService
 from voicetest.services.decompose import DecomposeService
 from voicetest.services.diagnosis import DiagnosisService
 from voicetest.services.discovery import DiscoveryService
 from voicetest.services.evaluation import EvaluationService
+from voicetest.services.findings import FindingService
+from voicetest.services.fix_loop_runner import FixLoopRunner
+from voicetest.services.fix_loops import FixLoopService
+from voicetest.services.fix_loops import loop_params
+from voicetest.services.guidelines import GuidelineService
 from voicetest.services.platforms import PlatformService
 from voicetest.services.run_runner import RunJob
 from voicetest.services.run_runner import RunRunner
+from voicetest.services.runs import PURPOSE_TEST
 from voicetest.services.runs import RunService
 from voicetest.services.settings import SettingsService
 from voicetest.services.snippets import SnippetService
 from voicetest.services.testing.cases import TestCaseService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.services.testing.execution import resolve_run_options
+from voicetest.services.versions import ACTOR
+from voicetest.services.versions import CREATED_BY_API
+from voicetest.services.versions import CREATED_BY_UI
+from voicetest.services.versions import AgentVersionService
 from voicetest.settings import Settings
 from voicetest.settings import resolve_model_with_source
 from voicetest.storage.models import Result as ResultModel
 from voicetest.storage.models import Run as RunModel
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import CallRepository
+from voicetest.storage.repositories import FindingRepository
+from voicetest.storage.repositories import RunRepository
 from voicetest.storage.repositories import TestCaseRepository
 from voicetest.util.cache import setup_cache_from_settings
 from voicetest.util.pathutil import resolve_within
@@ -115,6 +164,7 @@ def _db_session(http_request: Request) -> Session:
 _logger = logging.getLogger("voicetest.web.rest")
 
 _ORPHAN_ERROR_MESSAGE = "Run orphaned - backend stopped"
+DEPRECATION_HEADER = "Deprecation"
 
 # Pre-compiled SQL for orphan cleanup. Two bulk UPDATEs replace N+1
 # round-trips and use guard clauses so a redundant cleanup (e.g. after a
@@ -151,35 +201,15 @@ def init_storage(container) -> None:
                 tests_by_agent[agent_path] = test_paths
 
     if linked_agents:
-        agent_repo = container.resolve(AgentRepository)
+        agent_service = container.resolve(AgentService)
         for agent_path in linked_agents.split(","):
             agent_path = agent_path.strip()
             if agent_path:
                 tests_paths = tests_by_agent.get(agent_path)
-                _register_linked_agent(agent_repo, Path(agent_path), tests_paths=tests_paths)
-
-
-def _register_linked_agent(
-    repo: AgentRepository,
-    path: Path,
-    tests_paths: list[str] | None = None,
-) -> None:
-    """Register a linked agent from filesystem if not already registered."""
-    existing = repo.list_all()
-    for agent in existing:
-        if agent.get("source_path") == str(path):
-            # Update tests_paths if they changed
-            if tests_paths and agent.get("tests_paths") != tests_paths:
-                repo.update(agent["id"], tests_paths=tests_paths)
-            return
-
-    name = path.stem
-    repo.create(
-        name=name,
-        source_type="linked",
-        source_path=str(path),
-        tests_paths=tests_paths,
-    )
+                try:
+                    agent_service.register_linked_agent(Path(agent_path), tests_paths=tests_paths)
+                except Exception:
+                    _logger.exception("Could not register linked agent %s", agent_path)
 
 
 def _find_web_dist() -> Path | None:
@@ -215,6 +245,26 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
+
+@app.exception_handler(VersionConflictError)
+async def _version_conflict(_request: Request, exc: VersionConflictError) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(PromoteRefusedError)
+async def _promote_refused(_request: Request, exc: PromoteRefusedError) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content={"detail": str(exc), "skipped": [s.model_dump() for s in exc.skipped]},
+    )
+
+
+@app.exception_handler(ReadOnlyAgentError)
+@app.exception_handler(RoundTripError)
+async def _unwritable(_request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
 # Add CORS middleware to allow cross-origin requests
 app.add_middleware(
     CORSMiddleware,
@@ -224,7 +274,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-router = APIRouter(prefix="/api")
+
+async def _api_actor(
+    x_voicetest_client: Annotated[str | None, Header()] = None,
+) -> None:
+    ACTOR.set(CREATED_BY_UI if x_voicetest_client == CREATED_BY_UI else CREATED_BY_API)
+
+
+router = APIRouter(prefix="/api", dependencies=[Depends(_api_actor)])
 
 
 # Request/Response models
@@ -360,6 +417,7 @@ class UpdateAgentRequest(BaseModel):
     name: str | None = None
     default_model: str | None = None
     graph_json: str | None = None
+    base_version_id: str | None = None
 
 
 class UpdateSnippetRequest(BaseModel):
@@ -375,15 +433,30 @@ class ApplySnippetsRequest(BaseModel):
 
 
 class UpdatePromptRequest(BaseModel):
-    """Request to update a prompt (general, node, or transition).
+    """Request to replace the text an anchor points at.
 
-    - node_id=None: updates source_metadata.general_prompt
-    - node_id set, transition_target_id=None: updates node's state_prompt
-    - node_id set, transition_target_id set: updates transition condition value"""
+    The flat node_id / transition_target_id / edge_id fields are the deprecated form:
+    no node_id means the general prompt, an edge field means that edge's condition,
+    otherwise the node's prompt."""
 
-    node_id: str | None = None
     prompt_text: str
-    transition_target_id: str | None = None
+    anchor: Anchor | None = None
+    node_id: str | None = Field(default=None, description="Deprecated: use anchor.")
+    transition_target_id: str | None = Field(default=None, description="Deprecated: use anchor.")
+    edge_id: str | None = Field(default=None, description="Deprecated: use anchor.")
+
+    def legacy_anchor(self) -> Anchor:
+        """The anchor named by the deprecated flat fields."""
+        if self.edge_id is not None or self.transition_target_id is not None:
+            return Anchor(
+                kind=AnchorKind.EDGE_CONDITION,
+                node_id=self.node_id,
+                edge_id=self.edge_id,
+                target_node_id=self.transition_target_id,
+            )
+        if self.node_id is None:
+            return Anchor(kind=AnchorKind.GENERAL_PROMPT)
+        return Anchor(kind=AnchorKind.NODE_PROMPT, node_id=self.node_id)
 
 
 class GoBackConditionRequest(BaseModel):
@@ -800,12 +873,15 @@ async def import_call(
     file: UploadFile,
     http_request: Request,
     format: str = "retell",
+    metrics: UploadFile | None = None,
 ) -> dict:
     """Import call transcripts as a new Run with imported Results.
 
     The uploaded file's content is parsed by a platform-specific adapter
     (currently Retell only). Each conversation in the file becomes one Result
-    inside the created Run, with status="imported" and no test_case_id linkage."""
+    inside the created Run, with no test_case_id linkage. An optional `metrics`
+    file holds externally judged metric results keyed by call ID; calls with
+    metrics are pass or fail, the rest stay imported."""
     _require_agent(http_request, agent_id)
 
     if format not in _SUPPORTED_TRANSCRIPT_FORMATS:
@@ -826,7 +902,37 @@ async def import_call(
     if not results:
         raise HTTPException(status_code=400, detail="No conversations found in file")
 
-    return _resolve(http_request, RunService).import_calls(agent_id, results)
+    try:
+        metrics_by_call = (
+            external_metrics_by_call(json.loads(await metrics.read())) if metrics else None
+        )
+        return _resolve(http_request, RunService).import_calls(agent_id, results, metrics_by_call)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+class SetMetricsRequest(BaseModel):
+    """Externally judged metric results to store on a result."""
+
+    metrics: list[dict[str, Any]]
+
+
+@router.post("/results/{result_id}/metrics")
+async def set_result_metrics(
+    result_id: str, request: SetMetricsRequest, http_request: Request
+) -> dict:
+    """Store externally judged metric results on a result, replacing its metrics.
+
+    Each metric needs `metric` and `passed` (or `score` and `threshold`); `criterion`
+    defaults to the metric text. The result becomes pass or fail."""
+    try:
+        metrics = [external_metric(m) for m in request.metrics]
+    except (ValueError, ValidationError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    try:
+        return _resolve(http_request, RunService).set_result_metrics(result_id, metrics)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
 
 
 @router.post("/agents")
@@ -870,44 +976,44 @@ async def create_agent_from_file(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
 
-    repo = _resolve(http_request, AgentRepository)
-    return repo.create(
-        name=agent_name,
-        source_type=graph.source_type,
-        graph_json=graph.model_dump_json(),
-    )
+    return agent_svc.create_agent_from_graph(agent_name, graph)
 
 
 @router.put("/agents/{agent_id}")
 async def update_agent(agent_id: str, request: UpdateAgentRequest, http_request: Request) -> dict:
-    """Update an agent."""
+    """Update an agent. Graph and model changes become a new agent version."""
+    _require_agent(http_request, agent_id)
     try:
         return _resolve(http_request, AgentService).update_agent(
             agent_id,
             name=request.name,
             default_model=request.default_model,
             graph_json=request.graph_json,
+            base_version_id=request.base_version_id,
         )
     except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from None
+        raise HTTPException(status_code=400, detail=str(e)) from None
 
 
 @router.put("/agents/{agent_id}/prompts", response_model=AgentGraph)
 async def update_prompt(
-    agent_id: str, request: UpdatePromptRequest, http_request: Request
+    agent_id: str, request: UpdatePromptRequest, http_request: Request, response: Response
 ) -> AgentGraph:
-    """Update a general or node-specific prompt.
+    """Replace the text an anchor points at: the general prompt, a node prompt, an edge
+    condition, a global entry or go-back condition, or a snippet.
 
-    When node_id is None, updates source_metadata.general_prompt.
-    When node_id is set, updates that node's state_prompt.
-    For linked-file agents, writes back to the source file on disk."""
+    Requests without an anchor use the deprecated flat fields and get a Deprecation
+    header. For linked-file agents, writes back to the source file on disk."""
+    anchor = request.anchor
+    if anchor is None:
+        response.headers[DEPRECATION_HEADER] = "true"
+        anchor = request.legacy_anchor()
     try:
         return _resolve(http_request, AgentService).update_prompt(
-            agent_id,
-            prompt_text=request.prompt_text,
-            node_id=request.node_id,
-            transition_target_id=request.transition_target_id,
+            agent_id, prompt_text=request.prompt_text, anchor=anchor
         )
+    except InvalidAnchorError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
     except ValueError as e:
         detail = str(e)
         status = 400 if "Cannot write" in detail else 404
@@ -958,6 +1064,80 @@ async def update_metadata(
         return _resolve(http_request, AgentService).update_metadata(agent_id, request.updates)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.get("/agents/{agent_id}/versions")
+async def list_agent_versions(agent_id: str, http_request: Request) -> list[dict]:
+    """List an agent's versions, newest first, without their graphs."""
+    _require_agent(http_request, agent_id)
+    return _resolve(http_request, AgentVersionService).list_versions(agent_id)
+
+
+@router.get("/agent-versions/{version_id}")
+async def get_agent_version(version_id: str, http_request: Request) -> dict:
+    """Get one agent version with its graph."""
+    try:
+        return _resolve(http_request, AgentVersionService).get_version(version_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.get("/agents/{agent_id}/plot", response_model=AgentPlot)
+async def get_agent_plot(
+    agent_id: str, http_request: Request, version: str | None = None
+) -> AgentPlot:
+    """Mermaid plot of an agent version (current by default), its drawn elements mapped to IDs."""
+    _require_agent(http_request, agent_id)
+    try:
+        return _resolve(http_request, AgentVersionService).plot(agent_id, version)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except StaleGraphSchemaError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@router.get("/agents/{agent_id}/coverage", response_model=AgentCoverage)
+async def get_agent_coverage(
+    agent_id: str, http_request: Request, version: str | None = None
+) -> AgentCoverage:
+    """Node and edge visits across an agent version's runs, with open-finding counts."""
+    _require_agent(http_request, agent_id)
+    try:
+        return _resolve(http_request, FindingService).plot_coverage(agent_id, version)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.get("/agents/{agent_id}/versions/{from_version_id}/diff/{to_version_id}")
+async def diff_agent_versions(
+    agent_id: str, from_version_id: str, to_version_id: str, http_request: Request
+) -> list[dict]:
+    """List the prompt, condition, snippet, node and edge changes between two versions."""
+    _require_agent(http_request, agent_id)
+    try:
+        return _resolve(http_request, AgentVersionService).diff(
+            agent_id, from_version_id, to_version_id
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.post("/agent-versions/{version_id}/revert")
+async def revert_agent_version(version_id: str, http_request: Request) -> dict:
+    """Make an earlier version's content current again, as a new version."""
+    svc = _resolve(http_request, AgentVersionService)
+    try:
+        version = svc.get_version(version_id)
+        _graph, current = svc.revert(version["agent_id"], version_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    return current
 
 
 @router.delete("/agents/{agent_id}")
@@ -1145,7 +1325,8 @@ async def load_demo(http_request: Request) -> LoadDemoResponse:
     demo_agent_config = get_demo_agent()
     demo_tests = get_demo_tests()
 
-    graph = await _resolve(http_request, AgentService).import_agent(demo_agent_config)
+    agent_svc = _resolve(http_request, AgentService)
+    graph = await agent_svc.import_agent(demo_agent_config)
 
     agent_repo = _resolve(http_request, AgentRepository)
     test_repo = _resolve(http_request, TestCaseRepository)
@@ -1162,11 +1343,7 @@ async def load_demo(http_request: Request) -> LoadDemoResponse:
             created=False,
         )
 
-    agent = agent_repo.create(
-        name="Demo Healthcare Agent",
-        source_type=graph.source_type,
-        graph_json=graph.model_dump_json(),
-    )
+    agent = agent_svc.create_agent_from_graph("Demo Healthcare Agent", graph)
 
     for test_data in demo_tests:
         test_case = TestCase(**test_data)
@@ -1211,16 +1388,25 @@ async def list_runs_for_agent(
     http_request: Request,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    include_fix_runs: bool = False,
 ) -> list[dict]:
-    """List an agent's runs, newest first, one page at a time."""
-    return _resolve(http_request, RunService).list_runs(agent_id, limit, offset)
+    """List an agent's runs, newest first, one page at a time; fix-loop runs only on request."""
+    return _resolve(http_request, RunService).list_runs(
+        agent_id, limit, offset, include_fix_runs=include_fix_runs
+    )
 
 
 @router.get("/agents/{agent_id}/runs/count")
-async def count_runs_for_agent(agent_id: str, http_request: Request) -> dict:
-    """Count all of an agent's runs."""
+async def count_runs_for_agent(
+    agent_id: str, http_request: Request, include_fix_runs: bool = False
+) -> dict:
+    """Count an agent's runs; fix-loop runs only on request."""
     _require_agent(http_request, agent_id)
-    return {"total": _resolve(http_request, RunService).count_runs(agent_id)}
+    return {
+        "total": _resolve(http_request, RunService).count_runs(
+            agent_id, include_fix_runs=include_fix_runs
+        )
+    }
 
 
 @router.get("/runs/{run_id}")
@@ -1298,27 +1484,38 @@ async def delete_run(run_id: str, http_request: Request) -> dict:
 
 @router.post("/runs/{source_run_id}/replay")
 async def replay_run(
-    source_run_id: str, http_request: Request, request: ReplayRunRequest | None = None
+    source_run_id: str,
+    background_tasks: BackgroundTasks,
+    http_request: Request,
+    request: ReplayRunRequest | None = None,
 ) -> dict:
-    """Replay a source Run against the agent's current graph.
+    """Replay a source Run against the agent's current version, in the background.
 
-    Loads the source Run, drives a fresh conversation per source Result using
-    the source's recorded user turns as a script, and persists the live
-    conversations as a new Run."""
+    Each source Result's recorded user turns are sent to the agent with its dynamic
+    variables (simulated test results are rerun from their test case), and each
+    replay is judged with the source's re-judgeable metrics. Returns the new run's
+    ID at once; progress arrives over the run WebSocket like a test run."""
     run_svc = _resolve(http_request, RunService)
     source = run_svc.get_run(source_run_id)
     if not source:
         raise HTTPException(status_code=404, detail="Source run not found")
 
-    _agent, graph = _load_agent_graph(http_request, source["agent_id"])
+    _load_agent_graph(http_request, source["agent_id"])
 
     options = request.options if request else None
     try:
-        run = await run_svc.replay_run(source_run_id, graph, options)
+        job = run_svc.start_replay(source_run_id, options)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
-    requested = options.concurrency if options else 1
-    return {**run, "concurrency": min(requested, len(run["results"]))}
+
+    background_tasks.add_task(run_svc.execute_replay, job)
+    return {
+        "id": job.run_id,
+        "agent_id": job.agent_id,
+        "started_at": job.started_at,
+        "test_count": len(job.sources),
+        "concurrency": min(job.params.options.concurrency, len(job.sources)),
+    }
 
 
 @router.post("/results/{result_id}/audio-eval")
@@ -1407,48 +1604,550 @@ def _load_result_context(
     return result_dict, test_case, graph
 
 
-@router.post("/results/{result_id}/diagnose")
-async def diagnose_result(result_id: str, http_request: Request) -> dict:
-    """Diagnose why a test result failed and suggest a fix.
+def _parse_changes(raw: list, graph: AgentGraph) -> list[PromptChangeModel]:
+    """Validate changes, accepting the deprecated flat location fields, and complete
+    each anchor's edge or node from the graph."""
+    try:
+        changes = [PromptChangeModel.model_validate(c) for c in raw]
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=e.errors(include_url=False)) from None
+    return [
+        change.model_copy(update={"anchor": complete_anchor(change.anchor, graph) or change.anchor})
+        for change in changes
+    ]
 
-    Analyzes the graph structure, transcript, and failed metrics to identify
-    the root cause and propose concrete prompt/transition changes.
+
+def _result_dynamic_variables(result_dict: dict, test_case: "TestCase") -> dict[str, str]:
+    return variable_values(result_dict.get("dynamic_variables") or test_case.dynamic_variables)
+
+
+def _dynamic_variable_context(
+    http_request: Request, result_dict: dict, test_case: "TestCase"
+) -> DynamicVariableContext | None:
+    """A result's dynamic variables, classified across the results of its run."""
+    values = _result_dynamic_variables(result_dict, test_case)
+    if not values:
+        return None
+    rows = (
+        _db_session(http_request)
+        .query(ResultModel.dynamic_variables)
+        .filter(ResultModel.run_id == result_dict["run_id"])
+        .all()
+    )
+    run_calls = [variable_values(row[0]) for row in rows if row[0]]
+    return DynamicVariableContext.for_call(values, run_calls or [values])
+
+
+class DiagnoseRequest(BaseModel):
+    """A stored result, or an inline transcript with its judged metrics, to diagnose."""
+
+    result_id: str | None = None
+    transcript: list[Message] | None = None
+    metric_results: list[MetricResult] | None = None
+    nodes_visited: list[str] | None = None
+    scenario: str | None = None
+    dynamic_variables: dict[str, Any] | None = None
+    model: str | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "DiagnoseRequest":
+        if (self.result_id is None) == (self.transcript is None):
+            raise ValueError("Give either result_id or transcript, not both")
+        if self.transcript is not None and not self.metric_results:
+            raise ValueError("An inline transcript needs metric_results")
+        return self
+
+
+class DiagnoseResponse(BaseModel):
+    """The stored finding, with the diagnosis and suggested fix it came from."""
+
+    finding_id: str
+    finding: FindingRecord
+    diagnosis: DiagnosisModel
+    fix: FixSuggestion
+    result_id: str
+    run_id: str
+    usage: UsageReport
+
+
+class SetFindingStatusRequest(BaseModel):
+    """A status a person sets on a finding: open (reopen), false_positive or wont_fix."""
+
+    status: FindingStatus
+
+
+class SetFindingsStatusRequest(SetFindingStatusRequest):
+    """A status to set on several of an agent's findings at once."""
+
+    finding_ids: list[str] = Field(min_length=1)
+
+
+async def _diagnose(http_request: Request, agent_id: str, **kwargs: Any) -> DiagnoseResponse:
+    try:
+        outcome = await _resolve(http_request, FindingService).diagnose(agent_id, **kwargs)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return DiagnoseResponse(finding_id=outcome.finding["id"], **outcome.model_dump())
+
+
+@router.post("/agents/{agent_id}/diagnose", response_model=DiagnoseResponse)
+async def diagnose_agent_call(
+    agent_id: str, request: DiagnoseRequest, http_request: Request
+) -> DiagnoseResponse:
+    """Diagnose a stored result, or an inline transcript with judged metrics, as a finding.
+
+    An inline transcript is stored first as an imported result in a new import run.
+    Only failed metrics are diagnosed; a request with none is rejected."""
+    _require_agent(http_request, agent_id)
+    return await _diagnose(
+        http_request,
+        agent_id,
+        result_id=request.result_id,
+        transcript=request.transcript,
+        metric_results=request.metric_results,
+        nodes_visited=request.nodes_visited,
+        scenario=request.scenario,
+        dynamic_variables=request.dynamic_variables,
+        judge_model=request.model,
+    )
+
+
+@router.post("/results/{result_id}/diagnose", response_model=DiagnoseResponse)
+async def diagnose_result(result_id: str, http_request: Request) -> DiagnoseResponse:
+    """Diagnose why a result failed, store the finding and suggest a fix.
 
     Optional body: {"model": "provider/model-name"} to override the judge model."""
-    result_dict, test_case, graph = _load_result_context(http_request, result_id)
-
+    runs = _resolve(http_request, RunRepository)
+    result = runs.get_result(result_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Result not found")
+    if result.get("status") != "fail":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only failed results can be diagnosed (status: {result.get('status')})",
+        )
     try:
         body = await http_request.json()
     except Exception:
         body = {}
-
-    transcript_data = result_dict.get("transcript_json") or []
-    transcript = [Message(**m) for m in transcript_data]
-
-    metrics_data = result_dict.get("metrics_json") or []
-    metric_results = [MetricResult(**m) for m in metrics_data]
-    nodes_visited = result_dict.get("nodes_visited") or []
-
-    diagnosis_result = await _resolve(http_request, DiagnosisService).diagnose_failure(
-        graph=graph,
-        transcript=transcript,
-        nodes_visited=nodes_visited,
-        failed_metrics=metric_results,
-        test_scenario=test_case.user_prompt,
-        judge_model=body.get("model"),
+    agent_id, _run_id = runs.find_run_ref(result_id=result_id)
+    return await _diagnose(
+        http_request,
+        agent_id,
+        result_id=result_id,
+        judge_model=body.get("model") if isinstance(body, dict) else None,
     )
 
-    return diagnosis_result.model_dump()
+
+@router.get("/agents/{agent_id}/findings", response_model=list[FindingRecord])
+async def list_findings(
+    agent_id: str,
+    http_request: Request,
+    status: Annotated[list[FindingStatus] | None, Query()] = None,
+    node_id: str | None = None,
+    run_id: str | None = None,
+    source_kind: str | None = None,
+    anchor_kind: AnchorKind | None = None,
+) -> list[dict]:
+    """List an agent's findings, newest first, with anchors resolved against its current version."""
+    _require_agent(http_request, agent_id)
+    return _resolve(http_request, FindingService).list_for_agent(
+        agent_id,
+        statuses=[s.value for s in status] if status else None,
+        node_id=node_id,
+        run_id=run_id,
+        source_kind=source_kind,
+        anchor_kind=anchor_kind.value if anchor_kind else None,
+    )
+
+
+@router.patch("/agents/{agent_id}/findings", response_model=list[FindingRecord])
+async def set_findings_status(
+    agent_id: str,
+    request: SetFindingsStatusRequest,
+    background_tasks: BackgroundTasks,
+    http_request: Request,
+) -> list[dict]:
+    """Set the status of several of an agent's findings.
+
+    Closing findings proposes guidelines in the background; reopening withdraws the
+    evidence they gave guidelines."""
+    _require_agent(http_request, agent_id)
+    updated = _set_finding_status(http_request, request.finding_ids, request.status, agent_id)
+    _propose_guidelines(http_request, background_tasks, request.finding_ids)
+    return updated
+
+
+@router.get("/findings/{finding_id}", response_model=FindingRecord)
+async def get_finding(
+    finding_id: str, http_request: Request, version_id: str | None = None
+) -> dict:
+    """Get a finding, its anchors resolved against version_id or the agent's current version."""
+    try:
+        return _resolve(http_request, FindingService).get(finding_id, version_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.patch("/findings/{finding_id}", response_model=FindingRecord)
+async def set_finding_status(
+    finding_id: str,
+    request: SetFindingStatusRequest,
+    background_tasks: BackgroundTasks,
+    http_request: Request,
+) -> dict:
+    """Set a finding's status: open (reopen), false_positive or wont_fix.
+
+    Closing it proposes guidelines in the background."""
+    (finding,) = _set_finding_status(http_request, [finding_id], request.status, None)
+    _propose_guidelines(http_request, background_tasks, [finding_id])
+    return finding
+
+
+class SplitFindingRequest(BaseModel):
+    """Evidence rows to move from a finding to a new one, and the new finding's root cause."""
+
+    evidence_ids: list[str] = Field(min_length=1)
+    root_cause: str | None = None
+
+
+@router.post("/findings/{finding_id}/split", response_model=FindingSplit)
+async def split_finding(
+    finding_id: str, request: SplitFindingRequest, http_request: Request
+) -> FindingSplit:
+    """Move some of a finding's evidence rows to a new open finding with the same anchors."""
+    try:
+        return _resolve(http_request, FindingService).split(
+            finding_id, request.evidence_ids, request.root_cause
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+class RunDiagnoseRequest(BaseModel):
+    """Options for diagnosing a run's failing results."""
+
+    model: str | None = None
+    max_calls: int | None = Field(default=None, ge=1)
+
+
+@router.post("/runs/{run_id}/diagnose", response_model=RunDiagnosis)
+async def diagnose_run(
+    run_id: str, http_request: Request, request: RunDiagnoseRequest | None = None
+) -> RunDiagnosis:
+    """Diagnose every failing result of a run, up to max_calls, into findings.
+
+    Failures at the same place with the same root cause are merged into one finding,
+    including the agent's existing open findings there. No fix is suggested; one is
+    suggested when a fix loop starts for a finding."""
+    request = request or RunDiagnoseRequest()
+    try:
+        return await _resolve(http_request, FindingService).diagnose_run(
+            run_id, judge_model=request.model, max_calls=request.max_calls
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+def _propose_guidelines(
+    http_request: Request, background_tasks: BackgroundTasks, finding_ids: list[str]
+) -> None:
+    background_tasks.add_task(
+        _resolve(http_request, GuidelineService).propose_for_findings, finding_ids
+    )
+
+
+def _set_finding_status(
+    http_request: Request, finding_ids: list[str], status: FindingStatus, agent_id: str | None
+) -> list[dict]:
+    try:
+        return _resolve(http_request, FindingService).set_status(
+            finding_ids, status.value, agent_id
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except InvalidTransitionError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+class FixLoopRequest(BaseModel):
+    """Start a fix loop for a stored finding, or for a diagnose request (R2).
+
+    result_ids narrows the other calls checked; the finding's target calls are
+    always checked. score_tolerance and max_calls default to the [diagnosis] settings."""
+
+    finding_id: str | None = None
+    diagnose: DiagnoseRequest | None = None
+    max_iterations: int = Field(default=3, ge=1, le=10)
+    score_tolerance: float | None = Field(default=None, ge=0.0, le=1.0)
+    max_calls: int | None = Field(default=None, ge=1)
+    include_other_calls: bool = True
+    result_ids: list[str] | None = None
+    save_on_fixed: bool = False
+    dry_run: bool = False
+    options: RunOptions | None = None
+    model: str | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "FixLoopRequest":
+        if (self.finding_id is None) == (self.diagnose is None):
+            raise ValueError("Give either finding_id or diagnose, not both")
+        return self
+
+
+@router.post("/agents/{agent_id}/fix-loops")
+async def start_fix_loop(
+    agent_id: str,
+    request: FixLoopRequest,
+    background_tasks: BackgroundTasks,
+    http_request: Request,
+) -> FixLoopRecord | FixLoopEstimate:
+    """Start a fix loop in the background and return it queued.
+
+    With dry_run, nothing runs: returns the evaluation set's size and an estimate of
+    LLM calls. Progress arrives as `fix_loop_updated` events on the agent runs feed."""
+    _require_agent(http_request, agent_id)
+    service = _resolve(http_request, FixLoopService)
+    params = loop_params(
+        _resolve(http_request, SettingsService),
+        max_iterations=request.max_iterations,
+        score_tolerance=request.score_tolerance,
+        max_calls=request.max_calls,
+        include_other_calls=request.include_other_calls,
+        result_ids=request.result_ids,
+        save_on_fixed=request.save_on_fixed,
+    )
+    diagnose = None
+    judge_model = request.model
+    if request.diagnose is not None:
+        diagnose = {
+            name: getattr(request.diagnose, name)
+            for name in DiagnoseRequest.model_fields
+            if name != "model"
+        }
+        judge_model = judge_model or request.diagnose.model
+    try:
+        started = await service.start(
+            agent_id,
+            finding_id=request.finding_id,
+            diagnose=diagnose,
+            params=params,
+            options=request.options,
+            judge_model=judge_model,
+            dry_run=request.dry_run,
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except (NotRejudgeableError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    if isinstance(started, FixLoopEstimate):
+        return started
+    background_tasks.add_task(_resolve(http_request, FixLoopRunner).execute, started)
+    return service.get(started.loop_id)
+
+
+@router.get("/agents/{agent_id}/fix-loops", response_model=list[FixLoopRecord])
+async def list_fix_loops(
+    agent_id: str,
+    http_request: Request,
+    status: Annotated[list[FixLoopStatus] | None, Query()] = None,
+) -> list[FixLoopRecord]:
+    """List an agent's fix loops, newest first, without attempts; filter by status."""
+    _require_agent(http_request, agent_id)
+    return _resolve(http_request, FixLoopService).list_for_agent(
+        agent_id, [s.value for s in status] if status else None
+    )
+
+
+@router.get("/fix-loops/{loop_id}", response_model=FixLoopRecord)
+async def get_fix_loop(loop_id: str, http_request: Request) -> FixLoopRecord:
+    """Get a fix loop with its finding, baseline run, evaluation set and attempts."""
+    try:
+        return _resolve(http_request, FixLoopService).get(loop_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.delete("/fix-loops/{loop_id}", response_model=FixLoopRecord)
+async def cancel_fix_loop(loop_id: str, http_request: Request) -> FixLoopRecord:
+    """Cancel a queued or running fix loop; it stops before its next replay."""
+    try:
+        return _resolve(http_request, FixLoopService).cancel(loop_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.post("/fix-attempts/{attempt_id}/save", response_model=SavedAttempt)
+async def save_fix_attempt(
+    attempt_id: str, background_tasks: BackgroundTasks, http_request: Request
+) -> SavedAttempt:
+    """Save an attempt's changes as the agent's new current version.
+
+    If the agent changed since the attempt's base version, the changes are re-applied
+    and the attempt is marked as needing a recheck; 409 lists the changes that no
+    longer apply."""
+    try:
+        saved = _resolve(http_request, FixLoopService).save_attempt(attempt_id)
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    if saved.attempt.finding_id:
+        _propose_guidelines(http_request, background_tasks, [saved.attempt.finding_id])
+    return saved
+
+
+class ProposeGuidelinesRequest(BaseModel):
+    """A closed finding to propose guidelines from."""
+
+    finding_id: str
+    model: str | None = None
+
+
+class GuidelineDecisionRequest(BaseModel):
+    """A decision on several guidelines: accept, reject or retire."""
+
+    guideline_ids: list[str] = Field(min_length=1)
+    decision: GuidelineDecision
+
+
+class EditGuidelineRequest(BaseModel):
+    """New wording for a proposed or active guideline; omitted fields stay as they are."""
+
+    cue: str | None = None
+    action: str | None = None
+    metric_wording: str | None = None
+
+
+class SkillNotesRequest(BaseModel):
+    """The improvement skill's notes, written by people."""
+
+    notes: str
+
+
+@router.get("/agents/{agent_id}/guidelines", response_model=list[GuidelineRecord])
+async def list_guidelines(
+    agent_id: str,
+    http_request: Request,
+    status: Annotated[list[GuidelineStatus] | None, Query()] = None,
+) -> list[GuidelineRecord]:
+    """List an agent's guidelines with their evidence and outcome stats; filter by status."""
+    _require_agent(http_request, agent_id)
+    return _resolve(http_request, GuidelineService).list_for_agent(
+        agent_id, [s.value for s in status] if status else None
+    )
+
+
+@router.post("/agents/{agent_id}/guidelines", response_model=list[GuidelineRecord])
+async def propose_guidelines(
+    agent_id: str, request: ProposeGuidelinesRequest, http_request: Request
+) -> list[GuidelineRecord]:
+    """Propose guidelines from one of the agent's closed findings.
+
+    Closing a finding already does this; open findings propose nothing. Proposals
+    stay `proposed` until accepted."""
+    _require_agent(http_request, agent_id)
+    finding = _resolve(http_request, FindingRepository).get(request.finding_id)
+    if finding is None or finding["agent_id"] != agent_id:
+        raise HTTPException(status_code=404, detail=f"Finding not found: {request.finding_id}")
+    return await _resolve(http_request, GuidelineService).propose_for_findings(
+        [request.finding_id], request.model
+    )
+
+
+@router.patch("/agents/{agent_id}/guidelines", response_model=list[GuidelineRecord])
+async def decide_guidelines(
+    agent_id: str, request: GuidelineDecisionRequest, http_request: Request
+) -> list[GuidelineRecord]:
+    """Accept or reject proposed guidelines, or retire proposed or active ones."""
+    _require_agent(http_request, agent_id)
+    try:
+        return _resolve(http_request, GuidelineService).decide(
+            request.guideline_ids, request.decision.value, agent_id
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except InvalidTransitionError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@router.patch("/guidelines/{guideline_id}", response_model=GuidelineRecord)
+async def edit_guideline(
+    guideline_id: str, request: EditGuidelineRequest, http_request: Request
+) -> GuidelineRecord:
+    """Change a proposed or active guideline's cue, action or metric wording."""
+    try:
+        return _resolve(http_request, GuidelineService).edit(
+            guideline_id,
+            cue=request.cue,
+            action=request.action,
+            metric_wording=request.metric_wording,
+        )
+    except NotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@router.get("/agents/{agent_id}/skill", response_model=SkillRecord)
+async def get_skill(agent_id: str, http_request: Request) -> SkillRecord:
+    """Get the agent's improvement skill: its current revision and rendered files."""
+    _require_agent(http_request, agent_id)
+    try:
+        return _resolve(http_request, GuidelineService).get_skill(agent_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+
+
+@router.get("/agents/{agent_id}/skill/export")
+async def export_skill(agent_id: str, http_request: Request) -> Response:
+    """Download the agent's improvement skill as a zip in Agent Skills format."""
+    _require_agent(http_request, agent_id)
+    try:
+        name, data = _resolve(http_request, GuidelineService).export_skill(agent_id)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{name}.zip"'},
+    )
+
+
+@router.put("/agents/{agent_id}/skill/notes", response_model=SkillRecord)
+async def set_skill_notes(
+    agent_id: str, request: SkillNotesRequest, http_request: Request
+) -> SkillRecord:
+    """Replace the improvement skill's notes; a change makes a new skill revision."""
+    _require_agent(http_request, agent_id)
+    try:
+        return _resolve(http_request, GuidelineService).set_notes(agent_id, request.notes)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
 
 
 @router.post("/results/{result_id}/apply-fix")
-async def apply_fix(result_id: str, body: dict, http_request: Request) -> dict:
+async def apply_fix(result_id: str, body: dict, http_request: Request, response: Response) -> dict:
     """Apply proposed changes to a copy of the graph and rerun the test.
 
-    Non-destructive: does not persist changes."""
+    Non-destructive: does not persist changes. Deprecated, like the flat location
+    fields it still accepts on changes."""
+    response.headers[DEPRECATION_HEADER] = "true"
     result_dict, test_case, graph = _load_result_context(http_request, result_id)
 
-    changes = [PromptChangeModel.model_validate(c) for c in body.get("changes", [])]
+    changes = _parse_changes(body.get("changes", []), graph)
     iteration = body.get("iteration", 1)
 
     metrics_data = result_dict.get("metrics_json") or []
@@ -1475,41 +2174,70 @@ async def apply_fix(result_id: str, body: dict, http_request: Request) -> dict:
 
 
 @router.post("/results/{result_id}/revise-fix")
-async def revise_fix_endpoint(result_id: str, body: dict, http_request: Request) -> dict:
-    """Revise a previous fix attempt based on new metric results.
+async def revise_fix_endpoint(
+    result_id: str, body: dict, http_request: Request, response: Response
+) -> dict:
+    """Revise a fix given the previous attempts, each applied to the agent's current graph.
 
-    Given the original diagnosis and previous changes, produce a revised fix.
-
-    Optional body field: "model" to override the judge model."""
+    Body: "diagnosis", and either "attempts" (apply-fix responses, in order) or the
+    last attempt's "previous_changes" and "new_metric_results".
+    Optional body field: "model" to override the judge model. Deprecated."""
+    response.headers[DEPRECATION_HEADER] = "true"
     result_dict, test_case, graph = _load_result_context(http_request, result_id)
 
-    diagnosis = DiagnosisModel.model_validate(body["diagnosis"])
-    prev_changes = [PromptChangeModel.model_validate(c) for c in body["previous_changes"]]
-    new_metrics = [MetricResult.model_validate(m) for m in body["new_metric_results"]]
+    try:
+        diagnosis = DiagnosisModel.model_validate(body["diagnosis"])
+        attempts = (
+            [FixAttemptResult.model_validate(a) for a in body["attempts"]]
+            if body.get("attempts")
+            else None
+        )
+    except ValidationError as e:
+        raise HTTPException(status_code=422, detail=e.errors(include_url=False)) from None
+    if attempts is None:
+        new_metrics = [MetricResult.model_validate(m) for m in body["new_metric_results"]]
+        attempts = [
+            FixAttemptResult(
+                iteration=1,
+                changes_applied=_parse_changes(body["previous_changes"], graph),
+                test_passed=all(m.passed for m in new_metrics),
+                metric_results=[m.model_dump() for m in new_metrics],
+                improved=False,
+                original_scores={},
+            )
+        ]
 
     fix = await _resolve(http_request, DiagnosisService).revise_fix(
         graph=graph,
         diagnosis=diagnosis,
-        prev_changes=prev_changes,
-        new_metrics=new_metrics,
+        attempts=attempts,
         judge_model=body.get("model"),
+        dynamic_variables=_dynamic_variable_context(http_request, result_dict, test_case),
     )
 
     return fix.model_dump()
 
 
 @router.post("/agents/{agent_id}/save-fix")
-async def save_fix(agent_id: str, body: dict, http_request: Request) -> dict:
+async def save_fix(agent_id: str, body: dict, http_request: Request, response: Response) -> dict:
     """Persist proposed changes to the agent graph.
 
-    Applies changes and saves the modified graph."""
-    agent, graph = _load_agent_graph(http_request, agent_id)
-    changes = [PromptChangeModel.model_validate(c) for c in body.get("changes", [])]
+    Applies changes and saves the modified graph. Deprecated."""
+    response.headers[DEPRECATION_HEADER] = "true"
+    _agent, current = _load_agent_graph(http_request, agent_id)
+    changes = _parse_changes(body.get("changes", []), current)
 
-    modified_graph = _resolve(http_request, DiagnosisService).apply_fix_to_graph(graph, changes)
-    _resolve(http_request, AgentService).save_graph(agent_id, agent, modified_graph)
+    diagnosis = _resolve(http_request, DiagnosisService)
+    try:
+        graph, _version = _resolve(http_request, AgentVersionService).commit(
+            agent_id,
+            body.get("base_version_id"),
+            lambda graph: diagnosis.apply_fix_to_graph(graph, changes),
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
 
-    return modified_graph.model_dump()
+    return graph.model_dump()
 
 
 @router.post("/agents/{agent_id}/decompose")
@@ -1646,7 +2374,7 @@ async def start_run(
         raise HTTPException(status_code=400, detail="No test cases to run")
 
     run_svc = _resolve(http_request, RunService)
-    run = run_svc.create_run(agent_id)
+    run = run_svc.create_run(agent_id, purpose=PURPOSE_TEST)
 
     # Create all pending results upfront so they appear immediately in UI
     # Map test_case_id -> result_id for the background task to use
@@ -1729,7 +2457,7 @@ async def start_call(
     Creates a LiveKit room and spawns an agent worker subprocess.
     Returns connection info including a token for the browser to join."""
     try:
-        _agent, graph = _resolve(http_request, AgentService).load_graph(agent_id)
+        _agent, graph, version = _resolve(http_request, AgentVersionService).load(agent_id)
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Cannot load agent graph: {e}") from None
 
@@ -1774,6 +2502,7 @@ async def start_call(
             max_turns=request.max_turns if request else None,
             test_id=request.test_id if request else None,
             on_caller_done=_save_run if persona is not None else None,
+            agent_version_id=version["id"],
         )
         return StartCallResponse(**call_info)
     except Exception as e:
@@ -1887,7 +2616,7 @@ async def start_chat(
     Creates a ConversationEngine in-process (no LiveKit or subprocess needed).
     Returns a chat_id for WebSocket connection."""
     try:
-        _agent, graph = _resolve(http_request, AgentService).load_graph(agent_id)
+        _agent, graph, version = _resolve(http_request, AgentVersionService).load(agent_id)
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=400, detail=f"Cannot load agent graph: {e}") from None
 
@@ -1902,6 +2631,7 @@ async def start_chat(
             graph,
             call_repo,
             dynamic_variables=dynamic_variables or None,
+            agent_version_id=version["id"],
         )
         return StartChatResponse(**chat_info)
     except Exception as e:

@@ -38,6 +38,9 @@ voicetest agent create -a agent.json           # Create from file
 voicetest agent update <id> --name "New Name"  # Update properties
 voicetest agent delete <id>                    # Delete agent
 voicetest agent graph <id>                     # Show graph structure
+voicetest agent versions <id>                  # List versions, newest first
+voicetest agent diff <id> <from> <to>          # Diff two versions
+voicetest agent revert <version-id>            # Make an old version current again
 ```
 
 ### Test Case Management
@@ -54,6 +57,9 @@ voicetest test export <agent-id>               # Export all tests
 ```bash
 voicetest runs list <agent-id>                 # List past runs
 voicetest runs get <run-id>                    # Get run details
+voicetest runs list <agent-id> --include-fix-runs  # Include fix-loop runs
+voicetest runs diagnose <run-id>               # Diagnose failing results into findings
+voicetest import-call --agent <id> --transcript calls.json --metrics m.json  # Import judged calls
 ```
 
 ### Snippet Management (DRY Analysis)
@@ -90,7 +96,20 @@ voicetest platform push retell -a agent.json              # Push to platform
 voicetest evaluate -t transcript.json -m "Agent was polite"    # Evaluate transcript
 voicetest diagnose -a agent.json -t tests.json --auto-fix      # Auto-fix failures
 voicetest chat -a agent.json                                   # Interactive chat
+voicetest findings list <agent>                                # Stored findings (DB-backed)
+voicetest findings set-status false_positive <finding-id>      # Triage a finding
+voicetest fix-loop <agent> --finding <finding-id> --save       # Check and save a fix (server must be stopped)
 ```
+
+`voicetest --json diagnose` prints `diagnosis`, holding the `diagnosis` itself (root cause,
+evidence, fault locations each with a nested `anchor`) and the suggested `fix`. With `--auto-fix` it adds the loop's `verdict`
+(`fixed`, `improved`, `no_change`, `regressed` or `not_reproduced`), `stop_reason`,
+`evaluation_set`, and `fix_attempts`: each keeps `test_passed` and adds `verdict`,
+per-metric `outcomes` (`regressed`, `improved`, `unchanged`, `error` or
+`not_rejudgeable`) and per-call `calls`.
+Fixes are checked by replaying the tests against the unchanged agent as a baseline, then
+against each patched agent. `--save` writes the agent only for a `fixed` attempt; the
+command exits 1 otherwise.
 
 ### Settings
 

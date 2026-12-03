@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 
 
-_SESSION_LOCK = threading.RLock()
+SESSION_LOCK = threading.RLock()
 
 # Session methods that mutate state or hit the DB. Patching these on the
 # instance funnels every access path through the lock — including Query
@@ -49,7 +49,7 @@ _LOCKED_METHODS = (
 
 
 def wrap_session(session: Session) -> Session:
-    """Patch a Session's mutating methods so they serialize on _SESSION_LOCK."""
+    """Patch a Session's mutating methods so they serialize on SESSION_LOCK."""
     for name in _LOCKED_METHODS:
         original = getattr(session, name, None)
         if original is None:
@@ -57,7 +57,7 @@ def wrap_session(session: Session) -> Session:
 
         @functools.wraps(original)
         def locked(*args, _original=original, **kwargs):
-            with _SESSION_LOCK:
+            with SESSION_LOCK:
                 return _original(*args, **kwargs)
 
         setattr(session, name, locked)

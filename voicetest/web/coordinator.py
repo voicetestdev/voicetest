@@ -23,6 +23,7 @@ class RunCoordinator:
         self._bus = BroadcastBus()
         self._cleaning_orphans: set[str] = set()
         self._cleaning_orphans_lock = threading.Lock()
+        self._fix_loops: dict[str, bool] = {}
 
     def start(self, run_id: str) -> None:
         """Register a run as active. Called by start_run before submitting the job."""
@@ -70,6 +71,24 @@ class RunCoordinator:
         if run is None:
             return False
         return result_id in run["cancelled_tests"]
+
+    def start_fix_loop(self, loop_id: str) -> None:
+        """Register a fix loop as running in this process."""
+        self._fix_loops[loop_id] = False
+
+    def end_fix_loop(self, loop_id: str) -> None:
+        """Drop a fix loop's coordination state once its job ends."""
+        self._fix_loops.pop(loop_id, None)
+
+    def is_fix_loop_active(self, loop_id: str) -> bool:
+        return loop_id in self._fix_loops
+
+    def cancel_fix_loop(self, loop_id: str) -> None:
+        if loop_id in self._fix_loops:
+            self._fix_loops[loop_id] = True
+
+    def is_fix_loop_cancelled(self, loop_id: str) -> bool:
+        return self._fix_loops.get(loop_id, False)
 
     @contextlib.contextmanager
     def claim_orphan_cleanup(self, run_id: str):

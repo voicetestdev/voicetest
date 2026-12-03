@@ -1,6 +1,7 @@
 """Tests for the Retell transcript adapter."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -169,3 +170,123 @@ class TestParseRetellFile:
 
         with pytest.raises(ValueError, match="Not valid JSON"):
             parse_retell_file(path)
+
+
+_CALLS = Path(__file__).parents[3] / "fixtures" / "retell" / "calls"
+_FLOW = Path(__file__).parents[3] / "fixtures" / "retell" / "sample_config.json"
+
+
+def _flow_call():
+    return parse_retell_file(_CALLS / "call_flow_judged.json")[0]
+
+
+class TestTranscriptWithToolCalls:
+    def test_node_ids_match_the_conversation_flow(self):
+        flow_nodes = {n["id"] for n in json.loads(_FLOW.read_text())["nodes"]}
+
+        result = _flow_call()
+
+        assert result.nodes_visited == ["greeting", "billing", "support", "billing", "end_call"]
+        assert set(result.nodes_visited) <= flow_nodes
+
+    def test_messages_carry_the_node_they_were_spoken_in(self):
+        transcript = _flow_call().transcript
+        spoken = [(m.role, m.metadata.get("node_id")) for m in transcript if m.role != "tool"]
+
+        assert spoken[:2] == [("assistant", "greeting"), ("user", "greeting")]
+        assert ("assistant", "support") in spoken
+        assert spoken[-1] == ("assistant", "end_call")
+
+    def test_transitions_keep_their_type(self):
+        transitions = [
+            m.metadata
+            for m in _flow_call().transcript
+            if m.role == "tool" and m.metadata["tool_name"].startswith("route_to_")
+        ]
+
+        assert [(t["former_node_id"], t["node_id"], t["transition_type"]) for t in transitions] == [
+            ("greeting", "billing", "normal"),
+            ("billing", "support", "global"),
+            ("support", "billing", "global_go_back"),
+            ("billing", "end_call", "normal"),
+        ]
+
+    def test_tool_call_is_paired_with_its_result(self):
+        result = _flow_call()
+        lookup = next(
+            m for m in result.transcript if m.metadata.get("tool_name") == "lookup_account"
+        )
+
+        assert lookup.role == "tool"
+        assert lookup.metadata["arguments"] == {"account_number": "A-1001"}
+        assert lookup.metadata["result"] == '{"balance": 42.5, "duplicate_charge": true}'
+        assert lookup.metadata["successful"] is True
+        assert lookup.metadata["node_id"] == "billing"
+        assert [(t.name, t.result) for t in result.tools_called] == [
+            ("lookup_account", '{"balance": 42.5, "duplicate_charge": true}'),
+            ("end_call", None),
+        ]
+
+    def test_dtmf_and_injected_messages(self):
+        transcript = _flow_call().transcript
+
+        dtmf = next(m for m in transcript if "dtmf" in m.metadata)
+        injected = next(m for m in transcript if m.metadata.get("injected"))
+        assert (dtmf.role, dtmf.content) == ("user", "[DTMF 1]")
+        assert (injected.role, injected.content) == ("system", "Caller is a premium member.")
+
+    def test_consecutive_utterances_are_merged(self):
+        contents = [m.content for m in _flow_call().transcript if m.role == "assistant"]
+
+        assert "I can see a duplicate charge of $42.50. Would you like a refund?" in contents
+
+    def test_dynamic_variables_and_call_metadata(self):
+        result = _flow_call()
+
+        assert result.dynamic_variables == {"customer_name": "Dana", "account_number": "A-1001"}
+        assert result.call_ref == "call_flow_judged_001"
+        assert result.source_metadata["agent_version"] == 3
+        assert result.source_metadata["collected_dynamic_variables"] == {"refund_confirmed": "true"}
+
+    def test_utterances_get_timestamps_from_word_timings(self):
+        first = _flow_call().transcript[0]
+
+        assert first.timestamp is not None
+        assert first.timestamp.timestamp() == pytest.approx(1764590400.4)
+
+    def test_webhook_envelope_with_tool_call_transcript(self):
+        result = parse_retell_file(_CALLS / "call_webhook.json")[0]
+
+        assert result.call_ref == "call_webhook_002"
+        assert result.nodes_visited == ["greeting", "support"]
+        assert result.dynamic_variables["customer_name"] == "Sam"
+
+    def test_transcript_object_only_call_behaves_as_before(self):
+        result = parse_retell_file(_CALLS / "call_transcript_object_only.json")[0]
+
+        assert [m.role for m in result.transcript] == ["assistant", "user", "assistant"]
+        assert all(m.metadata == {} for m in result.transcript)
+        assert result.nodes_visited == []
+        assert result.call_ref == "call_transcript_only_003"
+
+    def test_transfer_target_and_sms_entries(self, retell_call):
+        call = retell_call(
+            transcript_with_tool_calls=[
+                {"role": "agent", "content": "Transferring you now."},
+                {"role": "transfer_target", "content": "Billing desk, this is Pat."},
+                {"role": "sms", "content": "Here is my email.", "time_sec": 3.0},
+                {"role": "tool_call_result", "tool_call_id": "orphan", "content": "ok"},
+            ]
+        )
+
+        transcript = parse_retell(call)[0].transcript
+
+        assert transcript[1].role == "user"
+        assert transcript[1].metadata["speaker"] == "transfer_target"
+        assert transcript[2].metadata["channel"] == "sms"
+        assert transcript[3].metadata["result"] == "ok"
+
+    def test_non_string_dynamic_variables_are_stringified(self, retell_call):
+        call = retell_call(retell_llm_dynamic_variables={"count": 3, "name": "Dana"})
+
+        assert parse_retell(call)[0].dynamic_variables == {"count": "3", "name": "Dana"}

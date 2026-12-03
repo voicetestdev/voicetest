@@ -1,5 +1,5 @@
 ---
-description: Use voicetest diagnose to identify the node at fault for a failing test and propose a prompt fix, with optional auto-iterate.
+description: Use voicetest diagnose to find where a failing test goes wrong, check proposed prompt fixes against replays, save the fix as a version, and revert it.
 ---
 
 # Diagnose and auto-fix a failing test
@@ -8,14 +8,14 @@ description: Use voicetest diagnose to identify the node at fault for a failing 
 
 **The flow:**
 
-1. Run the failing test through `voicetest diagnose`
-1. Let voicetest identify which node is at fault and propose a prompt change
-1. (Optional) auto-iterate until the test passes
-1. Save the fixed agent
+1. Diagnose the failure: voicetest finds where in the agent the fault is and stores it as a finding
+1. Run a fix loop: voicetest proposes a change and checks it by replaying the test and its neighbours
+1. Save the fix as a new agent version
+1. Revert if it turns out badly
 
 ## One-shot diagnose
 
-The simplest case — you already have the failing run on disk and want a single proposed fix:
+The simplest case — you have the agent and tests on disk and want a single proposed fix:
 
 ```bash
 voicetest diagnose \
@@ -26,15 +26,16 @@ voicetest diagnose \
 
 Voicetest analyzes the agent graph, the failing transcript, and the failed metrics, then prints:
 
-- **Fault location** — which node it believes is at fault
 - **Root cause** — one-line summary in plain English
-- **Proposed change** — the new `state_prompt` text for that node, with a diff
+- **Evidence** — the quoted turns that show the failure
+- **Fault locations** — where it believes the fault is, by anchor label, such as `[node billing]` or `[edge e1]`
+- **Suggested fix** — each change as a diff of the text it replaces
 
-You decide whether to apply it.
+You decide whether to apply it. Pass `--results results.json` to diagnose a previous run instead of rerunning the tests.
 
 ## Auto-fix loop
 
-If you trust the diagnosis enough to let it iterate, `--auto-fix` runs a propose-apply-rerun loop until the test passes or the iteration cap is hit:
+`--auto-fix` runs the fix loop: it checks each proposed change by replaying the tests before trusting it.
 
 ```bash
 voicetest diagnose \
@@ -46,16 +47,14 @@ voicetest diagnose \
   --save fixed_agent.json
 ```
 
-What happens each iteration:
+1. Replay the failing test and the other tests in the results against the unchanged agent. This is the **baseline**. If the failing test passes now, the verdict is `not_reproduced` and nothing is tried.
+1. Apply the proposed change to a copy of the graph, replay the same tests against it, and compare every metric with its baseline.
+1. Give the attempt a verdict: `regressed` if any metric that passed now fails or any score drops by more than the tolerance (`[diagnosis] score_tolerance`, default 0.1), `fixed` if every failed metric passes, `improved` if something got better, else `no_change`.
+1. Stop at `fixed`; otherwise revise, with every earlier attempt in view, until `--max-iterations`.
 
-1. Run the failing test(s) against the current agent
-1. Identify the worst-scoring metric
-1. Propose a prompt edit at the fault node
-1. Apply the edit to a copy of the graph
-1. Re-run the test
-1. If pass → stop. If fail and iterations remain → revise.
+`--save fixed_agent.json` writes the agent only when an attempt is `fixed`. The original `agent.json` is untouched. The command exits 1 unless a fix was found, so it can gate a script.
 
-`--save fixed_agent.json` writes the final fixed graph. The original `agent.json` is untouched.
+With `--json`, the output has the `diagnosis`, the loop's `verdict`, `stop_reason` and `evaluation_set`, and `fix_attempts`. Each attempt keeps `test_passed` and adds its `verdict`, per-metric `outcomes` and per-call `calls`.
 
 !!! tip "Cap iterations defensively"
 
@@ -63,16 +62,26 @@ What happens each iteration:
 
 ## In the web UI
 
-The auto-fix loop is also available in the browser, and it's much easier to inspect:
+The browser keeps every diagnosis and attempt, so it's easier to inspect:
 
-1. Click any failed result in the runs list
-1. Click **Diagnose**
-1. Review the proposed change in an editable textarea (you can tweak the wording before applying)
-1. Click **Apply & Test** — the change is applied to a copy of the graph and the test re-runs
-1. A score comparison shows original vs. new with deltas
-1. Click **Try Again** to revise based on the latest scores, or **Save Changes** to persist
+1. Open the failed result in the Runs tab and click **Diagnose**. The panel summarises the finding and links to it. To diagnose every failure in a run at once, click **Diagnose failures (N)** on the run header.
+1. Click **Start fix loop** (or **Retest** on the finding in the Findings tab) to start a fix loop on the server. A chip above the agent tabs shows its progress, with **Cancel**.
+1. Open the finding to follow the attempts timeline: the changes applied and skipped, the verdict, and per test the baseline and patched outcome with links to both results.
+1. Click **Save fix** on the attempt you want. It becomes the agent's new current version. If the agent changed in the meantime and the changes no longer apply, the save is refused with the conflicting changes; **Retest** on the current version.
 
-For end-to-end automation, the **Auto-Fix Mode** toggle runs the same loop without prompting between iterations. Configure stop condition ("On improvement" or "When all pass") and max iterations (1–10).
+If the finding was a judge mistake, mark it **false positive**: voicetest proposes a guideline so later diagnoses are more careful with that metric.
+
+## Revert a fix
+
+Every save is a version. Open **History** under the Agent tab to see them, diff any two, and **Revert** to an earlier one, which becomes a new version. From the CLI:
+
+```bash
+voicetest agent versions <agent-id>
+voicetest agent diff <agent-id> <from-version-id> <to-version-id>
+voicetest agent revert <version-id>
+```
+
+To run a fix loop for a stored finding from the CLI, stop `voicetest serve` (the CLI opens the database directly) and run `voicetest fix-loop <agent> --finding <finding-id> --save`.
 
 ## What diagnose is good at
 
@@ -91,5 +100,6 @@ When you spot one of these, fall back to manual editing. The diagnosis output st
 ## Related
 
 - [Regression-test prompt changes](regression-test-prompt-changes.md) — when you've made the fix, validate it across the whole suite
-- [Features: Diagnosis & auto-fix](../features.md#diagnosis-auto-fix) — full reference
-- [CLI Reference: diagnose](../cli.md#testing) — every flag
+- [Diagnose and fix imported calls](diagnose-imported-calls.md) — the same loop for production calls judged elsewhere
+- [Features: Diagnosis & findings](../features.md#diagnosis-findings) and [Fix loops](../features.md#fix-loops) — full reference
+- [CLI Reference: findings and fix loops](../cli.md#findings-and-fix-loops) — every command

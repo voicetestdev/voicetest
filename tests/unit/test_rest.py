@@ -11,9 +11,9 @@ import pytest
 
 from voicetest.importers.retell import RetellImporter
 from voicetest.models.results import MetricResult
-from voicetest.services.agents import AgentService
 from voicetest.services.runs import RunService
 from voicetest.services.testing.cases import TestCaseService
+from voicetest.services.versions import AgentVersionService
 from voicetest.storage.repositories import CallRepository
 from voicetest.web.calls import CallManager
 from voicetest.web.rest import StartCallRequest
@@ -52,8 +52,8 @@ class TestStartCallDeferredSave:
 
     @pytest.mark.asyncio
     async def test_save_run_resolves_services_at_call_time(self):
-        agent_service = MagicMock()
-        agent_service.load_graph.return_value = (MagicMock(), MagicMock())
+        version_service = MagicMock()
+        version_service.load.return_value = (MagicMock(), MagicMock(), {"id": "v1"})
 
         test_case = MagicMock(user_prompt="## Goal\ndrive the call")
         test_service = MagicMock()
@@ -75,7 +75,7 @@ class TestStartCallDeferredSave:
         call_manager.start_call = fake_start
 
         container = self._Container()
-        container.register(AgentService, agent_service)
+        container.register(AgentVersionService, version_service)
         container.register(TestCaseService, test_service)
         container.register(CallRepository, call_repo)
         container.register(CallManager, call_manager)

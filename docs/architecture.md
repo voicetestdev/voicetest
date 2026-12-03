@@ -1,5 +1,5 @@
 ---
-description: How voicetest is structured — the AgentGraph IR, the conversation engine, and how tests, runs, and storage fit together.
+description: How voicetest is structured — the AgentGraph IR, the conversation engine, agent versions, the fix loop, and how tests, runs, and storage fit together.
 ---
 
 # Architecture
@@ -14,7 +14,8 @@ Voicetest is built around one central data structure — the **AgentGraph IR** �
               └────────────────────┬────────────────────┘
                                    │
               ┌────────────────────▼────────────────────┐
-  Services    │  agents · runs · diagnosis · snippets   │
+  Services    │ agents · versions · runs · findings ·   │
+              │ fix loops · guidelines · snippets       │
               └────────────────────┬────────────────────┘
                                    │
                        ┌───────────┼───────────┐
@@ -77,6 +78,38 @@ Runs, results, agents, and test cases persist to **DuckDB** at `.voicetest/data.
 
 Imported and replay runs share the same tables as simulated runs, with status differentiation (`status="imported"` vs `status="pass"|"fail"|"error"`).
 
+Each run records its purpose (`test`, `import`, `live`, `replay`, `fix_baseline` or `fix_attempt`), the agent version it ran against, and a hash of the metrics configuration it was judged with. Findings, their anchors and evidence, fix loops and attempts, guidelines and skill revisions have tables of their own.
+
+## Agent versions
+
+`AgentVersionService` is the only way an agent's graph is written. Every write (import, edit, saved fix, revert, migration) goes through `commit()`, which applies the change to the current graph and stores the result as a new immutable, numbered version, then moves `agents.current_version_id`. Identical content (by hash of the canonical graph JSON) records nothing. Writes for one agent are serialised, by a row lock on PostgreSQL and a per-agent lock on DuckDB.
+
+Fix attempts create `candidate` versions with `create_candidate()`; they are never current and never written to disk. `promote()` saves an attempt's changes on top of the current version, re-applying them if the agent moved on, and `revert()` copies an earlier version's content into a new one.
+
+For an agent linked to a file, the file is the source of truth and versions keep its exact bytes. Loading the agent compares the file with its current version and records a `file` version if it changed outside voicetest. Saving re-exports the graph, checks that it re-imports to the same graph, refuses if the file changed meanwhile, and replaces the file atomically. Formats with no JSON exporter are read-only.
+
+## Diagnosis and fix loops
+
+The pure logic lives in the `voicetest/rsi` package, free of storage and transport:
+
+| Module          | Responsibility                                                                        |
+| --------------- | ------------------------------------------------------------------------------------- |
+| `formatting.py` | Agent graph text for the diagnosis prompt, with an anchor label on each editable text |
+| `anchors.py`    | Resolve, edit and parse anchors against an agent graph                                |
+| `apply.py`      | Apply proposed text changes, reporting what was applied and why the rest was skipped  |
+| `evidence.py`   | Verify evidence quotes against the turns they cite                                    |
+| `metrics.py`    | Each metric result's kind, stable key and the criterion to judge it again             |
+| `compare.py`    | Compare metrics between baseline and patched replays, and decide an attempt's verdict |
+| `divergence.py` | Where a replay departs from its baseline replay                                       |
+| `loop.py`       | `FixLoop`: baseline, attempts, revision and stopping, over an abstract store          |
+| `diff.py`       | Text-level differences between two agent graphs                                       |
+| `coverage.py`   | Which nodes and edges results reached, and where findings sit                         |
+| `skill.py`      | Render the per-agent improvement skill                                                |
+
+Services wrap it with storage: `DiagnosisService` calls the judge, `FindingService` stores findings and evidence, `FixLoopService` builds a loop's evaluation set and job, `Replayer` replays calls, and `GuidelineService` proposes guidelines and renders the skill.
+
+`FixLoopRunner` drives one queued job through `FixLoop`. The REST endpoint schedules it as a background task; `voicetest fix-loop` runs it in the foreground. Replays are stored as runs with purpose `fix_baseline` and `fix_attempt`. Cancellation goes through `RunCoordinator`, which keeps a cancel flag per loop running in the process; the `cancelling` status is also stored, so a cancel from another process is seen before the next replay. A heartbeat marks a loop whose process stopped as `error`. Each change of state is published as a `fix_loop_updated` event on the agent's runs feed (`/api/agents/{id}/runs/ws`), which the UI uses for the live fix-loop chip.
+
 The Web UI, REST API, and CLI all read and write through the same repository layer; no surface holds private state.
 
 ## Layered structure
@@ -87,6 +120,7 @@ The Web UI, REST API, and CLI all read and write through the same repository lay
 | **Exporters** | Render AgentGraph back to platform-specific JSON, code, or diagrams            |
 | **Engine**    | Drive an AgentGraph through a conversation, producing TestResults              |
 | **Judges**    | Evaluate TestResult transcripts against metrics (LLM) or rules (deterministic) |
+| **RSI**       | Diagnosis formatting, anchors, fix application, comparison and the fix loop    |
 | **Services**  | Orchestrate above for the CLI, REST, and Web UI surfaces                       |
 | **Storage**   | DuckDB-backed repositories                                                     |
 

@@ -24,6 +24,8 @@ from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.metrics import tag_global
+from voicetest.rsi.metrics import tag_llm
 from voicetest.services.settings import SettingsService
 from voicetest.settings import resolve_model
 from voicetest.simulator.user_sim import SimulatorResponse
@@ -116,8 +118,7 @@ class TestExecutionService:
                     on_error=on_error,
                     use_heard=use_heard,
                 )
-                result = result.model_copy(update={"metric": f"[{gm.name}]"})
-                results.append(result)
+                results.append(tag_global(result, gm))
 
         return results
 
@@ -221,13 +222,16 @@ class TestExecutionService:
                 metric_judge._mock_mode = True
 
                 mock_results = [
-                    MetricResult(
-                        metric=m,
-                        score=0.9,
-                        passed=True,
-                        reasoning="Mock evaluation",
-                        threshold=threshold,
-                        confidence=0.9,
+                    tag_llm(
+                        MetricResult(
+                            metric=m,
+                            score=0.9,
+                            passed=True,
+                            reasoning="Mock evaluation",
+                            threshold=threshold,
+                            confidence=0.9,
+                        ),
+                        m,
                     )
                     for m in test_case.metrics
                 ]
@@ -236,13 +240,16 @@ class TestExecutionService:
                         if gm.enabled:
                             gm_threshold = gm.threshold if gm.threshold is not None else threshold
                             mock_results.append(
-                                MetricResult(
-                                    metric=f"[{gm.name}]",
-                                    score=0.9,
-                                    passed=True,
-                                    reasoning="Mock global metric evaluation",
-                                    threshold=gm_threshold,
-                                    confidence=0.9,
+                                tag_global(
+                                    MetricResult(
+                                        metric=f"[{gm.name}]",
+                                        score=0.9,
+                                        passed=True,
+                                        reasoning="Mock global metric evaluation",
+                                        threshold=gm_threshold,
+                                        confidence=0.9,
+                                    ),
+                                    gm,
                                 )
                             )
                 metric_judge._mock_results = mock_results
@@ -349,6 +356,7 @@ class TestExecutionService:
                 model_overrides=overrides,
                 judge_input=options.judge_input,
                 events=conversation if options.judge_input == JUDGE_INPUT_EVENTS else [],
+                dynamic_variables=test_case.dynamic_variables,
             )
 
         except BaseExceptionGroup as eg:
@@ -365,6 +373,7 @@ class TestExecutionService:
                 models_used=models_used,
                 model_overrides=overrides,
                 judge_input=options.judge_input,
+                dynamic_variables=test_case.dynamic_variables,
             )
         except Exception as e:
             duration_ms = int((datetime.now() - start_time).total_seconds() * 1000)
@@ -378,6 +387,7 @@ class TestExecutionService:
                 models_used=models_used,
                 model_overrides=overrides,
                 judge_input=options.judge_input,
+                dynamic_variables=test_case.dynamic_variables,
             )
 
     async def run_tests(

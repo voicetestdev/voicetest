@@ -16,6 +16,7 @@ from collections.abc import Awaitable
 from collections.abc import Callable
 
 from voicetest.llm import _invoke_callback
+from voicetest.models.results import TRANSFER_TARGET_SPEAKER
 from voicetest.models.results import Message
 from voicetest.simulator.user_sim import SimulatorResponse
 from voicetest.util.retry import OnErrorCallback
@@ -42,7 +43,11 @@ class ScriptedUserSimulator:
 
     def __init__(self, source_transcript: list[Message]):
         """Initialize from a source transcript."""
-        self._user_turns: list[str] = [m.content for m in source_transcript if m.role == "user"]
+        self._user_turns: list[str] = [
+            m.content
+            for m in source_transcript
+            if m.role == "user" and m.metadata.get("speaker") != TRANSFER_TARGET_SPEAKER
+        ]
         self._index = 0
 
     async def generate(

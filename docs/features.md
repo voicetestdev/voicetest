@@ -1,5 +1,5 @@
 ---
-description: Format conversion, platform integration, snippets, global metrics, diagnosis, audio evaluation, live audio testing, decomposition, caching, and transcript replay.
+description: Format conversion, platform integration, snippets, global metrics, diagnosis and fix loops, agent versions, audio evaluation, live audio testing, decomposition, caching, and transcript replay.
 ---
 
 # Features
@@ -108,34 +108,106 @@ Example use cases:
 - Brand voice consistency across all conversations
 - Safety guardrails and content policy adherence
 
-## Diagnosis & auto-fix
+## Diagnosis & findings
 
-When a test fails, voicetest can diagnose the root cause and suggest concrete prompt changes to fix it. Available from the CLI and the Web UI.
+When a result fails — a simulated test, a live call, or an imported call judged elsewhere — voicetest can diagnose the root cause: where in the agent the fault sits and which transcript turns show it. Only failed metrics are diagnosed.
 
-**CLI:**
+Every diagnosis is stored as a **finding**:
+
+- **Root cause** — one or two sentences in plain English.
+- **Anchors** — where the fault is: the general prompt, a node prompt, an edge condition, a global node's entry or go-back condition, a snippet, a missing edge, or a dynamic variable. An anchor whose node, edge or snippet no longer exists in the version you're looking at is shown as **stale**.
+- **Evidence** — one row per failed metric and result, with the quoted turns. Quotes that don't appear in the turn they cite are dropped.
+- **Status** — `open`, `fix_proposed`, `fixed`, `not_reproduced`, `false_positive` or `wont_fix`. A fix loop sets the first four; you set `false_positive` and `wont_fix`, and can reopen any finding.
+
+A finding records the agent version and judge model it was diagnosed with. Dynamic variables can be blamed but never fixed, since their values come from the caller's own systems.
+
+In the Runs tab, **Diagnose** is offered on any failing result, imported calls included. The diagnosis panel summarises the finding and links to it; **Start fix loop** (or **Diagnose & fix** in one step) starts a [fix loop](#fix-loops). Through the API, `POST /api/results/{id}/diagnose` diagnoses a stored result, and `POST /api/agents/{id}/diagnose` also takes a transcript with metric results from `/api/evaluate`.
+
+### Diagnosing a whole run
+
+**Diagnose failures (N)** on a run's header, `voicetest runs diagnose RUN_ID` or `POST /api/runs/{id}/diagnose` diagnoses every failing result in the run, up to `[diagnosis] max_calls`. Failures with the same root cause at the same place become one finding with an evidence row per result, or are added as evidence to a matching open finding. No fix is suggested until a fix loop starts. If a finding groups failures that turn out to have different causes, **split** it: the evidence rows you pick move to a new open finding.
+
+### Findings tab
+
+The agent's **Findings** tab lists its findings, with a count badge and a badge for open ones.
+
+- **Summary cards** — total, open, fix proposed, fixed and not reproduced; click one to filter by it.
+- **Views** — All findings, By run, or By node.
+- **Filters** — text, status, anchor kind, node, run and source (simulated, live, imported, replay). Filters are remembered per browser.
+- **Table** — status pill, root cause, anchor chips (stale anchors styled as such) and an **Evidence: N** chip. **Select** mode changes the status of several findings at once.
+- **Row actions** — **Retest** starts a fix loop, after confirming the evaluation set's size and an estimate of LLM calls; **Diagnose again**; **Open on plot**.
+
+A finding's page (`#/agent/{id}/findings/{fid}`) shows its evidence quotes (withdrawn ones struck through), anchors, **Split**, the attempts timeline, and the guidelines used or proposed for it, which you can accept, reject or edit. A `not_reproduced` finding explains that the failure didn't recur in the baseline replay, and offers **Mark false positive** and **Won't fix**.
+
+The CLI has the same triage: `voicetest findings list`, `findings show` and `findings set-status`. See the [CLI reference](cli.md#findings-and-fix-loops).
+
+## Fix loops
+
+A fix loop checks proposed fixes for a finding by replaying recorded calls. It runs on the server: start it with **Start fix loop** or **Diagnose & fix** on a failing result, **Retest** on a finding, `voicetest fix-loop AGENT --finding ID`, or `POST /api/agents/{id}/fix-loops`.
+
+1. **Evaluation set** — the finding's calls (targets) plus, by default, the other calls in the same runs, sampled deterministically down to `[diagnosis] max_calls`. Calls with no metrics that can be judged again (rule metrics such as `includes:` or `pattern:`) are left out.
+1. **Baseline** — every call is replayed against the agent's current version and judged. If every target metric passes, the verdict is `not_reproduced` and no fix is tried: voicetest's engine is not your production agent, so it only compares its own replays with each other.
+1. **Attempts** — each attempt applies a fix to the base version as a `candidate` version, replays the same calls against it, and compares every metric on every call with its baseline replay. A metric **regressed** if it passed and now fails, or its score fell by more than the score tolerance (`[diagnosis] score_tolerance`, default 0.1); it **improved** the other way round; anything else is unchanged.
+1. **Revise** — the next attempt sees every earlier attempt. The loop stops at `fixed`, at the iteration cap (default 3), when a revision would produce an agent it already tried, or when cancelled.
+
+Each attempt gets a verdict:
+
+| Verdict          | Meaning                                                                           |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `regressed`      | A metric on any call in the evaluation set regressed. The attempt is rejected.    |
+| `fixed`          | Every target metric now passes, with no regressions.                              |
+| `improved`       | Some metric improved, on a target or any other call, but not every target passes. |
+| `no_change`      | Nothing improved.                                                                 |
+| `not_reproduced` | (Loop only.) The target failures passed in the baseline, so nothing was tried.    |
+
+A replay follows the recorded user turns, so once the patched agent replies differently they may no longer fit. Each call records where its replay departed from the baseline; a regression on a call that diverged before the judged turn is reported but doesn't reject the attempt.
+
+!!! note "Keep the LLM cache on"
+
+    With the [response cache](#llm-response-cache) on, unchanged turns replay identically in the baseline and the attempt. With it off, every call is re-sampled and verdicts are noisier; the loop records this and the UI and CLI warn about it.
+
+Nothing becomes current until you save it. **Save fix** (`POST /api/fix-attempts/{id}/save`, or `voicetest fix-loop --save` for a `fixed` attempt) makes the attempt the agent's new version and marks the finding `fixed` if its verdict was. If the agent changed since the attempt started, the changes are re-applied to the current version and the attempt is marked as needing a recheck; if they no longer apply, the save is refused (409) with the conflicting changes, and you can **Retest** on the current version.
+
+### Attempts timeline
+
+A finding's page shows each attempt: the changes applied and those skipped with their reason (text not found, found more than once, inside a snippet or a dynamic variable value, and so on), the verdict, token usage, and one row per call with its baseline and patched outcome, where it diverged, and links to both results. Compare baseline and patched runs here; there is no separate run comparison view. A warning shows when the loop ran with the cache off.
+
+While a loop runs, a chip above the agent tabs shows its progress with **Cancel**; it is restored after a reload. Fix-loop baseline and attempt runs are hidden from the Runs list and count; **Show fix runs** (or `voicetest runs list --include-fix-runs`) shows them.
+
+### From the CLI
+
+`voicetest diagnose` works on agent and test files without the database:
 
 ```bash
-# One-shot: print fault location and proposed prompt change
+# Print the root cause, fault locations and proposed change
 voicetest diagnose --agent agent.json --tests tests.json --test "Schedules an appointment"
 
-# Auto-fix loop: propose, apply, re-run until pass or iteration cap
+# Run the fix loop over the results' calls, and write a fixed agent
 voicetest diagnose --agent agent.json --tests tests.json --all \
   --auto-fix --max-iterations 5 --save fixed_agent.json
 ```
 
-`--save` writes the fixed graph; the original `agent.json` is untouched.
+`--auto-fix` replays the failing test and the other tests as a baseline and checks each attempt against it, as above. `--save` writes the agent only when an attempt is `fixed`; `agent.json` is untouched.
 
-**Web UI:**
+For a full walkthrough, see the [Diagnose a failing test recipe](recipes/diagnose-failing-test.md); for production calls, see [Diagnose and fix imported calls](recipes/diagnose-imported-calls.md).
 
-1. **Diagnose** — Click "Diagnose" on a failed result. The LLM analyzes the graph, transcript, and failed metrics to identify fault locations and root cause.
-1. **Review & Edit** — Proposed changes are shown as editable textareas. Modify the suggested text before applying.
-1. **Apply & Test** — Click "Apply & Test" to apply changes to a copy of the graph and rerun the test. A score comparison table shows original vs. new scores with deltas.
-1. **Iterate** — If not all metrics pass, click "Try Again" to revise the fix based on the latest results.
-1. **Save** — Click "Save Changes" to persist the fix to the agent graph.
+## Agent versions
 
-**Auto-Fix Mode** in the UI runs the same loop without prompting between iterations. Configure stop condition ("On improvement" or "When all pass") and max iterations (1–10, default 3).
+Every change to a stored agent is saved as a numbered, immutable version: imports, edits in the UI or API, `agent update --model`, saved fixes, reverts, and migrations. Each records its origin (`import`, `edit`, `file`, `fix`, `revert`, `migration`), who made it (`ui`, `api` or `cli`) and, for a saved fix, the finding it fixed. Saving identical content creates no version. Runs record the version they ran against.
 
-For a full walkthrough including what diagnose is good and bad at, see the [Diagnose a failing test recipe](recipes/diagnose-failing-test.md).
+For an agent **linked to a file**, the file stays the source of truth. Each version keeps the file's exact bytes, edits made outside voicetest are recorded as `file` versions the next time the agent is loaded, and saves are written atomically. Linked files in a format voicetest can't write back (for example VAPI or LiveKit) are read-only.
+
+The **History** view under the Agent tab (`#/agent/{id}/config/history`) lists versions (`v<number>`, origin, who made it, and the linked finding). Pick two to diff them (`#/agent/{id}/config/history/{a}..{b}`); the diff is also drawn on the plot. **Revert** makes an earlier version current again as a new `revert` version, restoring a linked file byte for byte; it is disabled, with the reason, for read-only linked agents. A strip above the agent tabs shows the current version, the judge model and any running fix loop.
+
+From the CLI: `voicetest agent versions`, `agent version`, `agent diff` and `agent revert`.
+
+## Improvement skill & guidelines
+
+Each agent has an **improvement skill**, an [Agent Skills](https://agentskills.io) skill that tells an LLM how to diagnose and fix this agent. It holds generic guidance and a summary of the agent (`SKILL.md`), the agent's accepted guidelines (`references/guidelines.md`), and notes written by people (`references/notes.md`). It is for improving the agent and is never given to the agent itself.
+
+**Guidelines** are proposed when findings close: a false positive proposes a `judge_caution` for its metric, a saved fix a `fix_pattern` at the anchor it changed, a `not_reproduced` finding a `replay_gap`, and a regressing attempt an `avoid`. They are never accepted automatically. Active guidelines that match a failure's agent, metrics or nodes are given to later diagnoses and fixes, and each guideline reports how attempts that used it turned out.
+
+The **Improvement skill** panel in the Findings tab renders the skill's files, edits the notes, exports the skill as a zip, and lists guidelines with their stats to accept, reject, retire or edit. From the CLI: `voicetest guidelines list|accept|retire` and `voicetest agent skill export`. With `[diagnosis] write_skill_to_disk`, a linked agent's skill is also written next to the file whenever it changes (`agent.improve/` for `agent.json`).
 
 ## Audio evaluation
 
@@ -231,10 +303,11 @@ Parallel runs are bounded by your provider's rate limits, which are usually set 
 
 Voicetest can ingest real production call transcripts as Runs, alongside the simulated runs the harness generates. Imported transcripts share the same storage and UI surfaces as simulated runs, and can be **replayed** against the agent's current graph to detect behavioral drift.
 
-| Operation        | What it does                                                                                             | UI                                       | CLI                                                         | REST                                            |
-| ---------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------- |
-| **Import calls** | Parse a platform-specific transcript dump and persist as a Run with `status="imported"` Results          | "Import Calls…" button on the agent page | `voicetest import-call --agent <id> --transcript file.json` | `POST /api/agents/{id}/import-call` (multipart) |
-| **Replay**       | Drive a fresh conversation against the agent's current graph using a source Run's user turns as a script | "Replay" button on the run detail page   | `voicetest replay <run-id>`                                 | `POST /api/runs/{id}/replay`                    |
+| Operation        | What it does                                                                                                                  | UI                                       | CLI                                                                                          | REST                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| **Import calls** | Parse a platform-specific transcript dump and persist as a Run with `status="imported"` Results                               | "Import Calls…" button on the agent page | `voicetest import-call --agent <id> --transcript file.json`                                  | `POST /api/agents/{id}/import-call` (multipart)                   |
+| **Judge calls**  | Attach metric results judged elsewhere to imported calls, making them `pass` or `fail`                                        | —                                        | `import-call --metrics m.json`, `voicetest results set-metrics <result-id> --metrics m.json` | `metrics` part of `import-call`, `POST /api/results/{id}/metrics` |
+| **Replay**       | Drive a fresh conversation against the agent's current graph using a source Run's user turns as a script, then judge it again | "Replay" button on the run detail page   | `voicetest replay <run-id>`                                                                  | `POST /api/runs/{id}/replay`                                      |
 
 ### Supported formats
 
@@ -253,20 +326,50 @@ Voicetest can ingest real production call transcripts as Runs, alongside the sim
 }
 ```
 
-The adapter maps Retell's `role: "agent"` → `role: "assistant"` (voicetest convention) and ignores word-level timing details.
+The adapter maps Retell's `role: "agent"` → `role: "assistant"` (voicetest convention). Retell's List Calls (v3) omits transcripts, so import Get Call objects or `call_ended`/`call_analyzed` webhook payloads.
+
+When a call has `transcript_with_tool_calls`, it is read instead of `transcript_object`:
+
+| Entry                                       | Becomes                                                                                                                                  |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent` / `user` utterance                  | An assistant or user message, tagged with the node it was spoken in; consecutive utterances by the same speaker are merged               |
+| `node_transition`                           | A transition message keeping `transition_type` (`normal`, `global`, `global_go_back`, `interrupt_go_back`); the result's `nodes_visited` |
+| `tool_call_invocation` + `tool_call_result` | One tool message with the tool name, parsed arguments and result, paired by `tool_call_id`                                               |
+| `dtmf`                                      | A user message `[DTMF 1]`                                                                                                                |
+| `sms`                                       | A user message marked `sms`                                                                                                              |
+| `injected`                                  | A system message                                                                                                                         |
+| `transfer_target` utterance                 | A user message marked as the transfer target, which replays skip                                                                         |
+
+Node IDs match the agent's because the Retell conversation-flow importer keeps Retell's node IDs. `retell_llm_dynamic_variables` become the result's dynamic variables, used when it is replayed; `call_id` is kept as `call_ref`, and `agent_version` and `collected_dynamic_variables` are kept in `source_metadata`.
+
+### Judged imports
+
+Pass `--metrics` (CLI) or a `metrics` file part (REST) holding metric results keyed by call ID:
+
+```json
+{
+  "call_abc123": [
+    {"metric": "Agent tells the caller when the refund will arrive", "passed": false, "score": 0.2, "threshold": 0.7, "reasoning": "No timeline given."}
+  ]
+}
+```
+
+Each metric needs `metric` and either `passed` or `score` with `threshold`. They are stored with `kind` `external`; `criterion`, the text used to judge it again on replay, defaults to the metric name. A call with metrics is `pass` or `fail`; one without stays `imported`. `POST /api/results/{id}/metrics` with `{"metrics": [...]}` replaces an existing result's metrics the same way.
 
 Other platforms (VAPI, LiveKit, Telnyx, Bland) are **not yet supported** — `--format` is parameterized so adapters can be added without breaking changes.
 
 ### Data model
 
 - **Imported run** — a `Run` whose `Result`s have `status="imported"`, `test_case_id=null`, `call_id=null`. Each Result holds one call's transcript.
-- **Replay run** — a `Run` produced by replaying a source Run. Results have `status="pass"` (replay results are passive captures of live behavior; judging happens later when metrics are configured).
+- **Replay run** — a `Run` produced by replaying a source Run, with purpose `replay`. Each Result links to the result it replayed (`source_result_id`) and is judged with that result's metrics that can be judged again: LLM metrics, external metrics, and global metrics (with the criterion and threshold now in the agent's metrics settings). Rule metrics are not judged again. A replay with nothing to judge keeps `imported` for an imported source, else `pass`.
 
 Both kinds render in the existing runs UI alongside simulated runs. The runs list shows an "imported" badge for runs whose Results are all imported.
 
 ### Replay semantics
 
-`ScriptedUserSimulator` yields the source's recorded user turns in order. The live agent's responses replace the recorded ones; the source's agent turns are not used. If the live agent diverges from the recorded conversation, the next recorded user turn may not fit perfectly — the replay continues anyway, since the conversation as a whole still produces a transcript you can judge.
+`POST /api/runs/{id}/replay` starts the replay in the background and returns the new run's `id`, `agent_id`, `started_at`, `test_count` and `concurrency`; progress arrives over the run WebSocket like a test run. `voicetest replay` waits for it to finish. A call whose replay fails is recorded as an `error` result and the rest carry on. Audio evaluation is off for replays.
+
+Simulated test results are rerun from their test case. For other results, `ScriptedUserSimulator` yields the source's recorded user turns in order, with the source's dynamic variables. The live agent's responses replace the recorded ones; the source's agent turns are not used. If the live agent diverges from the recorded conversation, the next recorded user turn may not fit perfectly — the replay continues anyway, since the conversation as a whole still produces a transcript you can judge.
 
 Replay is **best-effort**: there is no LLM-based divergence handling in v1.
 
@@ -281,7 +384,7 @@ For the workflow walkthrough, see the [Import call history recipe](recipes/impor
 
 ## Web UI
 
-`voicetest serve` starts a local server at [http://localhost:8000](http://localhost:8000) with visual surfaces for every feature on this page — graph visualization, test management, streaming transcripts, run history, side-by-side run comparison, diagnosis, audio evaluation, and settings.
+`voicetest serve` starts a local server at [http://localhost:8000](http://localhost:8000) with visual surfaces for every feature on this page — graph visualization, test management, streaming transcripts, run history, findings and fix loops, agent version history, audio evaluation, and settings.
 
 The REST API lives at [http://localhost:8000/api](http://localhost:8000/api). Full API documentation: [voicetest.dev/api](https://voicetest.dev/api/).
 

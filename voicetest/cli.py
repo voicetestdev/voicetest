@@ -12,11 +12,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from uuid import uuid4
 
 import click
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 from rich.tree import Tree
 import uvicorn
 
@@ -25,20 +27,54 @@ from voicetest.container import create_container
 from voicetest.demo import get_demo_agent
 from voicetest.demo import get_demo_tests
 from voicetest.engine.conversation import ConversationEngine
+from voicetest.exceptions import InvalidTransitionError
+from voicetest.exceptions import NotFoundError
+from voicetest.exceptions import NotRejudgeableError
+from voicetest.exceptions import ReadOnlyAgentError
+from voicetest.exceptions import RoundTripError
+from voicetest.exceptions import VersionConflictError
 from voicetest.importers.transcripts.retell import parse_retell_file
+from voicetest.models.agent import AgentGraph
+from voicetest.models.anchor import Anchor
+from voicetest.models.anchor import AnchorKind
 from voicetest.models.diagnosis import DiagnosisResult
 from voicetest.models.diagnosis import FaultLocation
 from voicetest.models.diagnosis import PromptChange
 from voicetest.models.events import JudgeEvent
+from voicetest.models.finding import PERSON_STATUSES
+from voicetest.models.finding import FindingStatus
+from voicetest.models.fix_loop import FixLoopParams
+from voicetest.models.fix_loop import FixLoopRecord
+from voicetest.models.fix_loop import LoopVerdict
+from voicetest.models.guideline import GuidelineDecision
+from voicetest.models.guideline import GuidelineStatus
 from voicetest.models.results import Message
-from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.anchors import complete_anchor
+from voicetest.rsi.compare import failed_keys
+from voicetest.rsi.formatting import DynamicVariableContext
+from voicetest.rsi.formatting import variable_values
+from voicetest.rsi.loop import EvaluationCall
+from voicetest.rsi.loop import FixLoop
+from voicetest.rsi.loop import LoopInput
+from voicetest.rsi.loop import MemoryFixStore
+from voicetest.rsi.loop import build_evaluation_set
+from voicetest.rsi.loop import check_targets_rejudgeable
+from voicetest.rsi.metrics import external_metric
+from voicetest.rsi.metrics import external_metrics_by_call
 from voicetest.runner import TestRunContext
 from voicetest.services import AppServices
 from voicetest.services import build_app_services
+from voicetest.services.fix_loops import loop_params
+from voicetest.services.replay import Replayer
+from voicetest.services.replay import ReplayParams
+from voicetest.services.runs import PURPOSE_TEST
 from voicetest.services.testing.execution import resolve_run_options
+from voicetest.services.versions import ACTOR
+from voicetest.services.versions import CREATED_BY_CLI
+from voicetest.services.versions import AgentVersionService
 from voicetest.settings import Settings
 from voicetest.tui import VoicetestApp
 from voicetest.tui import VoicetestShell
@@ -46,6 +82,9 @@ from voicetest.util.cache import setup_cache_from_settings
 from voicetest.util.formatting import format_run
 from voicetest.util.retry import RetryError
 from voicetest.util.snippets import suggest_snippets
+
+
+_VERSION_ERRORS = (ValueError, ReadOnlyAgentError, RoundTripError, VersionConflictError)
 
 
 def _services() -> AppServices:
@@ -111,6 +150,8 @@ def main(ctx, json_mode):
     Run without arguments to launch interactive shell."""
     ctx.ensure_object(dict)
     ctx.obj["json"] = json_mode
+    actor_token = ACTOR.set(CREATED_BY_CLI)
+    ctx.call_on_close(lambda: ACTOR.reset(actor_token))
     if ctx.invoked_subcommand is None:
         # No subcommand - launch interactive shell
         app = VoicetestShell(_services())
@@ -285,7 +326,10 @@ async def _run_cli(
     if save_run and agent_id:
         run_svc = svc.runs
         test_ids = {t["name"]: t["id"] for t in svc.test_cases.list_tests(agent_id)}
-        db_run = run_svc.create_run(agent_id)
+        version = svc.versions.find_version(agent_id, run_ctx.graph)
+        db_run = run_svc.create_run(
+            agent_id, purpose=PURPOSE_TEST, agent_version_id=version["id"] if version else None
+        )
         for result in run_result.results:
             run_svc.add_result(db_run["id"], result, test_case_id=test_ids.get(result.test_name))
         run_svc.complete(db_run["id"])
@@ -634,21 +678,20 @@ async def _call_cli(
     json_mode: bool = False,
 ) -> None:
     """Run a single test case as a live audio call and save it as a run."""
-    from voicetest.services.agents import AgentService  # noqa: PLC0415
     from voicetest.services.runs import RunService  # noqa: PLC0415
     from voicetest.services.testing import TestCaseService  # noqa: PLC0415
     from voicetest.storage.repositories import CallRepository  # noqa: PLC0415
     from voicetest.web.calls import CallManager  # noqa: PLC0415
 
     container = create_container()
-    agent_svc = container.resolve(AgentService)
+    versions = container.resolve(AgentVersionService)
     test_svc = container.resolve(TestCaseService)
     call_repo = container.resolve(CallRepository)
     call_mgr = container.resolve(CallManager)
     runs = container.resolve(RunService)
 
     try:
-        _agent, graph = agent_svc.load_graph(agent_id)
+        _agent, graph, version = versions.load(agent_id)
     except (FileNotFoundError, ValueError) as e:
         raise click.UsageError(f"Cannot load agent {agent_id}: {e}") from None
 
@@ -662,6 +705,7 @@ async def _call_cli(
         call_repo,
         persona=test_case.user_prompt,
         max_turns=max_turns,
+        agent_version_id=version["id"],
     )
     call_id = call_info["call_id"]
     active_call = call_mgr.get_active_call(call_id)
@@ -848,12 +892,20 @@ _TRANSCRIPT_FORMATS = {"retell"}
     type=click.Choice(sorted(_TRANSCRIPT_FORMATS)),
     help="Source platform format",
 )
+@click.option(
+    "--metrics",
+    "metrics_path",
+    default=None,
+    type=click.Path(exists=True, path_type=Path),
+    help="JSON file of externally judged metric results keyed by call ID",
+)
 @click.pass_context
-def import_call(ctx, agent_id: str, transcript: Path, format_: str):
+def import_call(ctx, agent_id: str, transcript: Path, format_: str, metrics_path: Path | None):
     """Import call transcripts from a platform export and persist as a Run.
 
     Each conversation in the transcript file becomes a Result inside the
-    created Run, with status="imported" and no test_case_id linkage."""
+    created Run, with no test_case_id linkage. Calls given metrics in
+    --metrics are pass or fail; the rest stay imported."""
     json_mode = ctx.obj.get("json", False)
 
     if format_ != "retell":
@@ -875,7 +927,14 @@ def import_call(ctx, agent_id: str, transcript: Path, format_: str):
         _echo(f"[red]Agent not found: {agent_id}[/red]")
         raise SystemExit(1)
 
-    run = svc.runs.import_calls(agent_id, results)
+    try:
+        metrics = (
+            external_metrics_by_call(json.loads(metrics_path.read_text())) if metrics_path else None
+        )
+        run = svc.runs.import_calls(agent_id, results, metrics)
+    except ValueError as e:
+        _echo(f"[red]Invalid metrics: {e}[/red]")
+        raise SystemExit(1) from None
 
     if json_mode:
         click.echo(json.dumps(run, default=str))
@@ -935,13 +994,6 @@ def replay(ctx, source_run_id: str):
         _echo(f"[red]Source run not found: {source_run_id}[/red]")
         raise SystemExit(1)
 
-    agent_svc = svc.agents
-    try:
-        _agent, graph = agent_svc.load_graph(source["agent_id"])
-    except (ValueError, FileNotFoundError) as e:
-        _echo(f"[red]Failed to load agent graph: {e}[/red]")
-        raise SystemExit(1) from None
-
     options = RunOptions(
         agent_model=settings.models.agent,
         simulator_model=settings.models.simulator,
@@ -949,7 +1001,10 @@ def replay(ctx, source_run_id: str):
     )
 
     try:
-        new_run = asyncio.run(run_svc.replay_run(source_run_id, graph, options))
+        new_run = asyncio.run(run_svc.replay_run(source_run_id, options))
+    except FileNotFoundError as e:
+        _echo(f"[red]Failed to load agent graph: {e}[/red]")
+        raise SystemExit(1) from None
     except ValueError as e:
         _echo(f"[red]Replay failed: {e}[/red]")
         raise SystemExit(1) from None
@@ -1065,7 +1120,11 @@ def agent_create(ctx, agent_path, name):
 def agent_update(ctx, agent_id, name, model):
     """Update an agent's properties."""
     svc = _services().agents
-    result = svc.update_agent(agent_id, name=name, default_model=model)
+    try:
+        result = svc.update_agent(agent_id, name=name, default_model=model)
+    except _VERSION_ERRORS as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
 
     if ctx.find_root().obj.get("json"):
         click.echo(json.dumps(result, indent=2))
@@ -1117,6 +1176,155 @@ def agent_graph(ctx, agent_id):
             snippets_branch.add(name)
 
     console.print(tree)
+
+
+@agent.command("versions")
+@click.argument("agent_id")
+@click.pass_context
+def agent_versions(ctx, agent_id):
+    """List an agent's versions, newest first."""
+    try:
+        versions = _services().versions.list_versions(agent_id)
+    except ValueError as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(versions, indent=2))
+        return
+
+    current_id = _services().agents.get_agent(agent_id).get("current_version_id")
+    table = Table(title="Versions")
+    table.add_column("#", justify="right")
+    table.add_column("ID", style="cyan")
+    table.add_column("Kind")
+    table.add_column("Origin")
+    table.add_column("By")
+    table.add_column("Created")
+    for v in versions:
+        marker = " (current)" if v["id"] == current_id else ""
+        table.add_row(
+            f"{v['number']}{marker}",
+            v["id"],
+            v["kind"],
+            v["origin"],
+            v["created_by"],
+            v["created_at"] or "",
+        )
+    console.print(table)
+
+
+@agent.command("version")
+@click.argument("version_id")
+@click.pass_context
+def agent_version(ctx, version_id):
+    """Show one agent version, including its graph."""
+    try:
+        version = _services().versions.get_version(version_id)
+    except ValueError as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(version, indent=2))
+        return
+
+    for key, value in version.items():
+        if key != "graph":
+            console.print(f"[bold]{key}:[/bold] {value}")
+    console.print(f"[bold]nodes:[/bold] {', '.join(version['graph']['nodes'])}")
+
+
+@agent.command("diff")
+@click.argument("agent_id")
+@click.argument("from_version_id")
+@click.argument("to_version_id")
+@click.pass_context
+def agent_diff(ctx, agent_id, from_version_id, to_version_id):
+    """Show what changed between two of an agent's versions."""
+    try:
+        changes = _services().versions.diff(agent_id, from_version_id, to_version_id)
+    except ValueError as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(changes, indent=2))
+        return
+
+    if not changes:
+        console.print("[dim]No differences[/dim]")
+        return
+    for change in changes:
+        where = " ".join(
+            part
+            for part in (
+                change["node_id"],
+                change["edge_id"],
+                change["go_back_id"],
+                change["snippet_name"],
+            )
+            if part
+        )
+        console.print(f"[bold]{change['kind']}[/bold] {where}")
+        if change["before"] is not None:
+            console.print(Text(f"- {change['before']}", style="red"))
+        if change["after"] is not None:
+            console.print(Text(f"+ {change['after']}", style="green"))
+
+
+@agent.command("revert")
+@click.argument("version_id")
+@click.pass_context
+def agent_revert(ctx, version_id):
+    """Make an earlier version current again, as a new version."""
+    versions = _services().versions
+    try:
+        target = versions.get_version(version_id)
+        _graph, current = versions.revert(target["agent_id"], version_id)
+    except (*_VERSION_ERRORS, FileNotFoundError) as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(current, indent=2))
+        return
+
+    console.print(
+        f"[green]Reverted to version {target['number']}:[/green] "
+        f"now at version {current['number']} ({current['id']})"
+    )
+
+
+@agent.group("skill")
+def agent_skill():
+    """The agent's improvement skill, for LLMs analysing and fixing the agent."""
+
+
+@agent_skill.command("export")
+@click.argument("agent_ref")
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(path_type=Path),
+    help="Zip file to write (default: <skill name>.zip in the current directory)",
+)
+@click.pass_context
+def agent_skill_export(ctx, agent_ref: str, output: Path | None):
+    """Export an agent's improvement skill as an Agent Skills zip. AGENT_REF is an ID or name."""
+    agent_id = _resolve_agent_id(agent_ref)
+    try:
+        name, data = _services().guidelines.export_skill(agent_id)
+    except (NotFoundError, FileNotFoundError, ValueError) as e:
+        _echo(f"[red]{escape(str(e))}[/red]")
+        raise SystemExit(1) from None
+    path = output or Path(f"{name}.zip")
+    path.write_bytes(data)
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps({"name": name, "path": str(path)}))
+        return
+    _echo(f"[green]Wrote skill {name} to {path}[/green]")
 
 
 # ---------------------------------------------------------------------------
@@ -1308,11 +1516,14 @@ def runs():
 @runs.command("list")
 @click.argument("agent_id")
 @click.option("--limit", "-n", default=50, type=int, help="Maximum runs to show")
+@click.option(
+    "--include-fix-runs", is_flag=True, help="Also list fix-loop baseline and attempt runs"
+)
 @click.pass_context
-def runs_list(ctx, agent_id, limit):
+def runs_list(ctx, agent_id, limit, include_fix_runs):
     """List test runs for an agent."""
     svc = _services().runs
-    run_list = svc.list_runs(agent_id, limit)
+    run_list = svc.list_runs(agent_id, limit, include_fix_runs=include_fix_runs)
 
     if ctx.find_root().obj.get("json"):
         click.echo(json.dumps(run_list, indent=2))
@@ -1384,6 +1595,385 @@ def runs_delete(ctx, run_id, yes):
         return
 
     console.print(f"[dim]Deleted run {run_id}[/dim]")
+
+
+@runs.command("diagnose")
+@click.argument("run_id")
+@click.option("--model", help="Judge model for the diagnosis")
+@click.option(
+    "--max-calls",
+    type=click.IntRange(min=1),
+    help="Most failing results to diagnose (default: [diagnosis] max_calls)",
+)
+@click.pass_context
+def runs_diagnose(ctx, run_id: str, model: str | None, max_calls: int | None):
+    """Diagnose a run's failing results into findings, merging shared root causes.
+
+    No fixes are suggested; start a fix loop for a finding to get one."""
+    svc = _services()
+    setup_cache_from_settings(svc.settings.get_settings().cache)
+    try:
+        outcome = asyncio.run(
+            svc.findings.diagnose_run(run_id, judge_model=model, max_calls=max_calls)
+        )
+    except (NotFoundError, ValueError, FileNotFoundError) as e:
+        _echo(f"[red]{escape(str(e))}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(outcome.model_dump(mode="json"), indent=2))
+        return
+    _echo(f"Diagnosed {len(outcome.diagnosed_result_ids)} failing result(s)")
+    if outcome.skipped_result_ids:
+        _echo(f"[yellow]Skipped {len(outcome.skipped_result_ids)} over the cap[/yellow]")
+    for error in outcome.errors:
+        _echo(f"[red]{escape(error.result_id)}: {escape(error.error)}[/red]")
+    for merge in outcome.merges:
+        verb = "New finding" if merge.created else "Merged into"
+        _echo(
+            f"{verb} {merge.finding_id}: {len(merge.result_ids)} result(s) - "
+            f"{escape(merge.root_cause or '')}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Results subgroup
+# ---------------------------------------------------------------------------
+
+
+@main.group()
+def results():
+    """Manage individual run results."""
+
+
+@results.command("set-metrics")
+@click.argument("result_id")
+@click.option(
+    "--metrics",
+    "metrics_path",
+    required=True,
+    type=click.Path(exists=True, path_type=Path),
+    help="JSON list of externally judged metric results",
+)
+@click.pass_context
+def results_set_metrics(ctx, result_id: str, metrics_path: Path):
+    """Store externally judged metric results on a result, replacing its metrics.
+
+    Each metric needs `metric` and `passed` (or `score` and `threshold`). The
+    result becomes pass or fail."""
+    try:
+        raw = json.loads(metrics_path.read_text())
+        raw = raw.get("metrics", []) if isinstance(raw, dict) else raw
+        metrics = [external_metric(m) for m in raw]
+        updated = _services().runs.set_result_metrics(result_id, metrics)
+    except ValueError as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(updated, default=str))
+        return
+    _echo(f"[green]Stored {len(metrics)} metric(s); result is {updated['status']}[/green]")
+
+
+# ---------------------------------------------------------------------------
+# Findings subgroup
+# ---------------------------------------------------------------------------
+
+
+def _resolve_agent_id(agent_ref: str) -> str:
+    """The ID of the agent with this ID or, failing that, this name."""
+    svc = _services().agents
+    if svc.get_agent(agent_ref):
+        return agent_ref
+    matches = [a["id"] for a in svc.list_agents() if a.get("name") == agent_ref]
+    if len(matches) != 1:
+        reason = "several agents are" if matches else "no agent is"
+        _echo(f"[red]Agent not found: {agent_ref} ({reason} named that)[/red]")
+        raise SystemExit(1)
+    return matches[0]
+
+
+def _anchor_summary(anchor: dict) -> str:
+    label = Anchor.model_validate(
+        {k: anchor.get(k) for k in Anchor.model_fields if anchor.get(k) is not None}
+    ).label
+    resolution = anchor.get("resolution") or {}
+    return f"{label} (stale)" if resolution.get("status") == "stale" else label
+
+
+@main.group()
+def findings():
+    """View and triage stored findings."""
+
+
+@findings.command("list")
+@click.argument("agent_ref")
+@click.option(
+    "--status",
+    "statuses",
+    multiple=True,
+    type=click.Choice([s.value for s in FindingStatus]),
+    help="Only findings with this status (repeatable)",
+)
+@click.option("--node", "node_id", help="Only findings anchored at this node")
+@click.option("--run", "run_id", help="Only findings with evidence from this run")
+@click.option(
+    "--source",
+    "source_kind",
+    type=click.Choice(["simulated", "live", "imported", "replay"]),
+    help="Only findings with evidence from results of this kind",
+)
+@click.option(
+    "--anchor-kind",
+    type=click.Choice([k.value for k in AnchorKind]),
+    help="Only findings with an anchor of this kind",
+)
+@click.pass_context
+def findings_list(ctx, agent_ref, statuses, node_id, run_id, source_kind, anchor_kind):
+    """List an agent's findings, newest first. AGENT_REF is an agent ID or name."""
+    agent_id = _resolve_agent_id(agent_ref)
+    found = _services().findings.list_for_agent(
+        agent_id,
+        statuses=list(statuses) or None,
+        node_id=node_id,
+        run_id=run_id,
+        source_kind=source_kind,
+        anchor_kind=anchor_kind,
+    )
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(found, indent=2))
+        return
+
+    table = Table(title="Findings")
+    table.add_column("ID", style="cyan")
+    table.add_column("Status")
+    table.add_column("Anchors")
+    table.add_column("Evidence", justify="right")
+    table.add_column("Root cause")
+    table.add_column("Created")
+    for f in found:
+        table.add_row(
+            f["id"],
+            f["status"],
+            ", ".join(_anchor_summary(a) for a in f["anchors"]),
+            str(len({e["result_id"] for e in f["evidence"]})),
+            Text(f["root_cause"] or ""),
+            f["created_at"] or "",
+        )
+    console.print(table)
+
+
+@findings.command("show")
+@click.argument("finding_id")
+@click.option("--version", "version_id", help="Resolve anchors against this agent version")
+@click.pass_context
+def findings_show(ctx, finding_id, version_id):
+    """Show a finding with its anchors and evidence."""
+    try:
+        finding = _services().findings.get(finding_id, version_id)
+    except NotFoundError as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(finding, indent=2))
+        return
+
+    console.print(f"[bold]Finding:[/bold] {finding['id']}")
+    console.print(f"[bold]Status:[/bold] {finding['status']}")
+    console.print(f"[bold]Agent version:[/bold] {finding['agent_version_id']}")
+    console.print(f"[bold]Judge model:[/bold] {finding['judge_model']}")
+    if finding["fixed_by_version_id"]:
+        console.print(f"[bold]Fixed by version:[/bold] {finding['fixed_by_version_id']}")
+    console.print(f"[bold]Created:[/bold] {finding['created_at']}")
+    console.print(Text(f"Root cause: {finding['root_cause'] or ''}"))
+    console.print("[bold]Anchors:[/bold]")
+    for anchor in finding["anchors"]:
+        console.print(Text(f"  - {_anchor_summary(anchor)}"))
+    console.print("[bold]Evidence:[/bold]")
+    for row in finding["evidence"]:
+        console.print(
+            Text(f"  - result {row['result_id']} (run {row['run_id']}), metric {row['metric_key']}")
+        )
+        for quote in row["quotes"]:
+            console.print(Text(f"      turn {quote['turn_index']}: {quote['quote']}"))
+
+
+@findings.command("set-status")
+@click.argument("status", type=click.Choice(sorted(s.value for s in PERSON_STATUSES)))
+@click.argument("finding_ids", nargs=-1, required=True)
+@click.pass_context
+def findings_set_status(ctx, status, finding_ids):
+    """Set the status of one or more findings: open (reopen), false_positive or wont_fix."""
+    svc = _services()
+    try:
+        updated = svc.findings.set_status(list(finding_ids), status)
+    except (NotFoundError, InvalidTransitionError) as e:
+        _echo(f"[red]{e}[/red]")
+        raise SystemExit(1) from None
+    if status != FindingStatus.OPEN.value:
+        setup_cache_from_settings(svc.settings.get_settings().cache)
+        proposed = asyncio.run(svc.guidelines.propose_for_findings(list(finding_ids)))
+        if proposed:
+            _echo(f"Proposed {len(proposed)} guideline(s); review with `voicetest guidelines list`")
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps(updated, indent=2))
+        return
+    _echo(f"[green]Set {len(updated)} finding(s) to {status}[/green]")
+
+
+# ---------------------------------------------------------------------------
+# Guidelines subgroup
+# ---------------------------------------------------------------------------
+
+
+@main.group()
+def guidelines():
+    """Review the guidelines learned from an agent's closed findings."""
+
+
+@guidelines.command("list")
+@click.argument("agent_ref")
+@click.option(
+    "--status",
+    "statuses",
+    multiple=True,
+    type=click.Choice([s.value for s in GuidelineStatus]),
+    help="Only guidelines with this status (repeatable)",
+)
+@click.pass_context
+def guidelines_list(ctx, agent_ref: str, statuses):
+    """List an agent's guidelines with their outcomes. AGENT_REF is an agent ID or name."""
+    agent_id = _resolve_agent_id(agent_ref)
+    found = _services().guidelines.list_for_agent(agent_id, list(statuses) or None)
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps([g.model_dump(mode="json") for g in found], indent=2))
+        return
+
+    table = Table(title="Guidelines")
+    table.add_column("ID", style="cyan")
+    table.add_column("Status")
+    table.add_column("Kind")
+    table.add_column("Scope")
+    table.add_column("Cue / action")
+    table.add_column("Evidence", justify="right")
+    table.add_column("Used / fixed", justify="right")
+    for g in found:
+        used = g.stats.used
+        table.add_row(
+            g.id,
+            g.status.value,
+            g.kind.value,
+            Text(g.scope.label),
+            Text(f"When: {g.cue}\nDo: {g.action}"),
+            str(len(g.live_evidence)),
+            f"{used.attempts} / {used.verdicts.get('fixed', 0)}",
+        )
+    console.print(table)
+
+
+def _decide_guidelines(ctx, guideline_ids: tuple[str, ...], decision: GuidelineDecision) -> None:
+    try:
+        updated = _services().guidelines.decide(list(guideline_ids), decision.value)
+    except (NotFoundError, InvalidTransitionError) as e:
+        _echo(f"[red]{escape(str(e))}[/red]")
+        raise SystemExit(1) from None
+
+    if ctx.find_root().obj.get("json"):
+        click.echo(json.dumps([g.model_dump(mode="json") for g in updated], indent=2))
+        return
+    _echo(f"[green]{len(updated)} guideline(s) now {updated[0].status.value}[/green]")
+
+
+@guidelines.command("accept")
+@click.argument("guideline_ids", nargs=-1, required=True)
+@click.pass_context
+def guidelines_accept(ctx, guideline_ids):
+    """Accept proposed guidelines, adding them to the agent's improvement skill."""
+    _decide_guidelines(ctx, guideline_ids, GuidelineDecision.ACCEPT)
+
+
+@guidelines.command("retire")
+@click.argument("guideline_ids", nargs=-1, required=True)
+@click.pass_context
+def guidelines_retire(ctx, guideline_ids):
+    """Retire guidelines, or reject proposed ones; retired guidelines leave the skill."""
+    _decide_guidelines(ctx, guideline_ids, GuidelineDecision.RETIRE)
+
+
+# ---------------------------------------------------------------------------
+# Fix loop (top-level)
+# ---------------------------------------------------------------------------
+
+
+@main.command("fix-loop")
+@click.argument("agent_ref")
+@click.option("--finding", "finding_id", required=True, help="Finding to fix")
+@click.option("--max-iterations", default=3, type=click.IntRange(1, 10), help="Most attempts")
+@click.option("--save", is_flag=True, help="Make a fixed attempt the agent's current version")
+@click.pass_context
+def fix_loop(ctx, agent_ref: str, finding_id: str, max_iterations: int, save: bool):
+    """Run a fix loop for a stored finding in the foreground. AGENT_REF is an agent ID or name.
+
+    Replays the finding's calls (and others from the same runs) against the agent's
+    current version, then checks each proposed fix the same way. Ctrl-C cancels.
+
+    Opens the voicetest database directly, so it can't run while `voicetest serve`
+    holds the DuckDB file: stop the server, or start the loop from the web UI."""
+    json_mode = ctx.find_root().obj.get("json", False)
+    svc = _services()
+    setup_cache_from_settings(svc.settings.get_settings().cache)
+    agent_id = _resolve_agent_id(agent_ref)
+    params = loop_params(svc.settings, max_iterations=max_iterations, save_on_fixed=save)
+
+    async def run() -> str:
+        job = await svc.fix_loops.start(agent_id, finding_id=finding_id, params=params)
+        _echo(f"[bold]Fix loop {job.loop_id}: checking {len(job.input.calls)} call(s)...[/bold]")
+        await svc.fix_loop_runner.execute(job)
+        return job.loop_id
+
+    try:
+        loop_id = asyncio.run(run())
+    except KeyboardInterrupt:
+        _echo("[yellow]Fix loop cancelled[/yellow]")
+        raise SystemExit(130) from None
+    except (NotFoundError, ValueError, FileNotFoundError) as e:
+        _echo(f"[red]{escape(str(e))}[/red]")
+        raise SystemExit(1) from None
+
+    loop = svc.fix_loops.get(loop_id)
+    if json_mode:
+        click.echo(json.dumps(loop.model_dump(mode="json"), indent=2))
+    else:
+        _print_fix_loop(loop)
+    if loop.verdict != LoopVerdict.FIXED:
+        raise SystemExit(1)
+
+
+def _print_fix_loop(loop: FixLoopRecord) -> None:
+    status = f"{loop.status.value}" + (f" ({loop.error})" if loop.error else "")
+    _echo(f"Status: {escape(status)}")
+    if not loop.cache_enabled:
+        _echo(
+            "[yellow]LLM cache was off: every call was re-sampled, so verdicts are noisier[/yellow]"
+        )
+    for attempt in loop.attempts:
+        saved = f", saved as version {attempt.saved_version_id}" if attempt.saved_version_id else ""
+        verdict = attempt.verdict.value if attempt.verdict else "-"
+        _echo(f"Attempt {attempt.iteration}: {verdict}{saved}")
+        for call in attempt.outcomes:
+            for metric in call.metrics:
+                flags = " (diverged)" if metric.diverged else ""
+                _echo(
+                    f"  {escape(call.source_result_id)} {escape(metric.metric)}: "
+                    f"{metric.outcome.value}{flags}"
+                )
+    verdict = loop.verdict.value if loop.verdict else "none"
+    _echo(f"[bold]Verdict: {verdict}[/bold]")
 
 
 # ---------------------------------------------------------------------------
@@ -1979,8 +2569,14 @@ async def _diagnose(
         run_result = await exec_svc.run_tests(graph, test_cases, options)
         test_results = run_result.results
 
-    # Find failing test
     failing = [r for r in test_results if r.status == "fail"]
+    if test_name:
+        failing = [r for r in failing if r.test_name == test_name]
+        if not failing:
+            _echo(f"[red]Test '{escape(test_name)}' is not failing; nothing to diagnose.[/red]")
+            if json_mode:
+                click.echo(json.dumps({"status": "not_failing", "test": test_name}))
+            raise SystemExit(1)
     if not failing:
         _echo("[green]All tests passed. Nothing to diagnose.[/green]")
         if json_mode:
@@ -1988,10 +2584,6 @@ async def _diagnose(
         return
 
     target = failing[0]
-    if test_name:
-        named = [r for r in failing if r.test_name == test_name]
-        if named:
-            target = named[0]
 
     _echo(f"[bold]Diagnosing: {target.test_name}[/bold]")
 
@@ -2002,6 +2594,18 @@ async def _diagnose(
             test_scenario = tc.user_prompt
             break
 
+    target_variables = variable_values(target.dynamic_variables) or variable_values(
+        next((tc.dynamic_variables for tc in test_cases if tc.name == target.test_name), None)
+    )
+    run_variables = [variable_values(r.dynamic_variables) for r in test_results]
+    dynamic_variables = (
+        DynamicVariableContext.for_call(
+            target_variables, [v for v in run_variables if v] or [target_variables]
+        )
+        if target_variables
+        else None
+    )
+
     diagnosis_result = await diag_svc.diagnose_failure(
         graph,
         target.transcript,
@@ -2009,95 +2613,137 @@ async def _diagnose(
         failed_metrics,
         test_scenario,
         judge_model,
+        dynamic_variables=dynamic_variables,
     )
 
     output = {"diagnosis": diagnosis_result.model_dump()}
 
+    fixed_graph = None
     if auto_fix:
-        fix_attempts = []
-        current_graph = graph
-        current_fix = diagnosis_result.fix
-
-        for i in range(1, max_iterations + 1):
-            _echo(f"[bold]Fix attempt {i}/{max_iterations}...[/bold]")
-
-            # Find the matching test case
-            target_case = None
-            for tc in test_cases:
-                if tc.name == target.test_name:
-                    target_case = tc
-                    break
-
-            if target_case is None:
-                _echo("[red]Could not find matching test case.[/red]")
-                break
-
-            attempt = await diag_svc.apply_and_rerun(
-                current_graph,
-                target_case,
-                current_fix.changes,
-                failed_metrics,
-                i,
-                options,
-            )
-            fix_attempts.append(attempt.model_dump())
-
-            if attempt.test_passed:
-                _echo(f"[green]Fixed on iteration {i}![/green]")
-                current_graph = diag_svc.apply_fix_to_graph(current_graph, current_fix.changes)
-                break
-
-            if i < max_iterations:
-                new_metrics = [MetricResult.model_validate(m) for m in attempt.metric_results]
-                current_fix = await diag_svc.revise_fix(
-                    current_graph,
-                    diagnosis_result.diagnosis,
-                    current_fix.changes,
-                    new_metrics,
-                    judge_model,
+        cases_by_name = {tc.name: tc for tc in test_cases}
+        calls = [_result_call(i, r, cases_by_name) for i, r in enumerate(test_results)]
+        target_call = calls[test_results.index(target)]
+        targets = [
+            EvaluationCall(call=target_call, target_keys=frozenset(failed_keys(failed_metrics)))
+        ]
+        try:
+            check_targets_rejudgeable(targets, None)
+        except NotRejudgeableError as e:
+            _echo(f"[red]{escape(str(e))}[/red]")
+            raise SystemExit(1) from None
+        loop_id = str(uuid4())
+        eval_calls, evaluation = build_evaluation_set(
+            loop_id,
+            targets,
+            [c for c in calls if c is not target_call],
+            settings.diagnosis.max_calls,
+        )
+        store = MemoryFixStore(graph)
+        loop = FixLoop(Replayer(exec_svc, cases_by_name.get), diag_svc, store)
+        _echo(
+            f"[bold]Checking fixes against {len(eval_calls)} call(s), "
+            f"up to {max_iterations} attempt(s)...[/bold]"
+        )
+        try:
+            outcome = await loop.run(
+                LoopInput(
+                    loop_id=loop_id,
+                    base_graph=graph,
+                    base_version_id=None,
+                    diagnosis=diagnosis_result.diagnosis,
+                    suggestion=diagnosis_result.fix,
+                    failed_metrics=failed_metrics,
+                    calls=eval_calls,
+                    evaluation_set=evaluation,
+                    params=FixLoopParams(
+                        max_iterations=max_iterations,
+                        score_tolerance=settings.diagnosis.score_tolerance,
+                        max_calls=settings.diagnosis.max_calls,
+                        save_on_fixed=True,
+                    ),
+                    replay=ReplayParams(options=options),
+                    judge_model=judge_model,
+                    dynamic_variables=dynamic_variables,
+                    apply_variables=target_variables,
                 )
+            )
+        except RuntimeError as e:
+            _echo(f"[red]{escape(str(e))}[/red]")
+            raise SystemExit(1) from None
+        for attempt in outcome.results:
+            _echo(f"Attempt {attempt.iteration}: {attempt.verdict.value}")
+        if outcome.verdict:
+            _echo(f"Verdict: {outcome.verdict.value}")
+        fixed_graph = store.saved_graph
 
-        output["fix_attempts"] = fix_attempts
+        output["verdict"] = outcome.verdict.value if outcome.verdict else None
+        output["stop_reason"] = outcome.stop_reason.value if outcome.stop_reason else None
+        output["evaluation_set"] = outcome.evaluation_set.model_dump(mode="json")
+        output["fix_attempts"] = [
+            {
+                **result.model_dump(mode="json"),
+                "calls": [c.model_dump(mode="json") for c in record.outcomes],
+            }
+            for result, record in zip(outcome.results, outcome.attempts, strict=True)
+        ]
 
-        if save_path and fix_attempts and fix_attempts[-1].get("test_passed"):
-            await agent_svc.export_agent(current_graph, format=graph.source_type, output=save_path)
+        if save_path and fixed_graph is not None:
+            await agent_svc.export_agent(fixed_graph, format=graph.source_type, output=save_path)
             output["saved"] = str(save_path)
             _echo(f"[green]Saved fixed agent to {save_path}[/green]")
 
     if json_mode:
         click.echo(json.dumps(output, indent=2))
     else:
-        _print_diagnosis(diagnosis_result)
+        _print_diagnosis(diagnosis_result, graph)
 
-    if not auto_fix or not fix_attempts or not fix_attempts[-1].get("test_passed"):
+    if not auto_fix or fixed_graph is None:
         raise SystemExit(1)
 
 
-def _location_label(location: FaultLocation | PromptChange) -> str:
-    """Render a fault location or change target as `[type node -> target]`."""
-    parts = [location.location_type]
-    if location.node_id:
-        parts.append(location.node_id)
-    if location.transition_target_id:
-        parts.append(f"-> {location.transition_target_id}")
-    return f"[{' '.join(parts)}]"
+def _result_call(index: int, result: TestResult, cases_by_name: dict[str, TestCase]) -> dict:
+    """A result from a results file as the stored-result dict a replay takes."""
+    case = cases_by_name.get(result.test_name)
+    return {
+        "id": result.test_id or f"result-{index}",
+        "test_name": result.test_name,
+        "status": result.status,
+        "source_kind": result.source_kind,
+        "test_case_id": result.test_name if case else None,
+        "transcript_json": [m.model_dump(mode="json") for m in result.transcript],
+        "metrics_json": [m.model_dump() for m in result.metric_results],
+        "dynamic_variables": result.dynamic_variables or (case.dynamic_variables if case else {}),
+        "judge_input": result.judge_input,
+        "call_ref": result.call_ref,
+    }
 
 
-def _print_diagnosis(result: DiagnosisResult) -> None:
+def _location_label(location: FaultLocation | PromptChange, graph: AgentGraph) -> str:
+    """Render a fault location or change target by its anchor label, e.g. `[edge e1]`."""
+    return f"[{(complete_anchor(location.anchor, graph) or location.anchor).label}]"
+
+
+def _print_diagnosis(result: DiagnosisResult, graph: AgentGraph) -> None:
     """Print a diagnosis: root cause, evidence, fault locations, and fix diffs."""
     diag = result.diagnosis
     console.print(f"\n[bold]Root Cause:[/bold] {escape(diag.root_cause)}")
-    console.print(f"[bold]Evidence:[/bold] {escape(diag.transcript_evidence)}")
+    if diag.transcript_evidence:
+        console.print("[bold]Evidence:[/bold]")
+        for evidence in diag.transcript_evidence:
+            turn = f"[turn {evidence.turn_index}] " if evidence.turn_index is not None else ""
+            console.print(f"  {escape(turn)}{escape(evidence.quote)}")
 
     if diag.fault_locations:
         console.print("\n[bold]Fault Locations:[/bold]")
         for loc in diag.fault_locations:
-            console.print(f"  {escape(_location_label(loc))} {escape(loc.explanation)}")
+            console.print(f"  {escape(_location_label(loc, graph))} {escape(loc.explanation)}")
 
     if result.fix.changes:
         console.print(f"\n[bold]Suggested Fix ({result.fix.confidence:.0%} confidence):[/bold]")
         for change in result.fix.changes:
-            console.print(f"\n  {escape(_location_label(change))} {escape(change.rationale)}")
+            console.print(
+                f"\n  {escape(_location_label(change, graph))} {escape(change.rationale)}"
+            )
             diff = difflib.unified_diff(
                 change.original_text.splitlines(),
                 change.proposed_text.splitlines(),

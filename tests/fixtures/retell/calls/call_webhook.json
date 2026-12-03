@@ -1,0 +1,359 @@
+{
+  "event": "call_analyzed",
+  "call": {
+    "call_type": "web_call",
+    "call_id": "call_webhook_002",
+    "agent_id": "agent_acme_flow",
+    "agent_version": 3,
+    "call_status": "ended",
+    "start_timestamp": 1764594000000,
+    "end_timestamp": 1764594012000,
+    "disconnection_reason": "user_hangup",
+    "retell_llm_dynamic_variables": {
+      "customer_name": "Sam",
+      "account_number": "A-2002"
+    },
+    "transcript_object": [
+      {
+        "role": "agent",
+        "content": "Hi Sam, thanks for calling Acme. How can I help you today?",
+        "words": [
+          {
+            "word": "Hi",
+            "start": 0.5,
+            "end": 0.8
+          },
+          {
+            "word": "Sam,",
+            "start": 0.85,
+            "end": 1.15
+          },
+          {
+            "word": "thanks",
+            "start": 1.2,
+            "end": 1.5
+          },
+          {
+            "word": "for",
+            "start": 1.55,
+            "end": 1.85
+          },
+          {
+            "word": "calling",
+            "start": 1.9,
+            "end": 2.2
+          },
+          {
+            "word": "Acme.",
+            "start": 2.25,
+            "end": 2.55
+          },
+          {
+            "word": "How",
+            "start": 2.6,
+            "end": 2.9
+          },
+          {
+            "word": "can",
+            "start": 2.95,
+            "end": 3.25
+          },
+          {
+            "word": "I",
+            "start": 3.3,
+            "end": 3.6
+          },
+          {
+            "word": "help",
+            "start": 3.65,
+            "end": 3.95
+          },
+          {
+            "word": "you",
+            "start": 4.0,
+            "end": 4.3
+          },
+          {
+            "word": "today?",
+            "start": 4.35,
+            "end": 4.65
+          }
+        ],
+        "metadata": {
+          "response_id": 0
+        }
+      },
+      {
+        "role": "user",
+        "content": "My app keeps crashing.",
+        "words": [
+          {
+            "word": "My",
+            "start": 3.0,
+            "end": 3.3
+          },
+          {
+            "word": "app",
+            "start": 3.35,
+            "end": 3.65
+          },
+          {
+            "word": "keeps",
+            "start": 3.7,
+            "end": 4.0
+          },
+          {
+            "word": "crashing.",
+            "start": 4.05,
+            "end": 4.35
+          }
+        ]
+      },
+      {
+        "role": "agent",
+        "content": "Sorry to hear that. Which version are you on?",
+        "words": [
+          {
+            "word": "Sorry",
+            "start": 5.2,
+            "end": 5.5
+          },
+          {
+            "word": "to",
+            "start": 5.55,
+            "end": 5.85
+          },
+          {
+            "word": "hear",
+            "start": 5.9,
+            "end": 6.2
+          },
+          {
+            "word": "that.",
+            "start": 6.25,
+            "end": 6.55
+          },
+          {
+            "word": "Which",
+            "start": 6.6,
+            "end": 6.9
+          },
+          {
+            "word": "version",
+            "start": 6.95,
+            "end": 7.25
+          },
+          {
+            "word": "are",
+            "start": 7.3,
+            "end": 7.6
+          },
+          {
+            "word": "you",
+            "start": 7.65,
+            "end": 7.95
+          },
+          {
+            "word": "on?",
+            "start": 8.0,
+            "end": 8.3
+          }
+        ],
+        "metadata": {
+          "response_id": 1
+        }
+      },
+      {
+        "role": "user",
+        "content": "Version 2.3.",
+        "words": [
+          {
+            "word": "Version",
+            "start": 8.0,
+            "end": 8.3
+          },
+          {
+            "word": "2.3.",
+            "start": 8.35,
+            "end": 8.65
+          }
+        ]
+      }
+    ],
+    "transcript_with_tool_calls": [
+      {
+        "role": "agent",
+        "content": "Hi Sam, thanks for calling Acme. How can I help you today?",
+        "words": [
+          {
+            "word": "Hi",
+            "start": 0.5,
+            "end": 0.8
+          },
+          {
+            "word": "Sam,",
+            "start": 0.85,
+            "end": 1.15
+          },
+          {
+            "word": "thanks",
+            "start": 1.2,
+            "end": 1.5
+          },
+          {
+            "word": "for",
+            "start": 1.55,
+            "end": 1.85
+          },
+          {
+            "word": "calling",
+            "start": 1.9,
+            "end": 2.2
+          },
+          {
+            "word": "Acme.",
+            "start": 2.25,
+            "end": 2.55
+          },
+          {
+            "word": "How",
+            "start": 2.6,
+            "end": 2.9
+          },
+          {
+            "word": "can",
+            "start": 2.95,
+            "end": 3.25
+          },
+          {
+            "word": "I",
+            "start": 3.3,
+            "end": 3.6
+          },
+          {
+            "word": "help",
+            "start": 3.65,
+            "end": 3.95
+          },
+          {
+            "word": "you",
+            "start": 4.0,
+            "end": 4.3
+          },
+          {
+            "word": "today?",
+            "start": 4.35,
+            "end": 4.65
+          }
+        ],
+        "metadata": {
+          "response_id": 0
+        }
+      },
+      {
+        "role": "user",
+        "content": "My app keeps crashing.",
+        "words": [
+          {
+            "word": "My",
+            "start": 3.0,
+            "end": 3.3
+          },
+          {
+            "word": "app",
+            "start": 3.35,
+            "end": 3.65
+          },
+          {
+            "word": "keeps",
+            "start": 3.7,
+            "end": 4.0
+          },
+          {
+            "word": "crashing.",
+            "start": 4.05,
+            "end": 4.35
+          }
+        ]
+      },
+      {
+        "role": "node_transition",
+        "former_node_id": "greeting",
+        "former_node_name": "Greeting",
+        "new_node_id": "support",
+        "new_node_name": "Support",
+        "transition_type": "normal"
+      },
+      {
+        "role": "agent",
+        "content": "Sorry to hear that. Which version are you on?",
+        "words": [
+          {
+            "word": "Sorry",
+            "start": 5.2,
+            "end": 5.5
+          },
+          {
+            "word": "to",
+            "start": 5.55,
+            "end": 5.85
+          },
+          {
+            "word": "hear",
+            "start": 5.9,
+            "end": 6.2
+          },
+          {
+            "word": "that.",
+            "start": 6.25,
+            "end": 6.55
+          },
+          {
+            "word": "Which",
+            "start": 6.6,
+            "end": 6.9
+          },
+          {
+            "word": "version",
+            "start": 6.95,
+            "end": 7.25
+          },
+          {
+            "word": "are",
+            "start": 7.3,
+            "end": 7.6
+          },
+          {
+            "word": "you",
+            "start": 7.65,
+            "end": 7.95
+          },
+          {
+            "word": "on?",
+            "start": 8.0,
+            "end": 8.3
+          }
+        ],
+        "metadata": {
+          "response_id": 1
+        }
+      },
+      {
+        "role": "user",
+        "content": "Version 2.3.",
+        "words": [
+          {
+            "word": "Version",
+            "start": 8.0,
+            "end": 8.3
+          },
+          {
+            "word": "2.3.",
+            "start": 8.35,
+            "end": 8.65
+          }
+        ]
+      }
+    ]
+  }
+}

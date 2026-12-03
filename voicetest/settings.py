@@ -97,6 +97,23 @@ class ExportSettings(BaseModel):
     layout: bool = Field(default=True, description="Compute display positions for exported nodes")
 
 
+class DiagnosisSettings(BaseModel):
+    """Diagnosis and fix-loop configuration."""
+
+    score_tolerance: float = Field(
+        default=0.1,
+        ge=0.0,
+        le=1.0,
+        description="Largest score change between replays still counted as unchanged",
+    )
+    max_calls: int = Field(
+        default=50, ge=1, description="Most recorded calls a fix check or run diagnosis uses"
+    )
+    write_skill_to_disk: bool = Field(
+        default=False, description="Also write each agent's improvement skill to disk"
+    )
+
+
 class Settings(BaseModel):
     """Voicetest settings."""
 
@@ -105,6 +122,7 @@ class Settings(BaseModel):
     audio: AudioSettings = Field(default_factory=AudioSettings)
     export: ExportSettings = Field(default_factory=ExportSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
+    diagnosis: DiagnosisSettings = Field(default_factory=DiagnosisSettings)
     env: dict[str, str] = Field(
         default_factory=dict,
         description="Environment variables to set (e.g., API keys for LLM providers)",
@@ -173,6 +191,12 @@ def _to_toml(settings: Settings) -> str:
 
     lines.append("[export]")
     lines.append(f"layout = {str(settings.export.layout).lower()}")
+    lines.append("")
+
+    lines.append("[diagnosis]")
+    lines.append(f"score_tolerance = {settings.diagnosis.score_tolerance}")
+    lines.append(f"max_calls = {settings.diagnosis.max_calls}")
+    lines.append(f"write_skill_to_disk = {str(settings.diagnosis.write_skill_to_disk).lower()}")
     lines.append("")
 
     if settings.cache.cache_backend != "disk":

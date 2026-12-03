@@ -1,17 +1,34 @@
 import type {
+  AgentCoverage,
   AgentGraph,
+  AgentPlot,
+  AgentVersion,
+  GraphChange,
+  Anchor,
   AgentRecord,
   ApplyFixResponse,
   CallRecord,
   DecompositionResult,
+  DiagnoseRequest,
   DiagnoseResponse,
   Diagnosis,
   DryAnalysis,
   ExporterInfo,
   ExportToPlatformResponse,
+  Finding,
+  FindingFilters,
+  FindingSplit,
+  FixLoop,
+  FixLoopEstimate,
+  FixLoopStatus,
   FixSuggestion,
   GalleryItem,
+  Guideline,
+  GuidelineDecision,
+  GuidelineEdit,
+  GuidelineStatus,
   ImporterInfo,
+  ImprovementSkill,
   LoadDemoResponse,
   MetricResult,
   MetricsConfig,
@@ -21,15 +38,20 @@ import type {
   Platform,
   PlatformInfo,
   PlatformStatus,
+  PersonFindingStatus,
   PromptChange,
   RemoteAgentInfo,
+  RunDiagnoseRequest,
+  RunDiagnosis,
   RunOptions,
   RunRecord,
   RunResultRecord,
   RunWithResults,
+  SavedFixAttempt,
   Settings,
   StartCallResponse,
   StartChatResponse,
+  StartFixLoopRequest,
   StartRunResponse,
   SyncStatus,
   SyncToPlatformResponse,
@@ -41,8 +63,11 @@ import type {
 
 export interface ApiClientConfig {
   baseUrl?: string;
+  client?: string;
   getHeaders?: () => Record<string, string> | Promise<Record<string, string>>;
 }
+
+export const CLIENT_HEADER = "X-Voicetest-Client";
 
 let globalConfig: ApiClientConfig = {
   baseUrl: "/api",
@@ -57,10 +82,8 @@ export function getApiConfig(): ApiClientConfig {
 }
 
 async function getHeaders(): Promise<Record<string, string>> {
-  if (globalConfig.getHeaders) {
-    return globalConfig.getHeaders();
-  }
-  return {};
+  const custom = globalConfig.getHeaders ? await globalConfig.getHeaders() : {};
+  return globalConfig.client ? { [CLIENT_HEADER]: globalConfig.client, ...custom } : custom;
 }
 
 import { etagCache } from "./etag-cache";
@@ -72,6 +95,28 @@ function parseErrorMessage(text: string, fallback: string): string {
   } catch {
     return text || fallback;
   }
+}
+
+export class ApiError extends Error {
+  status: number;
+  body: unknown;
+
+  constructor(message: string, status: number, body: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+function apiError(text: string, res: Response): ApiError {
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  return new ApiError(parseErrorMessage(text, res.statusText), res.status, body);
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -88,7 +133,7 @@ async function get<T>(path: string): Promise<T> {
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(parseErrorMessage(text, res.statusText));
+    throw apiError(text, res);
   }
 
   const text = await res.text();
@@ -114,13 +159,32 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(parseErrorMessage(text, res.statusText));
+    throw apiError(text, res);
   }
   const text = await res.text();
   try {
     return JSON.parse(text);
   } catch (e) {
     throw new Error(`Invalid JSON from POST ${path}: ${text.slice(0, 100)}`);
+  }
+}
+
+async function patch<T>(path: string, body: unknown): Promise<T> {
+  const headers = await getHeaders();
+  const res = await fetch(`${globalConfig.baseUrl}${path}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw apiError(text, res);
+  }
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(`Invalid JSON from PATCH ${path}: ${text.slice(0, 100)}`);
   }
 }
 
@@ -133,7 +197,7 @@ async function put<T>(path: string, body: unknown): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(parseErrorMessage(text, res.statusText));
+    throw apiError(text, res);
   }
   const text = await res.text();
   try {
@@ -151,7 +215,7 @@ async function del<T>(path: string): Promise<T> {
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(parseErrorMessage(text, res.statusText));
+    throw apiError(text, res);
   }
   const text = await res.text();
   try {
@@ -175,7 +239,7 @@ async function postFile<T>(path: string, file: File, source?: string): Promise<T
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(parseErrorMessage(text, res.statusText));
+    throw apiError(text, res);
   }
   const text = await res.text();
   try {
@@ -183,6 +247,10 @@ async function postFile<T>(path: string, file: File, source?: string): Promise<T
   } catch (e) {
     throw new Error(`Invalid JSON from POST ${path}: ${text.slice(0, 100)}`);
   }
+}
+
+function versionQuery(versionId?: string | null): string {
+  return versionId ? `?version=${encodeURIComponent(versionId)}` : "";
 }
 
 export const api = {
@@ -215,6 +283,20 @@ export const api = {
     }
     return res.json() as Promise<AgentRecord>;
   },
+
+  getAgentPlot: (agentId: string, versionId?: string | null) =>
+    get<AgentPlot>(`/agents/${agentId}/plot${versionQuery(versionId)}`),
+
+  getAgentCoverage: (agentId: string, versionId?: string | null) =>
+    get<AgentCoverage>(`/agents/${agentId}/coverage${versionQuery(versionId)}`),
+
+  listAgentVersions: (agentId: string) => get<AgentVersion[]>(`/agents/${agentId}/versions`),
+
+  diffAgentVersions: (agentId: string, fromVersionId: string, toVersionId: string) =>
+    get<GraphChange[]>(`/agents/${agentId}/versions/${fromVersionId}/diff/${toVersionId}`),
+
+  revertAgentVersion: (versionId: string) =>
+    post<AgentVersion>(`/agent-versions/${versionId}/revert`, {}),
 
   exportAgent: (graph: AgentGraph, format: string, expanded?: boolean) =>
     post<{ content: string; format: string }>("/agents/export", {
@@ -280,12 +362,8 @@ export const api = {
   updateAgent: (id: string, updates: { name?: string; default_model?: string; graph_json?: string }) =>
     put<AgentRecord>(`/agents/${id}`, updates),
 
-  updatePrompt: (agentId: string, nodeId: string | null, promptText: string, transitionTargetId?: string) =>
-    put<AgentGraph>(`/agents/${agentId}/prompts`, {
-      node_id: nodeId,
-      prompt_text: promptText,
-      ...(transitionTargetId != null ? { transition_target_id: transitionTargetId } : {}),
-    }),
+  updatePrompt: (agentId: string, anchor: Anchor, promptText: string) =>
+    put<AgentGraph>(`/agents/${agentId}/prompts`, { anchor, prompt_text: promptText }),
 
   updateGlobalNodeSetting: (
     agentId: string,
@@ -318,10 +396,15 @@ export const api = {
 
   listGallery: () => get<GalleryItem[]>("/gallery"),
 
-  listRunsForAgent: (agentId: string, limit = 50, offset = 0) =>
-    get<RunRecord[]>(`/agents/${agentId}/runs?limit=${limit}&offset=${offset}`),
+  listRunsForAgent: (agentId: string, limit = 50, offset = 0, includeFixRuns = false) =>
+    get<RunRecord[]>(
+      `/agents/${agentId}/runs?limit=${limit}&offset=${offset}${includeFixRuns ? "&include_fix_runs=true" : ""}`,
+    ),
 
-  countRunsForAgent: (agentId: string) => get<{ total: number }>(`/agents/${agentId}/runs/count`),
+  countRunsForAgent: (agentId: string, includeFixRuns = false) =>
+    get<{ total: number }>(
+      `/agents/${agentId}/runs/count${includeFixRuns ? "?include_fix_runs=true" : ""}`,
+    ),
 
   getRun: (runId: string) => get<RunWithResults>(`/runs/${runId}`),
 
@@ -348,7 +431,7 @@ export const api = {
   },
 
   replayRun: (sourceRunId: string) =>
-    post<RunWithResults>(`/runs/${sourceRunId}/replay`, {}),
+    post<StartRunResponse>(`/runs/${sourceRunId}/replay`, {}),
 
   getMetricsConfig: (agentId: string) =>
     get<MetricsConfig>(`/agents/${agentId}/metrics-config`),
@@ -424,6 +507,86 @@ export const api = {
 
   diagnoseResult: (resultId: string, model?: string) =>
     post<DiagnoseResponse>(`/results/${resultId}/diagnose`, model ? { model } : {}),
+
+  diagnoseAgentCall: (agentId: string, request: DiagnoseRequest) =>
+    post<DiagnoseResponse>(`/agents/${agentId}/diagnose`, request),
+
+  listFindings: (agentId: string, filters: FindingFilters = {}) => {
+    const params = new URLSearchParams();
+    for (const status of filters.status ?? []) params.append("status", status);
+    for (const key of ["node_id", "run_id", "source_kind", "anchor_kind"] as const) {
+      const value = filters[key];
+      if (value) params.set(key, value);
+    }
+    const query = params.toString();
+    return get<Finding[]>(`/agents/${agentId}/findings${query ? `?${query}` : ""}`);
+  },
+
+  getFinding: (findingId: string, versionId?: string) =>
+    get<Finding>(
+      `/findings/${findingId}${versionId ? `?version_id=${encodeURIComponent(versionId)}` : ""}`,
+    ),
+
+  setFindingStatus: (findingId: string, status: PersonFindingStatus) =>
+    patch<Finding>(`/findings/${findingId}`, { status }),
+
+  setFindingsStatus: (agentId: string, findingIds: string[], status: PersonFindingStatus) =>
+    patch<Finding[]>(`/agents/${agentId}/findings`, { finding_ids: findingIds, status }),
+
+  diagnoseRun: (runId: string, request: RunDiagnoseRequest = {}) =>
+    post<RunDiagnosis>(`/runs/${runId}/diagnose`, request),
+
+  splitFinding: (findingId: string, evidenceIds: string[], rootCause?: string) =>
+    post<FindingSplit>(`/findings/${findingId}/split`, {
+      evidence_ids: evidenceIds,
+      ...(rootCause ? { root_cause: rootCause } : {}),
+    }),
+
+  listGuidelines: (agentId: string, statuses: GuidelineStatus[] = []) => {
+    const params = new URLSearchParams();
+    for (const status of statuses) params.append("status", status);
+    const query = params.toString();
+    return get<Guideline[]>(`/agents/${agentId}/guidelines${query ? `?${query}` : ""}`);
+  },
+
+  proposeGuidelines: (agentId: string, findingId: string, model?: string) =>
+    post<Guideline[]>(`/agents/${agentId}/guidelines`, {
+      finding_id: findingId,
+      ...(model ? { model } : {}),
+    }),
+
+  decideGuidelines: (agentId: string, guidelineIds: string[], decision: GuidelineDecision) =>
+    patch<Guideline[]>(`/agents/${agentId}/guidelines`, { guideline_ids: guidelineIds, decision }),
+
+  editGuideline: (guidelineId: string, edit: GuidelineEdit) =>
+    patch<Guideline>(`/guidelines/${guidelineId}`, edit),
+
+  getSkill: (agentId: string) => get<ImprovementSkill>(`/agents/${agentId}/skill`),
+
+  skillExportUrl: (agentId: string) => `${globalConfig.baseUrl}/agents/${agentId}/skill/export`,
+
+  setSkillNotes: (agentId: string, notes: string) =>
+    put<ImprovementSkill>(`/agents/${agentId}/skill/notes`, { notes }),
+
+  startFixLoop: (agentId: string, request: StartFixLoopRequest & { dry_run?: false }) =>
+    post<FixLoop>(`/agents/${agentId}/fix-loops`, request),
+
+  estimateFixLoop: (agentId: string, request: Omit<StartFixLoopRequest, "dry_run">) =>
+    post<FixLoopEstimate>(`/agents/${agentId}/fix-loops`, { ...request, dry_run: true }),
+
+  listFixLoops: (agentId: string, statuses: FixLoopStatus[] = []) => {
+    const params = new URLSearchParams();
+    for (const status of statuses) params.append("status", status);
+    const query = params.toString();
+    return get<FixLoop[]>(`/agents/${agentId}/fix-loops${query ? `?${query}` : ""}`);
+  },
+
+  getFixLoop: (loopId: string) => get<FixLoop>(`/fix-loops/${loopId}`),
+
+  cancelFixLoop: (loopId: string) => del<FixLoop>(`/fix-loops/${loopId}`),
+
+  saveFixAttempt: (attemptId: string) =>
+    post<SavedFixAttempt>(`/fix-attempts/${attemptId}/save`, {}),
 
   applyFix: (resultId: string, changes: PromptChange[], iteration: number) =>
     post<ApplyFixResponse>(`/results/${resultId}/apply-fix`, { changes, iteration }),

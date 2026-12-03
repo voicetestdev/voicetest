@@ -81,6 +81,73 @@ _MIGRATIONS: list[tuple[int, str, str | list[str], str]] = [
         "SELECT 1 FROM information_schema.columns "
         "WHERE table_name = 'agents' AND column_name = 'start_speaker'",
     ),
+    (
+        8,
+        "Add current_version_id to agents",
+        "ALTER TABLE agents ADD COLUMN current_version_id VARCHAR",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'agents' AND column_name = 'current_version_id'",
+    ),
+    (
+        9,
+        "Add agent_version_id, metrics_config_hash and purpose to runs",
+        [
+            "ALTER TABLE runs ADD COLUMN agent_version_id VARCHAR",
+            "ALTER TABLE runs ADD COLUMN metrics_config_hash VARCHAR",
+            "ALTER TABLE runs ADD COLUMN purpose VARCHAR",
+        ],
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'runs' AND column_name = 'purpose'",
+    ),
+    (
+        10,
+        "Backfill runs.purpose from their results",
+        [
+            "UPDATE runs SET purpose = 'test' WHERE purpose IS NULL AND EXISTS ("
+            "SELECT 1 FROM results WHERE results.run_id = runs.id "
+            "AND results.test_case_id IS NOT NULL)",
+            "UPDATE runs SET purpose = 'live' WHERE purpose IS NULL AND EXISTS ("
+            "SELECT 1 FROM results WHERE results.run_id = runs.id AND results.call_id IS NOT NULL)",
+            "UPDATE runs SET purpose = 'import' WHERE purpose IS NULL "
+            "AND EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id) "
+            "AND NOT EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id "
+            "AND (results.source_kind IS NULL OR results.source_kind <> 'imported'))",
+        ],
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'runs' AND column_name = 'purpose'",
+    ),
+    (
+        11,
+        "Add dynamic_variables, source_result_id and call_ref to results",
+        [
+            "ALTER TABLE results ADD COLUMN dynamic_variables JSON",
+            "ALTER TABLE results ADD COLUMN source_result_id VARCHAR",
+            "ALTER TABLE results ADD COLUMN call_ref VARCHAR",
+        ],
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'results' AND column_name = 'call_ref'",
+    ),
+    (
+        12,
+        "Add agent_version_id to calls",
+        "ALTER TABLE calls ADD COLUMN agent_version_id VARCHAR",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'calls' AND column_name = 'agent_version_id'",
+    ),
+    (
+        13,
+        "Add dynamic_variables_hash to results",
+        "ALTER TABLE results ADD COLUMN dynamic_variables_hash VARCHAR",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'results' AND column_name = 'dynamic_variables_hash'",
+    ),
+    (
+        14,
+        "Add source_metadata to results",
+        "ALTER TABLE results ADD COLUMN source_metadata JSON",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'results' AND column_name = 'source_metadata'",
+    ),
 ]
 
 

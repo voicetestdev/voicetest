@@ -1,17 +1,25 @@
 """Repository classes for CRUD operations on each entity."""
 
+from collections.abc import Generator
+import contextlib
 from datetime import UTC
 from datetime import datetime
 import json
 import logging
 from pathlib import Path
+import secrets
+import threading
+import time
 from uuid import NAMESPACE_URL
+from uuid import UUID
 from uuid import uuid4
 from uuid import uuid5
+import zlib
 
 from pydantic import ValidationError
 from sqlalchemy import case
 from sqlalchemy import func
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from voicetest.exceptions import StaleGraphSchemaError
@@ -22,17 +30,32 @@ from voicetest.models.agent import VariableExtraction
 from voicetest.models.agent import infer_node_type
 from voicetest.models.results import TestResult
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.metrics import dynamic_variables_hash
+from voicetest.storage.duckdb import SESSION_LOCK
 from voicetest.storage.linked_file import read_json
 from voicetest.storage.linked_file import write_json
 from voicetest.storage.models import Agent
+from voicetest.storage.models import AgentVersion
 from voicetest.storage.models import Call
+from voicetest.storage.models import Finding
+from voicetest.storage.models import FindingAnchor
+from voicetest.storage.models import FindingEvidence
+from voicetest.storage.models import FixAttempt
+from voicetest.storage.models import FixLoop
+from voicetest.storage.models import Guideline
+from voicetest.storage.models import GuidelineEvidence
+from voicetest.storage.models import GuidelineUse
 from voicetest.storage.models import Result
 from voicetest.storage.models import Run
+from voicetest.storage.models import SkillRevision
 from voicetest.storage.models import TestCase as TestCaseModel
 from voicetest.util.pathutil import resolve_path
 
 
 logger = logging.getLogger(__name__)
+
+FIX_RUN_PURPOSES = ("fix_baseline", "fix_attempt")
+_NOT_FIX_RUN = Run.purpose.is_(None) | Run.purpose.notin_(FIX_RUN_PURPOSES)
 
 
 def _is_missing_node_type(err: ValidationError) -> bool:
@@ -44,6 +67,21 @@ def _is_missing_node_type(err: ValidationError) -> bool:
 def _serialize_datetime(dt: datetime | None) -> str | None:
     """Convert datetime to ISO string."""
     return dt.isoformat() if dt else None
+
+
+def backfill_node_types(graph_data: dict) -> int:
+    """Infer `node_type` in place on raw graph JSON nodes missing it; return how many."""
+    touched = 0
+    for node in (graph_data.get("nodes") or {}).values():
+        if "node_type" in node:
+            continue
+        transitions = [Transition.model_validate(t) for t in node.get("transitions", [])]
+        variables = [
+            VariableExtraction.model_validate(v) for v in node.get("variables_to_extract", [])
+        ]
+        node["node_type"] = infer_node_type(transitions, variables).value
+        touched += 1
+    return touched
 
 
 class AgentRepository:
@@ -167,41 +205,57 @@ class AgentRepository:
         return self.get(agent_id)
 
     def delete(self, agent_id: str) -> None:
-        """Delete an agent and all associated runs, test cases, and calls.
+        """Delete an agent and everything that belongs to it.
 
-        DuckDB enforces foreign keys but does not support CASCADE at the DB
-        level, so children must be deleted manually in dependency order."""
-        agent = self.session.get(Agent, agent_id)
-        if agent:
-            try:
-                # FK-dependency order: results → runs → tests/calls → agent.
-                # DuckDB enforces FKs eagerly within a transaction, so each
-                # layer must be committed before deleting the parent layer.
-                run_ids = [r.id for r in agent.runs]
-                self.session.expire(agent)
-                if run_ids:
-                    self.session.query(Result).filter(Result.run_id.in_(run_ids)).delete(
-                        synchronize_session=False
-                    )
-                    self.session.commit()
-                    self.session.query(Run).filter(Run.agent_id == agent_id).delete(
-                        synchronize_session=False
-                    )
-                    self.session.commit()
-                self.session.query(TestCaseModel).filter(TestCaseModel.agent_id == agent_id).delete(
-                    synchronize_session=False
-                )
-                self.session.query(Call).filter(Call.agent_id == agent_id).delete(
-                    synchronize_session=False
-                )
-                self.session.commit()
-                self.session.query(Agent).filter(Agent.id == agent_id).delete(
-                    synchronize_session=False
-                )
-                self.session.commit()
-            except Exception:
-                self.session.rollback()
-                raise
+        DuckDB enforces foreign keys eagerly and has no cascades, so each layer
+        is deleted and committed before the layer it references."""
+        if not self.session.get(Agent, agent_id):
+            return
+        try:
+            guideline_ids = self._ids(Guideline.id, Guideline.agent_id == agent_id)
+            loop_ids = self._ids(FixLoop.id, FixLoop.agent_id == agent_id)
+            finding_ids = self._ids(Finding.id, Finding.agent_id == agent_id)
+            run_ids = self._ids(Run.id, Run.agent_id == agent_id)
+            self._delete_layers(
+                [
+                    [
+                        GuidelineUse.guideline_id.in_(guideline_ids),
+                        GuidelineEvidence.guideline_id.in_(guideline_ids),
+                        FixAttempt.fix_loop_id.in_(loop_ids),
+                        Result.run_id.in_(run_ids),
+                    ],
+                    [
+                        Guideline.agent_id == agent_id,
+                        SkillRevision.agent_id == agent_id,
+                        FixLoop.agent_id == agent_id,
+                        Run.agent_id == agent_id,
+                    ],
+                    [
+                        FindingEvidence.finding_id.in_(finding_ids),
+                        FindingAnchor.finding_id.in_(finding_ids),
+                    ],
+                    [
+                        Finding.agent_id == agent_id,
+                        TestCaseModel.agent_id == agent_id,
+                        Call.agent_id == agent_id,
+                        AgentVersion.agent_id == agent_id,
+                    ],
+                    [Agent.id == agent_id],
+                ]
+            )
+        except Exception:
+            self.session.rollback()
+            raise
+
+    def _ids(self, column, criterion) -> list[str]:
+        return [row[0] for row in self.session.query(column).filter(criterion).all()]
+
+    def _delete_layers(self, layers: list[list]) -> None:
+        for layer in layers:
+            for criterion in layer:
+                table = criterion.left.table
+                self.session.execute(table.delete().where(criterion))
+            self.session.commit()
 
     def load_graph(self, agent_id: str) -> AgentGraph | Path:
         """Load the AgentGraph for an agent.
@@ -237,44 +291,14 @@ class AgentRepository:
         agent = self.session.get(Agent, agent_id)
         return agent.graph_json if agent else None
 
-    def migrate_node_types(self) -> dict:
-        """Backfill `node_type` on stored graphs that predate the required field.
-
-        Walks every agent with a non-null `graph_json`, decodes it, applies
-        `infer_node_type` to any node missing the field, and re-serializes.
-        Returns a summary: total agents scanned, agents updated, nodes touched."""
-        agents = self.session.query(Agent).filter(Agent.graph_json.isnot(None)).all()
-        agents_updated = 0
-        nodes_updated = 0
-
-        for agent in agents:
-            data = json.loads(agent.graph_json)
-            nodes = data.get("nodes") or {}
-            touched = False
-            for node in nodes.values():
-                if "node_type" in node:
-                    continue
-                transitions = [Transition.model_validate(t) for t in node.get("transitions", [])]
-                variables = [
-                    VariableExtraction.model_validate(v)
-                    for v in node.get("variables_to_extract", [])
-                ]
-                node["node_type"] = infer_node_type(transitions, variables).value
-                touched = True
-                nodes_updated += 1
-            if touched:
-                agent.graph_json = json.dumps(data)
-                agent.updated_at = datetime.now(UTC)
-                agents_updated += 1
-
-        if agents_updated:
-            self.session.commit()
-
-        return {
-            "agents_scanned": len(agents),
-            "agents_updated": agents_updated,
-            "nodes_updated": nodes_updated,
-        }
+    def list_stored_graphs(self) -> list[tuple[str, str]]:
+        """Return `(agent_id, graph_json)` for every agent whose graph lives in the database."""
+        rows = (
+            self.session.query(Agent.id, Agent.graph_json)
+            .filter(Agent.graph_json.isnot(None), Agent.source_path.is_(None))
+            .all()
+        )
+        return [(row[0], row[1]) for row in rows]
 
     def _to_dict(self, agent: Agent) -> dict:
         """Convert Agent model to dictionary for API responses.
@@ -291,8 +315,183 @@ class AgentRepository:
             "tests_paths": agent.tests_paths,
             "metrics_config": agent.metrics_config,
             "start_speaker": agent.start_speaker,
+            "current_version_id": agent.current_version_id,
             "created_at": _serialize_datetime(agent.created_at),
             "updated_at": _serialize_datetime(agent.updated_at),
+        }
+
+
+_VERSION_COLUMNS = (
+    AgentVersion.id,
+    AgentVersion.agent_id,
+    AgentVersion.number,
+    AgentVersion.parent_id,
+    AgentVersion.content_hash,
+    AgentVersion.source_hash,
+    AgentVersion.kind,
+    AgentVersion.origin,
+    AgentVersion.fix_attempt_id,
+    AgentVersion.created_by,
+    AgentVersion.created_at,
+)
+
+_AGENT_LOCKS: dict[str, threading.RLock] = {}
+_AGENT_LOCKS_GUARD = threading.Lock()
+
+
+def _agent_lock(agent_id: str) -> threading.RLock:
+    with _AGENT_LOCKS_GUARD:
+        return _AGENT_LOCKS.setdefault(agent_id, threading.RLock())
+
+
+@contextlib.contextmanager
+def _agent_write_lock(session: Session, agent_id: str) -> Generator[None, None, None]:
+    if session.get_bind().dialect.name == "postgresql":
+        try:
+            session.execute(select(Agent.id).where(Agent.id == agent_id).with_for_update())
+            yield
+        finally:
+            session.rollback()
+        return
+    with _agent_lock(agent_id), SESSION_LOCK:
+        yield
+
+
+class AgentVersionRepository:
+    """Stores agent versions and moves each agent's current version."""
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    @property
+    def _is_postgres(self) -> bool:
+        return self.session.get_bind().dialect.name == "postgresql"
+
+    def locked(self, agent_id: str) -> contextlib.AbstractContextManager:
+        """Serialise version writes for one agent.
+
+        Postgres locks the agent row until the transaction that writes the
+        version commits or rolls back. DuckDB has one shared connection, so the
+        whole read-modify-write also holds the session lock."""
+        return _agent_write_lock(self.session, agent_id)
+
+    def read_lock(self, agent_id: str) -> contextlib.AbstractContextManager:
+        """Hold the DuckDB lock across a multi-query read; Postgres reads need none."""
+        return contextlib.nullcontext() if self._is_postgres else self.locked(agent_id)
+
+    def list_for_agent(self, agent_id: str) -> list[dict]:
+        """List an agent's versions, newest first, without their graphs or file bytes.
+
+        Each carries the finding its fix attempt was for, if any."""
+        rows = (
+            self.session.query(*_VERSION_COLUMNS, FixAttempt.finding_id)
+            .outerjoin(FixAttempt, FixAttempt.id == AgentVersion.fix_attempt_id)
+            .filter(AgentVersion.agent_id == agent_id)
+            .order_by(AgentVersion.number.desc())
+            .all()
+        )
+        return [{**self._row_to_dict(row), "finding_id": row.finding_id} for row in rows]
+
+    def get(self, version_id: str) -> dict | None:
+        """Get a version's metadata, without its graph or file bytes."""
+        row = self.session.query(*_VERSION_COLUMNS).filter(AgentVersion.id == version_id).first()
+        return self._row_to_dict(row) if row else None
+
+    def get_current(self, agent_id: str) -> dict | None:
+        """Get the metadata of an agent's current version, or None."""
+        current_id = (
+            self.session.query(Agent.current_version_id).filter(Agent.id == agent_id).scalar()
+        )
+        return self.get(current_id) if current_id else None
+
+    def find_by_content_hash(self, agent_id: str, content_hash: str) -> dict | None:
+        """Find the agent's newest version with this content hash, if any."""
+        row = (
+            self.session.query(*_VERSION_COLUMNS)
+            .filter(AgentVersion.agent_id == agent_id, AgentVersion.content_hash == content_hash)
+            .order_by(AgentVersion.number.desc())
+            .first()
+        )
+        return self._row_to_dict(row) if row else None
+
+    def get_graph_json(self, version_id: str) -> str | None:
+        """Return a version's graph as a JSON string."""
+        blob = (
+            self.session.query(AgentVersion.graph_z).filter(AgentVersion.id == version_id).scalar()
+        )
+        return zlib.decompress(blob).decode() if blob is not None else None
+
+    def get_source(self, version_id: str) -> bytes | None:
+        """Return the linked-file bytes recorded with a version, or None."""
+        blob = (
+            self.session.query(AgentVersion.source_z).filter(AgentVersion.id == version_id).scalar()
+        )
+        return zlib.decompress(blob) if blob is not None else None
+
+    def insert(
+        self,
+        agent_id: str,
+        *,
+        graph_json: str,
+        content_hash: str,
+        kind: str,
+        origin: str,
+        created_by: str,
+        parent_id: str | None = None,
+        source: bytes | None = None,
+        source_hash: str | None = None,
+        fix_attempt_id: str | None = None,
+        make_current: bool = True,
+    ) -> dict:
+        """Insert a version and, when make_current, point the agent at it, in one commit."""
+        number = (
+            self.session.query(func.max(AgentVersion.number))
+            .filter(AgentVersion.agent_id == agent_id)
+            .scalar()
+            or 0
+        ) + 1
+        now = datetime.now(UTC)
+        version = AgentVersion(
+            id=str(uuid4()),
+            agent_id=agent_id,
+            number=number,
+            parent_id=parent_id,
+            graph_z=zlib.compress(graph_json.encode()),
+            content_hash=content_hash,
+            source_z=zlib.compress(source) if source is not None else None,
+            source_hash=source_hash,
+            kind=kind,
+            origin=origin,
+            fix_attempt_id=fix_attempt_id,
+            created_by=created_by,
+            created_at=now,
+        )
+        try:
+            self.session.add(version)
+            if make_current:
+                agent = self.session.get(Agent, agent_id)
+                agent.current_version_id = version.id
+                agent.graph_json = graph_json
+                agent.updated_at = now
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(version.id)
+
+    def _row_to_dict(self, row) -> dict:
+        return {
+            "id": row.id,
+            "agent_id": row.agent_id,
+            "number": row.number,
+            "parent_id": row.parent_id,
+            "content_hash": row.content_hash,
+            "source_hash": row.source_hash,
+            "kind": row.kind,
+            "origin": row.origin,
+            "fix_attempt_id": row.fix_attempt_id,
+            "created_by": row.created_by,
+            "created_at": _serialize_datetime(row.created_at),
         }
 
 
@@ -553,7 +752,7 @@ class RunRepository:
     def _serialize_result_data(self, result: TestResult) -> dict:
         """Serialize TestResult data for storage."""
         return {
-            "transcript": [m.model_dump() for m in result.transcript],
+            "transcript": [m.model_dump(mode="json") for m in result.transcript],
             "metrics": (
                 [m.model_dump() for m in result.metric_results] if result.metric_results else None
             ),
@@ -587,8 +786,12 @@ class RunRepository:
         runs = query.order_by(Run.started_at.desc()).limit(limit).all()
         return [self._run_to_dict(r) for r in runs]
 
-    def count_for_agent(self, agent_id: str, user_id: str | None = None) -> int:
+    def count_for_agent(
+        self, agent_id: str, user_id: str | None = None, include_fix_runs: bool = True
+    ) -> int:
         query = self.session.query(func.count(Run.id)).filter(Run.agent_id == agent_id)
+        if not include_fix_runs:
+            query = query.filter(_NOT_FIX_RUN)
         if user_id is not None:
             query = query.filter(Run.user_id == user_id)
         return query.scalar() or 0
@@ -599,10 +802,12 @@ class RunRepository:
         limit: int = 50,
         user_id: str | None = None,
         offset: int = 0,
+        include_fix_runs: bool = True,
     ) -> list[dict]:
         """List runs for an agent with per-run result status counts.
 
-        Uses a single grouped query to avoid N+1 on result-status counts."""
+        Uses a single grouped query to avoid N+1 on result-status counts. Without
+        include_fix_runs, fix-loop baseline and attempt runs are left out."""
         counts = (
             self.session.query(
                 Result.run_id,
@@ -622,6 +827,8 @@ class RunRepository:
             .outerjoin(counts, Run.id == counts.c.run_id)
             .filter(Run.agent_id == agent_id)
         )
+        if not include_fix_runs:
+            query = query.filter(_NOT_FIX_RUN)
         if user_id is not None:
             query = query.filter(Run.user_id == user_id)
 
@@ -676,7 +883,15 @@ class RunRepository:
         result["results"] = results
         return result
 
-    def create(self, agent_id: str, user_id: str | None = None) -> dict:
+    def create(
+        self,
+        agent_id: str,
+        user_id: str | None = None,
+        *,
+        agent_version_id: str | None = None,
+        metrics_config_hash: str | None = None,
+        purpose: str | None = None,
+    ) -> dict:
         """Create a new run."""
         run_id = str(uuid4())
         now = datetime.now(UTC)
@@ -685,6 +900,9 @@ class RunRepository:
             id=run_id,
             user_id=user_id,
             agent_id=agent_id,
+            agent_version_id=agent_version_id,
+            metrics_config_hash=metrics_config_hash,
+            purpose=purpose,
             started_at=now,
             completed_at=None,
         )
@@ -695,9 +913,18 @@ class RunRepository:
             "id": run_id,
             "user_id": user_id,
             "agent_id": agent_id,
+            "agent_version_id": agent_version_id,
+            "metrics_config_hash": metrics_config_hash,
+            "purpose": purpose,
             "started_at": now,
             "completed_at": None,
         }
+
+    def set_agent_version(self, run_id: str, agent_version_id: str | None) -> None:
+        run = self.session.get(Run, run_id)
+        if run:
+            run.agent_version_id = agent_version_id
+            self.session.commit()
 
     def add_result(
         self,
@@ -737,6 +964,11 @@ class RunRepository:
             models_used=data["models"],
             judge_input=result.judge_input,
             events_json=data["events"],
+            dynamic_variables=result.dynamic_variables or None,
+            dynamic_variables_hash=dynamic_variables_hash(result.dynamic_variables),
+            source_result_id=result.source_result_id,
+            call_ref=result.call_ref,
+            source_metadata=result.source_metadata or None,
             created_at=now,
         )
         self.session.add(db_result)
@@ -791,7 +1023,7 @@ class RunRepository:
         """Update the transcript for an in-progress result."""
         result = self.session.get(Result, result_id)
         if result:
-            result.transcript_json = [m.model_dump() for m in transcript]
+            result.transcript_json = [m.model_dump(mode="json") for m in transcript]
             self.session.commit()
 
     def mark_result_error(self, result_id: str, error_message: str) -> None:
@@ -832,8 +1064,56 @@ class RunRepository:
         db_result.models_used = data["models"]
         db_result.judge_input = result.judge_input
         db_result.events_json = data["events"]
+        db_result.dynamic_variables = result.dynamic_variables or None
+        db_result.dynamic_variables_hash = dynamic_variables_hash(result.dynamic_variables)
+        db_result.source_result_id = result.source_result_id
+        db_result.call_ref = result.call_ref
+        db_result.source_metadata = result.source_metadata or None
 
         self.session.commit()
+
+    def get_result(self, result_id: str) -> dict | None:
+        """Get one result as a dict, or None."""
+        db_result = self.session.get(Result, result_id)
+        return self._result_to_dict(db_result) if db_result else None
+
+    def list_node_visits(self, agent_id: str, agent_version_id: str) -> tuple[int, list[dict]]:
+        """The run count and each result's visited nodes across an agent version's runs.
+
+        Fix-loop runs are left out: they replay calls already counted."""
+        rows = (
+            self.session.query(Result.run_id, Result.nodes_visited, Result.test_case_id)
+            .join(Run, Run.id == Result.run_id)
+            .filter(
+                Run.agent_id == agent_id,
+                Run.agent_version_id == agent_version_id,
+                _NOT_FIX_RUN,
+            )
+            .all()
+        )
+        visits = [
+            {
+                "nodes_visited": row.nodes_visited or [],
+                "test_case_id": row.test_case_id,
+            }
+            for row in rows
+        ]
+        return len({row.run_id for row in rows}), visits
+
+    def list_dynamic_variables(self, run_id: str) -> list[dict]:
+        """The dynamic variables of each result in a run that has any."""
+        rows = self.session.query(Result.dynamic_variables).filter(Result.run_id == run_id).all()
+        return [row[0] for row in rows if row[0]]
+
+    def set_metrics(self, result_id: str, metrics: list, status: str) -> dict | None:
+        """Replace a result's metric results and status; None if the result is missing."""
+        db_result = self.session.get(Result, result_id)
+        if not db_result:
+            return None
+        db_result.metrics_json = [m.model_dump() for m in metrics] or None
+        db_result.status = status
+        self.session.commit()
+        return self._result_to_dict(db_result)
 
     def update_audio_eval(
         self,
@@ -846,7 +1126,7 @@ class RunRepository:
         if not db_result:
             return
 
-        db_result.transcript_json = [m.model_dump() for m in transcript]
+        db_result.transcript_json = [m.model_dump(mode="json") for m in transcript]
         db_result.audio_metrics_json = (
             [m.model_dump() for m in audio_metrics] if audio_metrics else None
         )
@@ -860,15 +1140,52 @@ class RunRepository:
             self.session.commit()
 
     def delete(self, run_id: str) -> None:
-        """Delete a run and all its results."""
-        run = self.session.get(Run, run_id)
-        if run:
-            self.session.query(Result).filter(Result.run_id == run_id).delete(
+        """Delete a run, its results, and the fix runs replayed from it."""
+        if not self.session.get(Run, run_id):
+            return
+        run_ids = self._with_fix_runs(run_id)
+        result_ids = [
+            row[0] for row in self.session.query(Result.id).filter(Result.run_id.in_(run_ids))
+        ]
+        try:
+            self.session.query(FindingEvidence).filter(
+                FindingEvidence.result_id.in_(result_ids)
+            ).delete(synchronize_session=False)
+            self.session.query(FixAttempt).filter(FixAttempt.run_id.in_(run_ids)).update(
+                {FixAttempt.run_id: None}, synchronize_session=False
+            )
+            self.session.query(FixLoop).filter(FixLoop.baseline_run_id.in_(run_ids)).update(
+                {FixLoop.baseline_run_id: None}, synchronize_session=False
+            )
+            self.session.commit()
+            self.session.query(Result).filter(Result.run_id.in_(run_ids)).delete(
                 synchronize_session=False
             )
             self.session.commit()
-            self.session.query(Run).filter(Run.id == run_id).delete(synchronize_session=False)
+            self.session.query(Run).filter(Run.id.in_(run_ids)).delete(synchronize_session=False)
             self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+
+    def _with_fix_runs(self, run_id: str) -> list[str]:
+        run_ids = [run_id]
+        frontier = [run_id]
+        while frontier:
+            source_results = self.session.query(Result.id).filter(Result.run_id.in_(frontier))
+            derived = (
+                self.session.query(Run.id)
+                .join(Result, Result.run_id == Run.id)
+                .filter(
+                    Run.purpose.in_(FIX_RUN_PURPOSES),
+                    Result.source_result_id.in_(source_results.scalar_subquery()),
+                )
+                .distinct()
+                .all()
+            )
+            frontier = [row[0] for row in derived if row[0] not in run_ids]
+            run_ids.extend(frontier)
+        return run_ids
 
     def _run_to_dict(self, run: Run) -> dict:
         """Convert Run model to dictionary."""
@@ -876,6 +1193,9 @@ class RunRepository:
             "id": run.id,
             "user_id": run.user_id,
             "agent_id": run.agent_id,
+            "agent_version_id": run.agent_version_id,
+            "metrics_config_hash": run.metrics_config_hash,
+            "purpose": run.purpose,
             "started_at": _serialize_datetime(run.started_at),
             "completed_at": _serialize_datetime(run.completed_at),
         }
@@ -902,6 +1222,11 @@ class RunRepository:
             "models_used": result.models_used,
             "judge_input": result.judge_input,
             "events_json": result.events_json,
+            "dynamic_variables": result.dynamic_variables,
+            "dynamic_variables_hash": result.dynamic_variables_hash,
+            "source_result_id": result.source_result_id,
+            "call_ref": result.call_ref,
+            "source_metadata": result.source_metadata,
             "voicetest_version": result.voicetest_version,
             "created_at": _serialize_datetime(result.created_at),
         }
@@ -929,7 +1254,13 @@ class CallRepository:
         )
         return [self._to_dict(c) for c in calls]
 
-    def create(self, agent_id: str, room_name: str, test_id: str | None = None) -> dict:
+    def create(
+        self,
+        agent_id: str,
+        room_name: str,
+        test_id: str | None = None,
+        agent_version_id: str | None = None,
+    ) -> dict:
         """Create a new call."""
         call_id = str(uuid4())
         now = datetime.now(UTC)
@@ -941,6 +1272,7 @@ class CallRepository:
             status="pending",
             transcript_json=[],
             test_id=test_id,
+            agent_version_id=agent_version_id,
             started_at=now,
             ended_at=None,
         )
@@ -993,6 +1325,737 @@ class CallRepository:
             "status": call.status,
             "transcript_json": call.transcript_json,
             "test_id": call.test_id,
+            "agent_version_id": call.agent_version_id,
             "started_at": _serialize_datetime(call.started_at),
             "ended_at": _serialize_datetime(call.ended_at),
+        }
+
+
+_ANCHOR_FIELDS = (
+    "kind",
+    "node_id",
+    "edge_id",
+    "target_node_id",
+    "go_back_id",
+    "snippet_name",
+    "variable_name",
+    "variable_origin",
+)
+
+_UNSET = object()
+
+_ORDERED_ID_LOCK = threading.Lock()
+_LAST_ORDERED_NS = [0]
+
+
+def _ordered_id() -> str:
+    """A UUID-formatted ID that sorts in creation order within this process."""
+    with _ORDERED_ID_LOCK:
+        stamp = max(time.time_ns(), _LAST_ORDERED_NS[0] + 1)
+        _LAST_ORDERED_NS[0] = stamp
+    return str(UUID(int=(stamp << 64) | secrets.randbits(64)))
+
+
+class FindingRepository:
+    """Stores findings with their anchors and evidence rows."""
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    def create(
+        self,
+        agent_id: str,
+        *,
+        status: str,
+        root_cause: str | None,
+        anchors: list[dict],
+        evidence: list[dict],
+        agent_version_id: str | None = None,
+        judge_model: str | None = None,
+        skill_revision_id: str | None = None,
+    ) -> dict:
+        """Insert a finding, its anchors and its evidence rows in one commit.
+
+        Each anchor is a dict of anchor fields; each evidence row has result_id,
+        metric_key and quotes."""
+        now = datetime.now(UTC)
+        finding = Finding(
+            id=_ordered_id(),
+            agent_id=agent_id,
+            agent_version_id=agent_version_id,
+            status=status,
+            root_cause=root_cause,
+            judge_model=judge_model,
+            skill_revision_id=skill_revision_id,
+            created_at=now,
+            updated_at=now,
+        )
+        try:
+            self.session.add(finding)
+            self.session.flush()
+            self._add_anchors(finding.id, anchors, agent_version_id)
+            self._add_evidence(finding.id, evidence)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(finding.id)
+
+    def add_anchors(
+        self, finding_id: str, anchors: list[dict], agent_version_id: str | None
+    ) -> dict | None:
+        """Add anchors to a finding; None if the finding is missing."""
+        if not self.session.get(Finding, finding_id):
+            return None
+        try:
+            self._add_anchors(finding_id, anchors, agent_version_id)
+            self._touch(finding_id)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(finding_id)
+
+    def add_evidence(self, finding_id: str, evidence: list[dict]) -> dict | None:
+        """Add evidence rows to a finding; None if the finding is missing."""
+        if not self.session.get(Finding, finding_id):
+            return None
+        try:
+            self._add_evidence(finding_id, evidence)
+            self._touch(finding_id)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(finding_id)
+
+    def get(self, finding_id: str) -> dict | None:
+        """Get a finding with its anchors and evidence, or None."""
+        finding = self.session.get(Finding, finding_id)
+        return self._to_dicts([finding])[0] if finding else None
+
+    def get_many(self, finding_ids: list[str]) -> list[dict]:
+        """Get the findings with these IDs, in the order given, skipping missing ones."""
+        findings = self.session.query(Finding).filter(Finding.id.in_(finding_ids)).all()
+        by_id = {d["id"]: d for d in self._to_dicts(findings)}
+        return [by_id[i] for i in finding_ids if i in by_id]
+
+    def list_for_agent(
+        self,
+        agent_id: str,
+        *,
+        statuses: list[str] | None = None,
+        node_id: str | None = None,
+        run_id: str | None = None,
+        source_kind: str | None = None,
+        anchor_kind: str | None = None,
+    ) -> list[dict]:
+        """List an agent's findings, newest first, filtered by status, anchor and evidence."""
+        query = self.session.query(Finding).filter(Finding.agent_id == agent_id)
+        if statuses:
+            query = query.filter(Finding.status.in_(statuses))
+        anchor_criteria = []
+        if node_id is not None:
+            anchor_criteria.append(FindingAnchor.node_id == node_id)
+        if anchor_kind is not None:
+            anchor_criteria.append(FindingAnchor.kind == anchor_kind)
+        if anchor_criteria:
+            query = query.filter(
+                Finding.id.in_(select(FindingAnchor.finding_id).where(*anchor_criteria))
+            )
+        evidence_criteria = []
+        if run_id is not None:
+            evidence_criteria.append(Result.run_id == run_id)
+        if source_kind is not None:
+            evidence_criteria.append(Result.source_kind == source_kind)
+        if evidence_criteria:
+            query = query.filter(
+                Finding.id.in_(
+                    select(FindingEvidence.finding_id)
+                    .join(Result, Result.id == FindingEvidence.result_id)
+                    .where(*evidence_criteria)
+                )
+            )
+        findings = query.order_by(Finding.created_at.desc(), Finding.id.desc()).all()
+        return self._to_dicts(findings)
+
+    def set_status(
+        self,
+        finding_ids: list[str],
+        status: str,
+        *,
+        fixed_by_version_id: str | None | object = _UNSET,
+    ) -> list[dict]:
+        """Set the status of these findings in one commit, returning those found.
+
+        fixed_by_version_id, when given, is stored too; None clears it."""
+        now = datetime.now(UTC)
+        values: dict = {Finding.status: status, Finding.updated_at: now}
+        if fixed_by_version_id is not _UNSET:
+            values[Finding.fixed_by_version_id] = fixed_by_version_id
+        try:
+            self.session.query(Finding).filter(Finding.id.in_(finding_ids)).update(
+                values, synchronize_session=False
+            )
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        self.session.expire_all()
+        return self.get_many(finding_ids)
+
+    def split(
+        self, finding_id: str, evidence_ids: list[str], root_cause: str | None = None
+    ) -> dict | None:
+        """Move evidence rows to a new open finding with a copy of the finding's anchors.
+
+        Returns the new finding; None if the finding is missing."""
+        source = self.session.get(Finding, finding_id)
+        if source is None:
+            return None
+        now = datetime.now(UTC)
+        finding = Finding(
+            id=_ordered_id(),
+            agent_id=source.agent_id,
+            agent_version_id=source.agent_version_id,
+            status="open",
+            root_cause=root_cause if root_cause is not None else source.root_cause,
+            judge_model=source.judge_model,
+            skill_revision_id=source.skill_revision_id,
+            created_at=now,
+            updated_at=now,
+        )
+        anchors = (
+            self.session.query(FindingAnchor)
+            .filter(FindingAnchor.finding_id == finding_id)
+            .order_by(FindingAnchor.id)
+            .all()
+        )
+        try:
+            self.session.add(finding)
+            self.session.flush()
+            for anchor in anchors:
+                self.session.add(
+                    FindingAnchor(
+                        id=_ordered_id(),
+                        finding_id=finding.id,
+                        agent_version_id=anchor.agent_version_id,
+                        **{field: getattr(anchor, field) for field in _ANCHOR_FIELDS},
+                    )
+                )
+            self.session.query(FindingEvidence).filter(
+                FindingEvidence.finding_id == finding_id, FindingEvidence.id.in_(evidence_ids)
+            ).update({FindingEvidence.finding_id: finding.id}, synchronize_session=False)
+            source.updated_at = now
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        self.session.expire_all()
+        return self.get(finding.id)
+
+    def _touch(self, finding_id: str) -> None:
+        self.session.get(Finding, finding_id).updated_at = datetime.now(UTC)
+
+    def _add_anchors(
+        self, finding_id: str, anchors: list[dict], agent_version_id: str | None
+    ) -> None:
+        for anchor in anchors:
+            self.session.add(
+                FindingAnchor(
+                    id=_ordered_id(),
+                    finding_id=finding_id,
+                    agent_version_id=agent_version_id,
+                    **{field: anchor.get(field) for field in _ANCHOR_FIELDS},
+                )
+            )
+
+    def _add_evidence(self, finding_id: str, evidence: list[dict]) -> None:
+        for row in evidence:
+            self.session.add(
+                FindingEvidence(
+                    id=_ordered_id(),
+                    finding_id=finding_id,
+                    result_id=row.get("result_id"),
+                    metric_key=row.get("metric_key"),
+                    quotes=row.get("quotes") or [],
+                )
+            )
+
+    def _to_dicts(self, findings: list[Finding]) -> list[dict]:
+        if not findings:
+            return []
+        ids = [f.id for f in findings]
+        anchors: dict[str, list[dict]] = {i: [] for i in ids}
+        for anchor in (
+            self.session.query(FindingAnchor)
+            .filter(FindingAnchor.finding_id.in_(ids))
+            .order_by(FindingAnchor.id)
+            .all()
+        ):
+            anchors[anchor.finding_id].append(self._anchor_to_dict(anchor))
+        evidence: dict[str, list[dict]] = {i: [] for i in ids}
+        rows = (
+            self.session.query(FindingEvidence, Result.run_id, Result.source_kind, Result.test_name)
+            .outerjoin(Result, Result.id == FindingEvidence.result_id)
+            .filter(FindingEvidence.finding_id.in_(ids))
+            .order_by(FindingEvidence.id)
+            .all()
+        )
+        for row, run_id, source_kind, test_name in rows:
+            evidence[row.finding_id].append(
+                {
+                    "id": row.id,
+                    "result_id": row.result_id,
+                    "run_id": run_id,
+                    "source_kind": source_kind,
+                    "test_name": test_name,
+                    "metric_key": row.metric_key,
+                    "quotes": row.quotes or [],
+                    "withdrawn_at": _serialize_datetime(row.withdrawn_at),
+                }
+            )
+        return [
+            {
+                "id": f.id,
+                "agent_id": f.agent_id,
+                "agent_version_id": f.agent_version_id,
+                "status": f.status,
+                "root_cause": f.root_cause,
+                "judge_model": f.judge_model,
+                "skill_revision_id": f.skill_revision_id,
+                "fixed_by_version_id": f.fixed_by_version_id,
+                "created_at": _serialize_datetime(f.created_at),
+                "updated_at": _serialize_datetime(f.updated_at),
+                "anchors": anchors[f.id],
+                "evidence": evidence[f.id],
+            }
+            for f in findings
+        ]
+
+    def _anchor_to_dict(self, anchor: FindingAnchor) -> dict:
+        return {
+            "id": anchor.id,
+            "agent_version_id": anchor.agent_version_id,
+            **{field: getattr(anchor, field) for field in _ANCHOR_FIELDS},
+        }
+
+
+_FIX_LOOP_FIELDS = (
+    "status",
+    "params",
+    "base_version_id",
+    "baseline_run_id",
+    "metrics_snapshot",
+    "cache_enabled",
+    "evaluation_set",
+    "diagnosis",
+    "usage",
+    "verdict",
+    "stop_reason",
+    "error",
+    "heartbeat_at",
+    "completed_at",
+)
+
+_FIX_ATTEMPT_FIELDS = (
+    "finding_id",
+    "iteration",
+    "base_version_id",
+    "candidate_version_id",
+    "run_id",
+    "changes_proposed",
+    "changes_applied",
+    "changes_skipped",
+    "summary",
+    "outcomes",
+    "verdict",
+    "tolerance",
+    "usage",
+    "skill_revision_id",
+    "saved_version_id",
+    "needs_recheck",
+)
+
+
+class FixLoopRepository:
+    """Stores fix loops: their status, parameters, evaluation set and verdict."""
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    def create(self, loop_id: str, agent_id: str, finding_id: str, **fields) -> dict:
+        """Insert a fix loop with the given columns."""
+        loop = FixLoop(
+            id=loop_id,
+            agent_id=agent_id,
+            finding_id=finding_id,
+            created_at=datetime.now(UTC),
+            **{k: v for k, v in fields.items() if k in _FIX_LOOP_FIELDS},
+        )
+        try:
+            self.session.add(loop)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(loop_id)
+
+    def get(self, loop_id: str) -> dict | None:
+        """Get a fix loop, or None."""
+        loop = self.session.get(FixLoop, loop_id)
+        if loop is None:
+            return None
+        self.session.refresh(loop)
+        return self._to_dict(loop)
+
+    def get_status(self, loop_id: str) -> str | None:
+        """Read a loop's status from the database, bypassing the session's cache."""
+        row = self.session.execute(select(FixLoop.status).where(FixLoop.id == loop_id)).first()
+        return row[0] if row else None
+
+    def list_for_agent(self, agent_id: str, statuses: list[str] | None = None) -> list[dict]:
+        """List an agent's fix loops, newest first, optionally only those with these statuses."""
+        query = self.session.query(FixLoop).filter(FixLoop.agent_id == agent_id)
+        if statuses:
+            query = query.filter(FixLoop.status.in_(statuses))
+        loops = query.order_by(FixLoop.created_at.desc(), FixLoop.id.desc()).all()
+        return [self._to_dict(loop) for loop in loops]
+
+    def update(self, loop_id: str, **fields) -> dict | None:
+        """Set columns on a loop; None if it is missing."""
+        return self.update_where(loop_id, None, **fields)
+
+    def update_where(self, loop_id: str, statuses: list[str] | None, **fields) -> dict | None:
+        """Set columns on a loop if its status is one of statuses (any, when None).
+
+        Returns the updated loop, or None if it is missing or not in those statuses."""
+        values = {getattr(FixLoop, k): v for k, v in fields.items() if k in _FIX_LOOP_FIELDS}
+        query = self.session.query(FixLoop).filter(FixLoop.id == loop_id)
+        if statuses is not None:
+            query = query.filter(FixLoop.status.in_(statuses))
+        try:
+            updated = query.update(values, synchronize_session=False) if values else query.count()
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        self.session.expire_all()
+        return self.get(loop_id) if updated else None
+
+    def _to_dict(self, loop: FixLoop) -> dict:
+        return {
+            "id": loop.id,
+            "agent_id": loop.agent_id,
+            "finding_id": loop.finding_id,
+            **{k: getattr(loop, k) for k in _FIX_LOOP_FIELDS},
+            "heartbeat_at": _serialize_datetime(loop.heartbeat_at),
+            "completed_at": _serialize_datetime(loop.completed_at),
+            "created_at": _serialize_datetime(loop.created_at),
+        }
+
+
+class FixAttemptRepository:
+    """Stores fix attempts: changes, candidate version, patched run and outcomes."""
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    def save(self, attempt_id: str, fix_loop_id: str, **fields) -> dict:
+        """Insert an attempt, or update the columns of an existing one."""
+        values = {k: v for k, v in fields.items() if k in _FIX_ATTEMPT_FIELDS}
+        try:
+            attempt = self.session.get(FixAttempt, attempt_id)
+            if attempt is None:
+                attempt = FixAttempt(
+                    id=attempt_id,
+                    fix_loop_id=fix_loop_id,
+                    created_at=datetime.now(UTC),
+                    **values,
+                )
+                self.session.add(attempt)
+            else:
+                for key, value in values.items():
+                    setattr(attempt, key, value)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(attempt_id)
+
+    def get(self, attempt_id: str) -> dict | None:
+        """Get an attempt, or None."""
+        attempt = self.session.get(FixAttempt, attempt_id)
+        return self._to_dict(attempt) if attempt else None
+
+    def list_for_loop(self, fix_loop_id: str) -> list[dict]:
+        """A loop's attempts in iteration order."""
+        attempts = (
+            self.session.query(FixAttempt)
+            .filter(FixAttempt.fix_loop_id == fix_loop_id)
+            .order_by(FixAttempt.iteration, FixAttempt.created_at)
+            .all()
+        )
+        return [self._to_dict(a) for a in attempts]
+
+    def list_for_finding(self, finding_id: str) -> list[dict]:
+        """A finding's attempts across its loops, oldest first."""
+        attempts = (
+            self.session.query(FixAttempt)
+            .filter(FixAttempt.finding_id == finding_id)
+            .order_by(FixAttempt.created_at, FixAttempt.iteration)
+            .all()
+        )
+        return [self._to_dict(a) for a in attempts]
+
+    def _to_dict(self, attempt: FixAttempt) -> dict:
+        return {
+            "id": attempt.id,
+            "fix_loop_id": attempt.fix_loop_id,
+            **{k: getattr(attempt, k) for k in _FIX_ATTEMPT_FIELDS},
+            "created_at": _serialize_datetime(attempt.created_at),
+        }
+
+
+_GUIDELINE_FIELDS = ("kind", "scope", "cue", "action", "metric_wording", "status")
+
+
+class GuidelineRepository:
+    """Stores guidelines with their evidence rows and the prompts that used them."""
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    def create(self, agent_id: str, *, evidence: list[dict], **fields) -> dict:
+        """Insert a guideline and its evidence rows (finding_id, fix_attempt_id) in one commit."""
+        now = datetime.now(UTC)
+        guideline = Guideline(
+            id=_ordered_id(),
+            agent_id=agent_id,
+            created_at=now,
+            updated_at=now,
+            **{k: v for k, v in fields.items() if k in _GUIDELINE_FIELDS},
+        )
+        try:
+            self.session.add(guideline)
+            self.session.flush()
+            self._add_evidence(guideline.id, evidence)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(guideline.id)
+
+    def get(self, guideline_id: str) -> dict | None:
+        """Get a guideline with its evidence, or None."""
+        guideline = self.session.get(Guideline, guideline_id)
+        return self._to_dicts([guideline])[0] if guideline else None
+
+    def get_many(self, guideline_ids: list[str]) -> list[dict]:
+        """Get the guidelines with these IDs, in the order given, skipping missing ones."""
+        rows = self.session.query(Guideline).filter(Guideline.id.in_(guideline_ids)).all()
+        by_id = {d["id"]: d for d in self._to_dicts(rows)}
+        return [by_id[i] for i in guideline_ids if i in by_id]
+
+    def list_for_agent(self, agent_id: str, statuses: list[str] | None = None) -> list[dict]:
+        """List an agent's guidelines, oldest first, optionally only those with these statuses."""
+        query = self.session.query(Guideline).filter(Guideline.agent_id == agent_id)
+        if statuses:
+            query = query.filter(Guideline.status.in_(statuses))
+        return self._to_dicts(query.order_by(Guideline.created_at, Guideline.id).all())
+
+    def update(self, guideline_ids: list[str], **fields) -> list[dict]:
+        """Set columns on these guidelines in one commit, returning those found."""
+        values = {getattr(Guideline, k): v for k, v in fields.items() if k in _GUIDELINE_FIELDS}
+        values[Guideline.updated_at] = datetime.now(UTC)
+        try:
+            self.session.query(Guideline).filter(Guideline.id.in_(guideline_ids)).update(
+                values, synchronize_session=False
+            )
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        self.session.expire_all()
+        return self.get_many(guideline_ids)
+
+    def add_evidence(self, guideline_id: str, evidence: list[dict]) -> dict | None:
+        """Add evidence rows to a guideline; None if it is missing."""
+        guideline = self.session.get(Guideline, guideline_id)
+        if guideline is None:
+            return None
+        try:
+            self._add_evidence(guideline_id, evidence)
+            guideline.updated_at = datetime.now(UTC)
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return self.get(guideline_id)
+
+    def withdraw_evidence(self, finding_ids: list[str]) -> list[str]:
+        """Mark the live evidence rows from these findings withdrawn.
+
+        Returns the IDs of the guidelines that lost evidence."""
+        rows = (
+            self.session.query(GuidelineEvidence)
+            .filter(
+                GuidelineEvidence.finding_id.in_(finding_ids),
+                GuidelineEvidence.withdrawn_at.is_(None),
+            )
+            .all()
+        )
+        if not rows:
+            return []
+        now = datetime.now(UTC)
+        try:
+            for row in rows:
+                row.withdrawn_at = now
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        return list(dict.fromkeys(row.guideline_id for row in rows))
+
+    def add_uses(self, uses: list[dict]) -> None:
+        """Record guidelines given to (`used`) or matching (`shadow`) a diagnosis or attempt."""
+        if not uses:
+            return
+        try:
+            for use in uses:
+                self.session.add(
+                    GuidelineUse(
+                        id=_ordered_id(),
+                        guideline_id=use["guideline_id"],
+                        finding_id=use.get("finding_id"),
+                        fix_attempt_id=use.get("fix_attempt_id"),
+                        mode=use["mode"],
+                    )
+                )
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+
+    def list_uses(self, guideline_ids: list[str]) -> list[dict]:
+        """Uses of these guidelines, with the verdict and iteration of each use's attempt."""
+        if not guideline_ids:
+            return []
+        rows = (
+            self.session.query(GuidelineUse, FixAttempt.verdict, FixAttempt.iteration)
+            .outerjoin(FixAttempt, FixAttempt.id == GuidelineUse.fix_attempt_id)
+            .filter(GuidelineUse.guideline_id.in_(guideline_ids))
+            .order_by(GuidelineUse.id)
+            .all()
+        )
+        return [
+            {
+                "guideline_id": use.guideline_id,
+                "finding_id": use.finding_id,
+                "fix_attempt_id": use.fix_attempt_id,
+                "mode": use.mode,
+                "verdict": verdict,
+                "iteration": iteration,
+            }
+            for use, verdict, iteration in rows
+        ]
+
+    def _add_evidence(self, guideline_id: str, evidence: list[dict]) -> None:
+        for row in evidence:
+            self.session.add(
+                GuidelineEvidence(
+                    id=_ordered_id(),
+                    guideline_id=guideline_id,
+                    finding_id=row.get("finding_id"),
+                    fix_attempt_id=row.get("fix_attempt_id"),
+                )
+            )
+
+    def _to_dicts(self, guidelines: list[Guideline]) -> list[dict]:
+        if not guidelines:
+            return []
+        ids = [g.id for g in guidelines]
+        evidence: dict[str, list[dict]] = {i: [] for i in ids}
+        for row in (
+            self.session.query(GuidelineEvidence)
+            .filter(GuidelineEvidence.guideline_id.in_(ids))
+            .order_by(GuidelineEvidence.id)
+            .all()
+        ):
+            evidence[row.guideline_id].append(
+                {
+                    "id": row.id,
+                    "finding_id": row.finding_id,
+                    "fix_attempt_id": row.fix_attempt_id,
+                    "withdrawn_at": _serialize_datetime(row.withdrawn_at),
+                }
+            )
+        return [
+            {
+                "id": g.id,
+                "agent_id": g.agent_id,
+                **{k: getattr(g, k) for k in _GUIDELINE_FIELDS},
+                "created_at": _serialize_datetime(g.created_at),
+                "updated_at": _serialize_datetime(g.updated_at),
+                "evidence": evidence[g.id],
+            }
+            for g in guidelines
+        ]
+
+
+class SkillRevisionRepository:
+    """Stores each distinct rendering of an agent's improvement skill."""
+
+    def __init__(self, session: Session):
+        self.session = session
+
+    def latest(self, agent_id: str) -> dict | None:
+        """The agent's newest revision, or None."""
+        row = (
+            self.session.query(SkillRevision)
+            .filter(SkillRevision.agent_id == agent_id)
+            .order_by(SkillRevision.number.desc())
+            .first()
+        )
+        return self._to_dict(row) if row else None
+
+    def get(self, revision_id: str) -> dict | None:
+        """Get a revision, or None."""
+        row = self.session.get(SkillRevision, revision_id)
+        return self._to_dict(row) if row else None
+
+    def create(self, agent_id: str, *, content_hash: str, files: dict, notes: str) -> dict:
+        """Insert the agent's next revision, or return the latest if it has this content.
+
+        Numbering holds the agent's write lock, so concurrent renders never share a number."""
+        with _agent_write_lock(self.session, agent_id):
+            latest = self.latest(agent_id)
+            if latest is not None and latest["content_hash"] == content_hash:
+                return latest
+            revision = SkillRevision(
+                id=_ordered_id(),
+                agent_id=agent_id,
+                number=(latest["number"] if latest else 0) + 1,
+                content_hash=content_hash,
+                files=files,
+                notes=notes,
+                created_at=datetime.now(UTC),
+            )
+            try:
+                self.session.add(revision)
+                self.session.commit()
+            except Exception:
+                self.session.rollback()
+                raise
+            return self._to_dict(revision)
+
+    def _to_dict(self, row: SkillRevision) -> dict:
+        return {
+            "id": row.id,
+            "agent_id": row.agent_id,
+            "number": row.number,
+            "content_hash": row.content_hash,
+            "files": row.files or {},
+            "notes": row.notes or "",
+            "created_at": _serialize_datetime(row.created_at),
         }

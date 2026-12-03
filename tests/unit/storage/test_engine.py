@@ -7,7 +7,10 @@ import sys
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import Column
 from sqlalchemy import Engine
+from sqlalchemy import MetaData
+from sqlalchemy import Table
 from sqlalchemy import create_engine
 from sqlalchemy import inspect
 from sqlalchemy import text
@@ -20,6 +23,7 @@ from voicetest.storage.engine import _migrate_schema
 from voicetest.storage.engine import create_db_engine
 from voicetest.storage.engine import get_session_factory
 from voicetest.storage.models import Agent
+from voicetest.storage.models import Base
 
 
 class TestNeonPoolSelection:
@@ -218,6 +222,16 @@ class TestMigrateSchema:
             )
             conn.execute(
                 text(
+                    "CREATE TABLE runs ("
+                    "id VARCHAR PRIMARY KEY, "
+                    "agent_id VARCHAR NOT NULL, "
+                    "started_at TIMESTAMP, "
+                    "completed_at TIMESTAMP"
+                    ")"
+                )
+            )
+            conn.execute(
+                text(
                     "CREATE TABLE calls ("
                     "id VARCHAR PRIMARY KEY, "
                     "agent_id VARCHAR, "
@@ -253,7 +267,7 @@ class TestMigrateSchema:
 
             # Migration should be recorded
             version = _get_current_version(conn)
-            assert version == 7
+            assert version == 14
 
     def test_runs_pending_migration_on_old_schema(self, tmp_path):
         db_path = tmp_path / "old.duckdb"
@@ -285,6 +299,16 @@ class TestMigrateSchema:
                     "test_name VARCHAR, "
                     "status VARCHAR, "
                     "created_at TIMESTAMP"
+                    ")"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE runs ("
+                    "id VARCHAR PRIMARY KEY, "
+                    "agent_id VARCHAR NOT NULL, "
+                    "started_at TIMESTAMP, "
+                    "completed_at TIMESTAMP"
                     ")"
                 )
             )
@@ -322,7 +346,7 @@ class TestMigrateSchema:
 
             # Migration should be recorded
             version = _get_current_version(conn)
-            assert version == 7
+            assert version == 14
 
     def test_source_kind_backfill(self, tmp_path):
         """Migration 4 adds source_kind and backfills from the status marker."""
@@ -348,6 +372,16 @@ class TestMigrateSchema:
                     "test_name VARCHAR, "
                     "status VARCHAR, "
                     "created_at TIMESTAMP"
+                    ")"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE runs ("
+                    "id VARCHAR PRIMARY KEY, "
+                    "agent_id VARCHAR NOT NULL, "
+                    "started_at TIMESTAMP, "
+                    "completed_at TIMESTAMP"
                     ")"
                 )
             )
@@ -405,6 +439,16 @@ class TestMigrateSchema:
                     "test_name VARCHAR, "
                     "status VARCHAR, "
                     "created_at TIMESTAMP"
+                    ")"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE runs ("
+                    "id VARCHAR PRIMARY KEY, "
+                    "agent_id VARCHAR NOT NULL, "
+                    "started_at TIMESTAMP, "
+                    "completed_at TIMESTAMP"
                     ")"
                 )
             )
@@ -489,6 +533,16 @@ class TestMigrateSchema:
             )
             conn.execute(
                 text(
+                    "CREATE TABLE runs ("
+                    "id VARCHAR PRIMARY KEY, "
+                    "agent_id VARCHAR NOT NULL, "
+                    "started_at TIMESTAMP, "
+                    "completed_at TIMESTAMP"
+                    ")"
+                )
+            )
+            conn.execute(
+                text(
                     "CREATE TABLE calls ("
                     "id VARCHAR PRIMARY KEY, "
                     "agent_id VARCHAR, "
@@ -529,6 +583,16 @@ class TestMigrateSchema:
                     "test_name VARCHAR, "
                     "status VARCHAR, "
                     "created_at TIMESTAMP"
+                    ")"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE runs ("
+                    "id VARCHAR PRIMARY KEY, "
+                    "agent_id VARCHAR NOT NULL, "
+                    "started_at TIMESTAMP, "
+                    "completed_at TIMESTAMP"
                     ")"
                 )
             )
@@ -621,3 +685,113 @@ class TestDuckDBConcurrency:
             pytest.fail(
                 f"Subprocess exited with code {result.returncode}.\nstderr: {result.stderr}"
             )
+
+
+_V7_COLUMNS_ADDED_LATER = {
+    "agents": {"current_version_id"},
+    "runs": {"agent_version_id", "metrics_config_hash", "purpose"},
+    "results": {
+        "dynamic_variables",
+        "source_result_id",
+        "call_ref",
+        "dynamic_variables_hash",
+        "source_metadata",
+    },
+    "calls": {"agent_version_id"},
+}
+_V7_TABLES = ("agents", "test_cases", "runs", "calls", "results")
+
+
+def _create_v7_database(url: str) -> Engine:
+    engine = create_engine(url)
+    v7 = MetaData()
+    for name in _V7_TABLES:
+        table = Base.metadata.tables[name]
+        dropped = _V7_COLUMNS_ADDED_LATER.get(name, set())
+        Table(
+            name,
+            v7,
+            *[
+                Column(c.name, c.type, primary_key=c.primary_key)
+                for c in table.columns
+                if c.name not in dropped
+            ],
+        )
+    v7.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, "
+                "description VARCHAR NOT NULL, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+            )
+        )
+        for version in range(1, 8):
+            conn.execute(
+                text("INSERT INTO schema_version (version, description) VALUES (:v, 'old')"),
+                {"v": version},
+            )
+        conn.execute(text("INSERT INTO agents (id, name, source_type) VALUES ('a1', 'A', 'x')"))
+        for run_id in ("r_test", "r_live", "r_import", "r_mixed", "r_empty"):
+            conn.execute(text("INSERT INTO runs (id, agent_id) VALUES (:r, 'a1')"), {"r": run_id})
+        rows = [
+            ("x1", "r_test", "tc1", None, "simulated"),
+            ("x2", "r_live", None, "call1", "live"),
+            ("x3", "r_import", None, None, "imported"),
+            ("x4", "r_import", None, None, "imported"),
+            ("x5", "r_mixed", None, None, "imported"),
+            ("x6", "r_mixed", None, None, "simulated"),
+        ]
+        for result_id, run_id, test_case_id, call_id, source_kind in rows:
+            conn.execute(
+                text(
+                    "INSERT INTO results (id, run_id, test_case_id, call_id, source_kind) "
+                    "VALUES (:id, :run, :tc, :call, :kind)"
+                ),
+                {
+                    "id": result_id,
+                    "run": run_id,
+                    "tc": test_case_id,
+                    "call": call_id,
+                    "kind": source_kind,
+                },
+            )
+    return engine
+
+
+def _schema(engine: Engine) -> dict[str, set[str]]:
+    schema: dict[str, set[str]] = {}
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT table_name, column_name FROM information_schema.columns")
+        ).all()
+    for table, column in rows:
+        schema.setdefault(table, set()).add(column)
+    return schema
+
+
+class TestVersioningMigrations:
+    def test_migrates_v7_database_to_latest(self, tmp_path):
+        url = f"duckdb:///{tmp_path / 'v7.duckdb'}"
+        _create_v7_database(url).dispose()
+
+        engine = create_db_engine(url)
+
+        with engine.begin() as conn:
+            assert _get_current_version(conn) == 14
+            purposes = dict(conn.execute(text("SELECT id, purpose FROM runs")).all())
+        assert purposes == {
+            "r_test": "test",
+            "r_live": "live",
+            "r_import": "import",
+            "r_mixed": None,
+            "r_empty": None,
+        }
+
+    def test_migrated_schema_matches_fresh_schema(self, tmp_path):
+        url = f"duckdb:///{tmp_path / 'v7.duckdb'}"
+        _create_v7_database(url).dispose()
+        migrated = create_db_engine(url)
+        fresh = create_db_engine(f"duckdb:///{tmp_path / 'fresh.duckdb'}")
+
+        assert _schema(migrated) == _schema(fresh)
+        assert {"agent_versions", "findings", "fix_loops", "guidelines"} <= set(_schema(fresh))

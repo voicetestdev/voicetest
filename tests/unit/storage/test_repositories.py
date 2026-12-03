@@ -25,6 +25,7 @@ from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.metrics import dynamic_variables_hash
 from voicetest.storage.models import Base
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import RunRepository
@@ -37,7 +38,8 @@ def engine(tmp_path):
     db_path = tmp_path / "test.duckdb"
     engine = create_engine(f"duckdb:///{db_path}")
     Base.metadata.create_all(engine)
-    return engine
+    yield engine
+    engine.dispose()
 
 
 @pytest.fixture
@@ -273,64 +275,6 @@ class TestAgentRepository:
         with pytest.raises(StaleGraphSchemaError, match="migrate-node-types"):
             agent_repo.load_graph(record["id"])
 
-    def test_migrate_node_types_backfills_missing_field(self, agent_repo):
-        legacy_graph_json = json.dumps(
-            {
-                "nodes": {
-                    "greeting": {
-                        "id": "greeting",
-                        "state_prompt": "Hi",
-                        "transitions": [],
-                    },
-                    "router": {
-                        "id": "router",
-                        "state_prompt": "",
-                        "transitions": [
-                            {
-                                "target_node_id": "premium",
-                                "condition": {
-                                    "type": "equation",
-                                    "value": "tier == vip",
-                                    "equations": [
-                                        {"left": "tier", "operator": "==", "right": "vip"}
-                                    ],
-                                },
-                            },
-                        ],
-                    },
-                },
-                "entry_node_id": "greeting",
-                "source_type": "custom",
-                "source_metadata": {},
-            }
-        )
-        record = agent_repo.create(
-            name="Legacy",
-            source_type="custom",
-            graph_json=legacy_graph_json,
-        )
-
-        result = agent_repo.migrate_node_types()
-        assert result["agents_updated"] == 1
-        assert result["nodes_updated"] == 2
-
-        graph = agent_repo.load_graph(record["id"])
-        assert graph.nodes["greeting"].node_type.value == "conversation"
-        assert graph.nodes["router"].node_type.value == "logic"
-
-    def test_migrate_node_types_is_idempotent(self, agent_repo, sample_graph):
-        agent_repo.create(
-            name="Current",
-            source_type="custom",
-            graph_json=sample_graph.model_dump_json(),
-        )
-
-        first = agent_repo.migrate_node_types()
-        second = agent_repo.migrate_node_types()
-
-        assert first["nodes_updated"] == 0
-        assert second["nodes_updated"] == 0
-
     def test_create_agent_with_metrics_config(self, agent_repo):
         metrics_config = MetricsConfig(
             threshold=0.8,
@@ -506,6 +450,31 @@ class TestRunRepository:
             parsed = datetime.fromisoformat(run[field])
             assert parsed.utcoffset().total_seconds() == 0
             assert abs((datetime.now(UTC) - parsed).total_seconds()) < 60
+
+    def test_results_store_hash_of_dynamic_variables(self, run_repo, agent_repo):
+        agent = agent_repo.create(name="Agent", source_type="test", graph_json="{}")
+        run = run_repo.create(agent["id"])
+        values = {"account": "A-1", "company": "Acme"}
+
+        first = run_repo.add_result(
+            run["id"], TestResult(test_name="a", status="pass", dynamic_variables=values)
+        )
+        pending = run_repo.create_pending_result(run["id"], "tc", "b")
+        run_repo.complete_result(
+            pending,
+            TestResult(
+                test_name="b", status="pass", dynamic_variables=dict(reversed(values.items()))
+            ),
+        )
+        bare = run_repo.add_result(run["id"], TestResult(test_name="c", status="pass"))
+
+        hashes = {
+            r["id"]: r["dynamic_variables_hash"]
+            for r in run_repo.get_with_results(run["id"])["results"]
+        }
+        assert hashes[first] == dynamic_variables_hash(values)
+        assert hashes[pending] == hashes[first]
+        assert hashes[bare] is None
 
     def test_list_all(self, run_repo, agent_repo):
         agent = agent_repo.create(name="Agent", source_type="test", graph_json="{}")

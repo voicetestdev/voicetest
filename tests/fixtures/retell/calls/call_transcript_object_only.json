@@ -1,0 +1,150 @@
+{
+  "call_type": "phone_call",
+  "call_id": "call_transcript_only_003",
+  "agent_id": "agent_acme_flow",
+  "call_status": "ended",
+  "start_timestamp": 1764597600000,
+  "end_timestamp": 1764597615000,
+  "duration_ms": 15000,
+  "disconnection_reason": "user_hangup",
+  "transcript_object": [
+    {
+      "role": "agent",
+      "content": "Hi, thanks for calling Acme. How can I help you today?",
+      "words": [
+        {
+          "word": "Hi,",
+          "start": 0.4,
+          "end": 0.7
+        },
+        {
+          "word": "thanks",
+          "start": 0.75,
+          "end": 1.05
+        },
+        {
+          "word": "for",
+          "start": 1.1,
+          "end": 1.4
+        },
+        {
+          "word": "calling",
+          "start": 1.45,
+          "end": 1.75
+        },
+        {
+          "word": "Acme.",
+          "start": 1.8,
+          "end": 2.1
+        },
+        {
+          "word": "How",
+          "start": 2.15,
+          "end": 2.45
+        },
+        {
+          "word": "can",
+          "start": 2.5,
+          "end": 2.8
+        },
+        {
+          "word": "I",
+          "start": 2.85,
+          "end": 3.15
+        },
+        {
+          "word": "help",
+          "start": 3.2,
+          "end": 3.5
+        },
+        {
+          "word": "you",
+          "start": 3.55,
+          "end": 3.85
+        },
+        {
+          "word": "today?",
+          "start": 3.9,
+          "end": 4.2
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": "What are your opening hours?",
+      "words": [
+        {
+          "word": "What",
+          "start": 4.0,
+          "end": 4.3
+        },
+        {
+          "word": "are",
+          "start": 4.35,
+          "end": 4.65
+        },
+        {
+          "word": "your",
+          "start": 4.7,
+          "end": 5.0
+        },
+        {
+          "word": "opening",
+          "start": 5.05,
+          "end": 5.35
+        },
+        {
+          "word": "hours?",
+          "start": 5.4,
+          "end": 5.7
+        }
+      ]
+    },
+    {
+      "role": "agent",
+      "content": "We're open nine to five, Monday to Friday.",
+      "words": [
+        {
+          "word": "We're",
+          "start": 6.5,
+          "end": 6.8
+        },
+        {
+          "word": "open",
+          "start": 6.85,
+          "end": 7.15
+        },
+        {
+          "word": "nine",
+          "start": 7.2,
+          "end": 7.5
+        },
+        {
+          "word": "to",
+          "start": 7.55,
+          "end": 7.85
+        },
+        {
+          "word": "five,",
+          "start": 7.9,
+          "end": 8.2
+        },
+        {
+          "word": "Monday",
+          "start": 8.25,
+          "end": 8.55
+        },
+        {
+          "word": "to",
+          "start": 8.6,
+          "end": 8.9
+        },
+        {
+          "word": "Friday.",
+          "start": 8.95,
+          "end": 9.25
+        }
+      ]
+    }
+  ]
+}

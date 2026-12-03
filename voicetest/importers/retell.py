@@ -349,6 +349,7 @@ class RetellImporter:
                 condition_value = joiner.join(parts)
 
         return Transition(
+            id=edge.id,
             target_node_id=edge.destination_node_id,
             condition=TransitionCondition(
                 type=condition_type,
@@ -361,6 +362,7 @@ class RetellImporter:
     def _convert_else_edge(self, edge: RetellEdge) -> Transition:
         """Convert Retell else_edge to an always-type Transition."""
         return Transition(
+            id=edge.id,
             target_node_id=edge.destination_node_id,
             condition=TransitionCondition(
                 type="always",

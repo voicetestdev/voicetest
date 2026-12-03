@@ -10,8 +10,11 @@ from unittest.mock import patch
 import pytest
 
 from voicetest.exceptions import QuotaExhaustedError
+from voicetest.models.anchor import Anchor
+from voicetest.models.anchor import AnchorKind
 from voicetest.models.diagnosis import Diagnosis
 from voicetest.models.diagnosis import DiagnosisResult
+from voicetest.models.diagnosis import EvidenceQuote
 from voicetest.models.diagnosis import FaultLocation
 from voicetest.models.diagnosis import FixAttemptResult
 from voicetest.models.diagnosis import FixSuggestion
@@ -74,6 +77,19 @@ class TestRunHistoryPaging:
 
     def test_count_unknown_agent_returns_404(self, db_client):
         assert db_client.get("/api/agents/missing/runs/count").status_code == 404
+
+    def test_fix_runs_hidden_unless_requested(self, db_client, agent_with_runs):
+        run_repo = _get_run_repo(db_client)
+        fix_run = run_repo.create(agent_with_runs, purpose="fix_attempt")["id"]
+        base = f"/api/agents/{agent_with_runs}/runs"
+
+        hidden = db_client.get(f"{base}?limit=100").json()
+        shown = db_client.get(f"{base}?limit=100&include_fix_runs=true").json()
+
+        assert fix_run not in {r["id"] for r in hidden}
+        assert fix_run in {r["id"] for r in shown}
+        assert db_client.get(f"{base}/count").json() == {"total": 55}
+        assert db_client.get(f"{base}/count?include_fix_runs=true").json() == {"total": 56}
 
 
 class TestAgentRunsFeed:
@@ -616,20 +632,18 @@ class TestDiagnosisEndpoints:
             diagnosis=Diagnosis(
                 fault_locations=[
                     FaultLocation(
-                        location_type="node_prompt",
-                        node_id="greeting",
+                        anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
                         relevant_text="Greet the user",
                         explanation="Too brief",
                     )
                 ],
                 root_cause="Missing billing guidance",
-                transcript_evidence="ASSISTANT: Cannot help.",
+                transcript_evidence=[EvidenceQuote(quote="ASSISTANT: Cannot help.")],
             ),
             fix=FixSuggestion(
                 changes=[
                     PromptChange(
-                        location_type="node_prompt",
-                        node_id="greeting",
+                        anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
                         original_text="Greet the user",
                         proposed_text="Greet and help with billing",
                         rationale="Add billing help",
@@ -656,6 +670,25 @@ class TestDiagnosisEndpoints:
     def test_diagnose_returns_404_for_missing_result(self, db_client):
         response = db_client.post("/api/results/nonexistent/diagnose")
         assert response.status_code == 404
+
+    @pytest.mark.parametrize("status", ["pass", "imported", "error"])
+    def test_diagnose_refuses_results_that_did_not_fail(self, db_client, failed_result, status):
+        run_repo = _get_run_repo(db_client)
+        run = run_repo.create(failed_result["agent_id"])
+        result_id = run_repo.create_pending_result(
+            run["id"], failed_result["test_case_id"], "Billing test"
+        )
+        run_repo.complete_result(result_id, TestResult(test_name="Billing test", status=status))
+
+        with patch(
+            "voicetest.services.diagnosis.DiagnosisService.diagnose_failure",
+            new_callable=AsyncMock,
+        ) as mock_diag:
+            response = db_client.post(f"/api/results/{result_id}/diagnose")
+
+        assert response.status_code == 400
+        assert status in response.json()["detail"]
+        mock_diag.assert_not_called()
 
     def test_apply_fix_returns_200(self, db_client, failed_result):
         mock_attempt = FixAttemptResult(
@@ -697,8 +730,7 @@ class TestDiagnosisEndpoints:
         mock_fix = FixSuggestion(
             changes=[
                 PromptChange(
-                    location_type="node_prompt",
-                    node_id="greeting",
+                    anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
                     original_text="old",
                     proposed_text="better",
                     rationale="improved fix",
@@ -719,7 +751,7 @@ class TestDiagnosisEndpoints:
                     "diagnosis": {
                         "fault_locations": [],
                         "root_cause": "test",
-                        "transcript_evidence": "test",
+                        "transcript_evidence": [{"turn_index": 0, "quote": "test"}],
                     },
                     "previous_changes": [
                         {
@@ -744,6 +776,39 @@ class TestDiagnosisEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert data["confidence"] == 0.9
+        (attempt,) = mock_revise.call_args.kwargs["attempts"]
+        assert attempt.changes_applied[0].proposed_text == "new"
+        assert attempt.metric_results[0]["metric"] == "test"
+
+    def test_revise_fix_passes_every_attempt(self, db_client, failed_result):
+        attempt = {
+            "iteration": 1,
+            "changes_applied": [],
+            "changes_skipped": [],
+            "test_passed": False,
+            "metric_results": [],
+            "verdict": "no_change",
+            "outcomes": [],
+            "improved": False,
+            "original_scores": {},
+            "new_scores": {},
+        }
+        with patch(
+            "voicetest.services.diagnosis.DiagnosisService.revise_fix",
+            new_callable=AsyncMock,
+        ) as mock_revise:
+            mock_revise.return_value = FixSuggestion(changes=[], summary="s", confidence=0.5)
+            response = db_client.post(
+                f"/api/results/{failed_result['result_id']}/revise-fix",
+                json={
+                    "diagnosis": {"fault_locations": [], "root_cause": "test"},
+                    "attempts": [attempt, {**attempt, "iteration": 2}],
+                },
+            )
+
+        assert response.status_code == 200
+        attempts = mock_revise.call_args.kwargs["attempts"]
+        assert [a.iteration for a in attempts] == [1, 2]
 
     def test_save_fix_returns_200(self, db_client, failed_result):
         response = db_client.post(
@@ -764,12 +829,155 @@ class TestDiagnosisEndpoints:
         data = response.json()
         assert "nodes" in data
 
+    def test_deprecated_endpoints_send_deprecation_header(self, db_client, failed_result):
+        with patch(
+            "voicetest.services.diagnosis.DiagnosisService.revise_fix",
+            new_callable=AsyncMock,
+        ) as mock_revise:
+            mock_revise.return_value = FixSuggestion(changes=[], summary="s", confidence=0.5)
+            revise = db_client.post(
+                f"/api/results/{failed_result['result_id']}/revise-fix",
+                json={
+                    "diagnosis": {"fault_locations": [], "root_cause": "t"},
+                    "previous_changes": [],
+                    "new_metric_results": [],
+                },
+            )
+        save = db_client.post(f"/api/agents/{failed_result['agent_id']}/save-fix", json={})
+
+        assert revise.headers["Deprecation"] == "true"
+        assert save.headers["Deprecation"] == "true"
+
+    def test_apply_fix_converts_legacy_transition_change_to_edge_anchor(
+        self, db_client, failed_result
+    ):
+        mock_attempt = FixAttemptResult(
+            iteration=1,
+            changes_applied=[],
+            test_passed=False,
+            metric_results=[],
+            improved=False,
+            original_scores={},
+        )
+        with patch(
+            "voicetest.services.diagnosis.DiagnosisService.apply_and_rerun",
+            new_callable=AsyncMock,
+        ) as mock_apply:
+            mock_apply.return_value = mock_attempt
+            response = db_client.post(
+                f"/api/results/{failed_result['result_id']}/apply-fix",
+                json={
+                    "changes": [
+                        {
+                            "location_type": "transition",
+                            "node_id": "greeting",
+                            "transition_target_id": "billing",
+                            "original_text": "old",
+                            "proposed_text": "new",
+                            "rationale": "fix",
+                        }
+                    ]
+                },
+            )
+
+        assert response.status_code == 200
+        assert response.headers["Deprecation"] == "true"
+        (change,) = mock_apply.call_args.kwargs["changes"]
+        assert change.anchor == Anchor(
+            kind=AnchorKind.EDGE_CONDITION,
+            node_id="greeting",
+            edge_id="edge-1",
+            target_node_id="billing",
+        )
+
+    def test_apply_fix_rejects_unknown_location_type(self, db_client, failed_result):
+        response = db_client.post(
+            f"/api/results/{failed_result['result_id']}/apply-fix",
+            json={
+                "changes": [
+                    {
+                        "location_type": "somewhere",
+                        "original_text": "old",
+                        "proposed_text": "new",
+                        "rationale": "fix",
+                    }
+                ]
+            },
+        )
+        assert response.status_code == 422
+
+    def test_save_fix_accepts_nested_anchor(self, db_client, failed_result):
+        agent_id = failed_result["agent_id"]
+        graph = db_client.get(f"/api/agents/{agent_id}/graph").json()
+        prompt = graph["nodes"]["greeting"]["state_prompt"]
+        response = db_client.post(
+            f"/api/agents/{agent_id}/save-fix",
+            json={
+                "changes": [
+                    {
+                        "anchor": {"kind": "node_prompt", "node_id": "greeting"},
+                        "original_text": prompt,
+                        "proposed_text": "Saved fix prompt.",
+                        "rationale": "fix",
+                    }
+                ]
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["nodes"]["greeting"]["state_prompt"] == "Saved fix prompt."
+
+    def test_diagnose_passes_dynamic_variables_classified_across_run(
+        self, db_client, failed_result
+    ):
+        run_repo = _get_run_repo(db_client)
+        for name, values in (
+            ("first", {"company": "Acme", "account": "A-1"}),
+            ("second", {"company": "Acme", "account": "B-2"}),
+        ):
+            result_id = run_repo.create_pending_result(
+                failed_result["run_id"], failed_result["test_case_id"], name
+            )
+            run_repo.complete_result(
+                result_id,
+                TestResult(test_name=name, status="fail", dynamic_variables=values),
+            )
+        target_id = run_repo.create_pending_result(
+            failed_result["run_id"], failed_result["test_case_id"], "target"
+        )
+        run_repo.complete_result(
+            target_id,
+            TestResult(
+                test_name="target",
+                status="fail",
+                metric_results=[
+                    MetricResult(metric="Greets by company", passed=False, reasoning="no")
+                ],
+                dynamic_variables={"company": "Acme", "account": "C-3"},
+            ),
+        )
+        mock_result = DiagnosisResult(
+            diagnosis=Diagnosis(fault_locations=[], root_cause="r"),
+            fix=FixSuggestion(changes=[], summary="s", confidence=0.5),
+        )
+
+        with patch(
+            "voicetest.services.diagnosis.DiagnosisService.diagnose_failure",
+            new_callable=AsyncMock,
+        ) as mock_diag:
+            mock_diag.return_value = mock_result
+            response = db_client.post(f"/api/results/{target_id}/diagnose")
+
+        assert response.status_code == 200
+        context = mock_diag.call_args.kwargs["dynamic_variables"]
+        assert context.values == {"company": "Acme", "account": "C-3"}
+        assert context.origins == {"company": "static", "account": "generated"}
+
     def test_diagnose_with_model_override(self, db_client, failed_result):
         mock_result = DiagnosisResult(
             diagnosis=Diagnosis(
                 fault_locations=[],
                 root_cause="test",
-                transcript_evidence="test",
+                transcript_evidence=[EvidenceQuote(quote="test")],
             ),
             fix=FixSuggestion(
                 changes=[],
@@ -797,7 +1005,7 @@ class TestDiagnosisEndpoints:
             diagnosis=Diagnosis(
                 fault_locations=[],
                 root_cause="test",
-                transcript_evidence="test",
+                transcript_evidence=[EvidenceQuote(quote="test")],
             ),
             fix=FixSuggestion(
                 changes=[],
@@ -838,7 +1046,7 @@ class TestDiagnosisEndpoints:
                     "diagnosis": {
                         "fault_locations": [],
                         "root_cause": "test",
-                        "transcript_evidence": "test",
+                        "transcript_evidence": [{"turn_index": 0, "quote": "test"}],
                     },
                     "previous_changes": [],
                     "new_metric_results": [],
@@ -1257,6 +1465,35 @@ class TestRunRunnerLifecycle:
         )
 
         assert resp.status_code == 422
+
+    def test_runrunner_graph_load_failure_errors_results_and_ends_run(
+        self, db_client, two_tests_agent, monkeypatch
+    ):
+        broadcasts, _completed = self._spy_broadcasts(_get_coordinator(db_client), monkeypatch)
+        job, result_ids = self._prepare_job(
+            db_client, two_tests_agent["agent_id"], two_tests_agent["test_ids"]
+        )
+        coordinator = _get_coordinator(db_client)
+        coordinator.start(job.run_id)
+        container = db_client.app.state.container
+
+        with patch(
+            "voicetest.services.versions.AgentVersionService.load",
+            side_effect=FileNotFoundError("agent.json missing"),
+        ):
+            asyncio.run(container.resolve(RunRunner).execute(job))
+
+        run = container.resolve(RunService).get_run(job.run_id)
+        assert run["completed_at"] is not None
+        statuses = {r["id"]: (r["status"], r["error_message"]) for r in run["results"]}
+        for result_id in result_ids.values():
+            status, message = statuses[result_id]
+            assert status == "error"
+            assert "agent.json missing" in message
+        types = [c.get("type") for c in broadcasts]
+        assert types.count("test_error") == 2
+        assert types[-1] == "run_completed"
+        assert not coordinator.is_active(job.run_id)
 
     def test_runrunner_unexpected_exception_broadcasts_test_error(
         self, db_client, two_tests_agent, monkeypatch

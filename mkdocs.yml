@@ -48,6 +48,7 @@ nav:
     - Starter test suite: recipes/starter-test-suite.md
     - Diagnose a failing test: recipes/diagnose-failing-test.md
     - Import call history: recipes/import-call-history.md
+    - Diagnose imported calls: recipes/diagnose-imported-calls.md
     - Regression-test prompt changes: recipes/regression-test-prompt-changes.md
     - Run in GitHub Actions: recipes/ci-github-actions.md
   - Details:

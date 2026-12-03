@@ -10,7 +10,11 @@
     runTotal,
     currentRunId,
     clearCurrentRun,
+    historySelection,
+    selectedFindingId,
+    findingCounts,
   } from "./lib/stores";
+  import type { NavView } from "./lib/stores";
   import AgentView from "./components/AgentView.svelte";
   import TestsView from "./components/TestsView.svelte";
   import MetricsView from "./components/MetricsView.svelte";
@@ -19,6 +23,19 @@
   import SettingsView from "./components/SettingsView.svelte";
   import ImportView from "./components/ImportView.svelte";
   import OptimizeView from "./components/OptimizeView.svelte";
+  import FindingsView from "./components/FindingsView.svelte";
+  import HistoryView from "./components/HistoryView.svelte";
+  import AgentChips from "./components/AgentChips.svelte";
+  import Icon from "./components/Icon.svelte";
+  import Bot from "@lucide/svelte/icons/bot";
+  import Bug from "@lucide/svelte/icons/bug";
+  import Download from "@lucide/svelte/icons/download";
+  import FlaskConical from "@lucide/svelte/icons/flask-conical";
+  import Gauge from "@lucide/svelte/icons/gauge";
+  import Play from "@lucide/svelte/icons/play";
+  import Settings from "@lucide/svelte/icons/settings";
+  import Sparkles from "@lucide/svelte/icons/sparkles";
+  import Workflow from "@lucide/svelte/icons/workflow";
   import Toasts from "./components/Toasts.svelte";
   import { pushToast } from "./lib/toast";
   import { errorMessage, rejectionMessage } from "./lib/errors";
@@ -80,12 +97,32 @@
     }
   });
 
-  async function switchView(view: "config" | "tests" | "metrics" | "runs" | "optimize") {
+  type AgentTab = Extract<NavView, "config" | "metrics" | "tests" | "runs" | "findings" | "optimize">;
+
+  const AGENT_TABS: { view: AgentTab; label: string; icon: typeof Bot }[] = [
+    { view: "config", label: "Agent", icon: Workflow },
+    { view: "metrics", label: "Metrics", icon: Gauge },
+    { view: "tests", label: "Tests", icon: FlaskConical },
+    { view: "runs", label: "Runs", icon: Play },
+    { view: "findings", label: "Findings", icon: Bug },
+    { view: "optimize", label: "Optimize", icon: Sparkles },
+  ];
+
+  function tabCount(tab: AgentTab): number {
+    if (tab === "tests") return testRecords.length;
+    if (tab === "runs") return $runTotal;
+    if (tab === "findings") return $findingCounts.total;
+    return 0;
+  }
+
+  async function switchView(view: AgentTab) {
     currentView.set(view);
     if (view === "runs") {
       // Show the runs list — clear any selected run so Level 1 renders
       clearCurrentRun();
     }
+    if (view === "findings") selectedFindingId.set(null);
+    if (view === "config") historySelection.set(null);
   }
 </script>
 
@@ -110,6 +147,7 @@
               class:selected={isSelected}
               onclick={() => { selectAgent(agent.id, "config"); mobileNavOpen = false; }}
             >
+              <Icon icon={Bot} />
               <span class="agent-name">{agent.name}</span>
             </button>
           </li>
@@ -123,12 +161,14 @@
         class:active={view === "import"}
         onclick={() => { currentView.set("import"); mobileNavOpen = false; }}
       >
-        + Import Agent
+        <Icon icon={Download} />
+        Import Agent
       </button>
       <button
         class:active={view === "settings"}
         onclick={() => { currentView.set("settings"); mobileNavOpen = false; }}
       >
+        <Icon icon={Settings} />
         Settings
       </button>
       <button class="theme-toggle" onclick={toggleTheme} title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
@@ -154,45 +194,30 @@
         {:else if view === "settings"}
           <SettingsView />
         {:else if agentId}
+          <AgentChips />
           <div class="view-tabs">
-            <button
-              class="tab-item"
-              class:active={view === "config"}
-              onclick={() => switchView("config")}
-            >Agent</button>
-            <button
-              class="tab-item"
-              class:active={view === "metrics"}
-              onclick={() => switchView("metrics")}
-            >Metrics</button>
-            <button
-              class="tab-item"
-              class:active={view === "tests"}
-              onclick={() => switchView("tests")}
-            >
-              Tests
-              {#if testRecords.length > 0}
-                <span class="tab-count">{testRecords.length}</span>
-              {/if}
-            </button>
-            <button
-              class="tab-item"
-              class:active={view === "runs"}
-              onclick={() => switchView("runs")}
-            >
-              Runs
-              {#if $runTotal > 0}
-                <span class="tab-count">{$runTotal}</span>
-              {/if}
-            </button>
-            <button
-              class="tab-item"
-              class:active={view === "optimize"}
-              onclick={() => switchView("optimize")}
-            >Optimize</button>
+            {#each AGENT_TABS as tab (tab.view)}
+              {@const count = tabCount(tab.view)}
+              <button
+                class="tab-item"
+                class:active={view === tab.view}
+                onclick={() => switchView(tab.view)}
+              >
+                <Icon icon={tab.icon} />
+                {tab.label}
+                {#if count > 0}
+                  <span class="tab-count">{count}</span>
+                {/if}
+                {#if tab.view === "findings" && $findingCounts.open > 0}
+                  <span class="tab-count open-count" title="Open findings">{$findingCounts.open} open</span>
+                {/if}
+              </button>
+            {/each}
           </div>
           <div class="view-content">
-            {#if view === "config"}
+            {#if view === "config" && $historySelection}
+              <HistoryView />
+            {:else if view === "config"}
               <AgentView {theme} />
             {:else if view === "tests"}
               <TestsView />
@@ -204,6 +229,8 @@
               {:else}
                 <RunsList />
               {/if}
+            {:else if view === "findings"}
+              <FindingsView />
             {:else if view === "optimize"}
               <OptimizeView />
             {/if}
@@ -258,6 +285,43 @@
     --radius-md: 6px;
     /* Tab highlight */
     --tab-highlight: #f78166;
+    --status-pass: #3fb950;
+    --status-fail: #f85149;
+    --status-error: #d29922;
+    --status-imported: #8b949e;
+    --status-running: #58a6ff;
+    --status-cancelled: #6e7681;
+    --status-open: #f0883e;
+    --status-fix-proposed: #a371f7;
+    --status-fixed: #3fb950;
+    --status-not-reproduced: #39c5cf;
+    --status-false-positive: #8b949e;
+    --status-wont-fix: #6e7681;
+    --status-improved: #56d364;
+    --status-no-change: #8b949e;
+    --status-unchanged: #8b949e;
+    --status-regressed: #f85149;
+    --status-not-rejudgeable: #6e7681;
+    --status-unknown: #6e7681;
+    --plot-conversation: #58a6ff;
+    --plot-logic: #d29922;
+    --plot-extract: #39c5cf;
+    --plot-function: #a371f7;
+    --plot-end: #f85149;
+    --plot-transfer: #db61a2;
+    --plot-global: #bc8cff;
+    --plot-entry: #3fb950;
+    --plot-edge-prompt: #8b949e;
+    --plot-edge-equation: #d29922;
+    --plot-edge-always: #6e7681;
+    --plot-edge-go-back: #bc8cff;
+    --plot-covered: #3fb950;
+    --plot-uncovered: #6e7681;
+    --plot-finding: #f0883e;
+    --plot-stale: #8b949e;
+    --plot-diff-added: #3fb950;
+    --plot-diff-changed: #d29922;
+    --plot-badge-text: #0d1117;
   }
 
   :global([data-theme="light"]) {
@@ -284,6 +348,43 @@
     --danger-text: #cf222e;
     --danger-border: #cf222e;
     --tab-highlight: #fd8c73;
+    --status-pass: #1a7f37;
+    --status-fail: #cf222e;
+    --status-error: #bf8700;
+    --status-imported: #656d76;
+    --status-running: #0969da;
+    --status-cancelled: #8c959f;
+    --status-open: #bc4c00;
+    --status-fix-proposed: #8250df;
+    --status-fixed: #1a7f37;
+    --status-not-reproduced: #1b7c83;
+    --status-false-positive: #6e7781;
+    --status-wont-fix: #8c959f;
+    --status-improved: #2da44e;
+    --status-no-change: #656d76;
+    --status-unchanged: #656d76;
+    --status-regressed: #cf222e;
+    --status-not-rejudgeable: #8c959f;
+    --status-unknown: #8c959f;
+    --plot-conversation: #0969da;
+    --plot-logic: #9a6700;
+    --plot-extract: #1b7c83;
+    --plot-function: #8250df;
+    --plot-end: #cf222e;
+    --plot-transfer: #bf3989;
+    --plot-global: #8250df;
+    --plot-entry: #1a7f37;
+    --plot-edge-prompt: #656d76;
+    --plot-edge-equation: #9a6700;
+    --plot-edge-always: #8c959f;
+    --plot-edge-go-back: #8250df;
+    --plot-covered: #1a7f37;
+    --plot-uncovered: #8c959f;
+    --plot-finding: #bc4c00;
+    --plot-stale: #8c959f;
+    --plot-diff-added: #1a7f37;
+    --plot-diff-changed: #9a6700;
+    --plot-badge-text: #ffffff;
   }
 
   :global(body) {
@@ -357,6 +458,7 @@
   .agent-btn {
     display: flex;
     align-items: center;
+    gap: var(--space-2);
     width: 100%;
     text-align: left;
     padding: var(--space-2) var(--space-3);
@@ -397,6 +499,9 @@
   }
 
   .nav-footer button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     width: 100%;
     text-align: left;
     padding: var(--space-2) var(--space-3);
@@ -521,6 +626,11 @@
     padding: 0.1rem 0.4rem;
     border-radius: 9999px;
     color: var(--text-muted);
+  }
+
+  .tab-count.open-count {
+    color: var(--status-open);
+    background: color-mix(in srgb, var(--status-open) 14%, transparent);
   }
 
   .tab-item.active .tab-count {

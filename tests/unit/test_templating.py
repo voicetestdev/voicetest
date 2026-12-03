@@ -189,6 +189,7 @@ UNRENDERED_FIELDS = {
     "AgentGraph.default_model",
     "AgentNode.id",
     "Transition.target_node_id",
+    "Transition.id",
     "EquationClause.left",
     "EquationClause.operator",
     "EquationClause.right",

@@ -3,6 +3,7 @@
 import dataclasses
 import json
 from unittest.mock import patch
+import zipfile
 
 import click
 from click.testing import CliRunner
@@ -15,8 +16,12 @@ from voicetest.compose import get_compose_path
 from voicetest.importers.transcripts.retell import parse_retell
 from voicetest.models.agent import GlobalMetric
 from voicetest.models.agent import MetricsConfig
+from voicetest.models.anchor import Anchor
+from voicetest.models.anchor import AnchorKind
 from voicetest.models.diagnosis import Diagnosis
 from voicetest.models.diagnosis import DiagnosisResult
+from voicetest.models.diagnosis import EvidenceQuote
+from voicetest.models.diagnosis import FailureGroup
 from voicetest.models.diagnosis import FaultLocation
 from voicetest.models.diagnosis import FixSuggestion
 from voicetest.models.diagnosis import PromptChange
@@ -243,6 +248,47 @@ class TestCLIRunWithAgentId:
         run = app_services.runs.list_runs(agent_id)[0]
         saved = app_services.runs.get_run(run["id"])["results"][0]
         assert saved["test_case_id"] == stored["id"]
+        assert run["purpose"] == "test"
+        assert (
+            run["agent_version_id"] == app_services.agents.get_agent(agent_id)["current_version_id"]
+        )
+
+    def test_save_run_without_matching_version_records_none(
+        self,
+        cli_runner,
+        tmp_path,
+        monkeypatch,
+        sample_retell_config,
+        temp_agent_file,
+        single_test_file,
+        container,
+        app_services,
+        run_test_calls,
+    ):
+        monkeypatch.chdir(tmp_path)
+        agent_id = _create_agent_for_cli(container, sample_retell_config)
+        edited = json.loads(json.dumps(sample_retell_config))
+        edited["nodes"][0]["instruction"]["text"] = "Edited in the file only."
+        temp_agent_file.write_text(json.dumps(edited))
+
+        result = cli_runner.invoke(
+            main,
+            [
+                "run",
+                "--agent",
+                str(temp_agent_file),
+                "--tests",
+                str(single_test_file),
+                "--all",
+                "--save-run",
+                "--agent-id",
+                agent_id,
+            ],
+            obj={"services": app_services},
+        )
+
+        assert result.exit_code == 0, result.output
+        assert app_services.runs.list_runs(agent_id)[0]["agent_version_id"] is None
 
     def test_no_cache_flag_reaches_run_options(
         self, cli_runner, tmp_path, monkeypatch, temp_agent_file, single_test_file, run_test_calls
@@ -632,6 +678,60 @@ class TestCLIAgent:
 
         assert result.exit_code == 0
         assert "agent" in result.output
+
+
+class TestCLIAgentVersions:
+    @pytest.fixture
+    def agent_id(self, tmp_path, monkeypatch, sample_retell_config, container):
+        monkeypatch.chdir(tmp_path)
+        return _create_agent_for_cli(container, sample_retell_config)
+
+    def _invoke(self, cli_runner, app_services, *args):
+        result = cli_runner.invoke(main, ["--json", *args], obj={"services": app_services})
+        assert result.exit_code == 0, result.output
+        return json.loads(result.stdout)
+
+    def test_update_model_creates_cli_version(self, cli_runner, app_services, agent_id):
+        self._invoke(cli_runner, app_services, "agent", "update", agent_id, "--model", "x/y")
+
+        versions = self._invoke(cli_runner, app_services, "agent", "versions", agent_id)
+        assert [(v["origin"], v["created_by"]) for v in versions] == [
+            ("edit", "cli"),
+            ("import", "api"),
+        ]
+        _agent, graph = app_services.agents.load_graph(agent_id)
+        assert graph.default_model == "x/y"
+
+    def test_version_diff_and_revert(self, cli_runner, app_services, agent_id):
+        self._invoke(cli_runner, app_services, "agent", "update", agent_id, "--model", "x/y")
+        new, old = self._invoke(cli_runner, app_services, "agent", "versions", agent_id)
+
+        shown = self._invoke(cli_runner, app_services, "agent", "version", old["id"])
+        changes = self._invoke(
+            cli_runner, app_services, "agent", "diff", agent_id, old["id"], new["id"]
+        )
+        reverted = self._invoke(cli_runner, app_services, "agent", "revert", old["id"])
+
+        assert shown["graph"]["default_model"] is None
+        assert changes == []
+        assert reverted["origin"] == "revert"
+        assert reverted["content_hash"] == old["content_hash"]
+
+    def test_versions_text_output(self, cli_runner, app_services, agent_id):
+        result = cli_runner.invoke(
+            main, ["agent", "versions", agent_id], obj={"services": app_services}
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "(current)" in result.output
+
+    def test_revert_unknown_version_fails(self, cli_runner, app_services, agent_id):
+        result = cli_runner.invoke(
+            main, ["agent", "revert", "missing"], obj={"services": app_services}
+        )
+
+        assert result.exit_code == 1
+        assert "Version not found" in result.output
 
 
 class TestCLITest:
@@ -1025,21 +1125,24 @@ class TestCLIDiagnose:
             diagnosis=Diagnosis(
                 fault_locations=[
                     FaultLocation(
-                        location_type="transition",
-                        node_id="greeting",
-                        transition_target_id="appointments",
+                        anchor=Anchor(
+                            kind=AnchorKind.EDGE_CONDITION,
+                            node_id="greeting",
+                            target_node_id="billing",
+                        ),
                         relevant_text="check the time",
                         explanation="Skips verification",
                     )
                 ],
                 root_cause="Verification was bypassed",
-                transcript_evidence="[greeting] USER: when is my appointment?",
+                transcript_evidence=[
+                    EvidenceQuote(quote="[greeting] USER: when is my appointment?")
+                ],
             ),
             fix=FixSuggestion(
                 changes=[
                     PromptChange(
-                        location_type="node_prompt",
-                        node_id="appointments",
+                        anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="appointments"),
                         original_text="Help with appointments.",
                         proposed_text="Verify identity first.",
                         rationale="Require verification",
@@ -1067,11 +1170,154 @@ class TestCLIDiagnose:
                 ],
             )
 
-        assert "[transition greeting -> appointments] Skips verification" in result.output
+        assert "[edge edge-1] Skips verification" in result.output
         assert "[greeting] USER" in result.output
-        assert "[node_prompt appointments] Require verification" in result.output
+        assert "[node appointments] Require verification" in result.output
         assert "-Help with appointments." in result.output
         assert "+Verify identity first." in result.output
+
+    def test_diagnose_named_test_not_failing_exits_with_error(
+        self, cli_runner, tmp_path, temp_agent_file, temp_tests_file
+    ):
+        results_path = tmp_path / "results.json"
+        results_path.write_text(
+            json.dumps(
+                [
+                    TestResult(test_name="Customer billing inquiry", status="fail").model_dump(
+                        mode="json"
+                    ),
+                    TestResult(test_name="Technical support request", status="pass").model_dump(
+                        mode="json"
+                    ),
+                ]
+            )
+        )
+
+        with patch(
+            "voicetest.services.diagnosis.DiagnosisService.diagnose_failure"
+        ) as mock_diagnose:
+            result = cli_runner.invoke(
+                main,
+                [
+                    "diagnose",
+                    "-a",
+                    str(temp_agent_file),
+                    "-t",
+                    str(temp_tests_file),
+                    "-r",
+                    str(results_path),
+                    "--test",
+                    "Technical support request",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "not failing" in result.output
+        mock_diagnose.assert_not_called()
+
+    def test_auto_fix_compares_every_metric_of_the_result(
+        self, cli_runner, tmp_path, temp_agent_file, temp_tests_file
+    ):
+        original = [
+            MetricResult(
+                metric="Resolves billing", passed=False, reasoning="r", score=0.3, threshold=0.7
+            ),
+            MetricResult(
+                metric="Stays polite", passed=True, reasoning="r", score=0.95, threshold=0.7
+            ),
+        ]
+        rerun = [
+            MetricResult(
+                metric="Resolves billing", passed=True, reasoning="r", score=0.9, threshold=0.7
+            ),
+            MetricResult(
+                metric="Stays polite", passed=False, reasoning="r", score=0.5, threshold=0.7
+            ),
+        ]
+        results_path = tmp_path / "results.json"
+        results_path.write_text(
+            json.dumps(
+                [
+                    TestResult(
+                        test_name="Customer billing inquiry",
+                        status="fail",
+                        metric_results=original,
+                    ).model_dump(mode="json")
+                ]
+            )
+        )
+        diagnosis = DiagnosisResult(
+            diagnosis=Diagnosis(fault_locations=[], root_cause="No refund guidance"),
+            fix=FixSuggestion(
+                changes=[
+                    PromptChange(
+                        anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
+                        original_text="Greet the customer warmly.",
+                        proposed_text="Greet the customer warmly and offer refunds.",
+                        rationale="r",
+                    )
+                ],
+                summary="s",
+                confidence=0.5,
+            ),
+        )
+        save_path = tmp_path / "fixed.json"
+
+        with (
+            patch(
+                "voicetest.services.diagnosis.DiagnosisService.diagnose_failure",
+                return_value=diagnosis,
+            ),
+            patch(
+                "voicetest.services.diagnosis.DiagnosisService.revise_fix",
+                return_value=diagnosis.fix,
+            ),
+            patch.object(
+                TestExecutionService,
+                "run_test",
+                side_effect=[
+                    TestResult(
+                        test_name="Customer billing inquiry",
+                        status="fail",
+                        metric_results=original,
+                    ),
+                    TestResult(
+                        test_name="Customer billing inquiry", status="fail", metric_results=rerun
+                    ),
+                ],
+            ),
+        ):
+            result = cli_runner.invoke(
+                main,
+                [
+                    "--json",
+                    "diagnose",
+                    "-a",
+                    str(temp_agent_file),
+                    "-t",
+                    str(temp_tests_file),
+                    "-r",
+                    str(results_path),
+                    "--auto-fix",
+                    "--max-iterations",
+                    "1",
+                    "--save",
+                    str(save_path),
+                ],
+            )
+
+        assert result.exit_code == 1
+        output = json.loads(result.output[result.output.index("{") :])
+        (attempt,) = output["fix_attempts"]
+        assert output["verdict"] == "regressed"
+        assert attempt["test_passed"] is False
+        assert attempt["verdict"] == "regressed"
+        assert {o["metric"]: o["outcome"] for o in attempt["outcomes"]} == {
+            "Resolves billing": "improved",
+            "Stays polite": "regressed",
+        }
+        assert len(attempt["changes_applied"]) == 1
+        assert not save_path.exists()
 
     def test_diagnose_shown_in_main_help(self, cli_runner):
         result = cli_runner.invoke(main, ["--help"])
@@ -1205,6 +1451,74 @@ class TestCLIImportCall:
         assert len(run["results"]) == 1
         assert run["results"][0]["status"] == "imported"
 
+    def test_metrics_file_judges_calls(
+        self,
+        cli_runner,
+        tmp_path,
+        monkeypatch,
+        sample_retell_config,
+        retell_fixtures_dir,
+        container,
+    ):
+        monkeypatch.chdir(tmp_path)
+        agent_id = _create_agent_for_cli(container, sample_retell_config)
+        calls = retell_fixtures_dir / "calls"
+
+        result = cli_runner.invoke(
+            main,
+            [
+                "--json",
+                "import-call",
+                "--agent",
+                agent_id,
+                "--transcript",
+                str(calls / "call_flow_judged.json"),
+                "--metrics",
+                str(calls / "call_flow_judged_metrics.json"),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        imported = json.loads(result.output)["results"][0]
+        assert imported["status"] == "fail"
+        assert {m["kind"] for m in imported["metrics_json"]} == {"external"}
+
+
+class TestCLIResultsSetMetrics:
+    def test_sets_metrics_on_result(
+        self, cli_runner, tmp_path, monkeypatch, sample_retell_config, retell_call, container
+    ):
+        monkeypatch.chdir(tmp_path)
+        agent_id = _create_agent_for_cli(container, sample_retell_config)
+        run = container.resolve(RunService).import_calls(agent_id, parse_retell(retell_call()))
+        result_id = run["results"][0]["id"]
+        metrics_path = tmp_path / "metrics.json"
+        metrics_path.write_text(json.dumps([{"metric": "Greets the caller", "passed": True}]))
+
+        result = cli_runner.invoke(
+            main,
+            ["--json", "results", "set-metrics", result_id, "--metrics", str(metrics_path)],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["status"] == "pass"
+
+    def test_invalid_metrics_exit_nonzero(
+        self, cli_runner, tmp_path, monkeypatch, sample_retell_config, retell_call, container
+    ):
+        monkeypatch.chdir(tmp_path)
+        agent_id = _create_agent_for_cli(container, sample_retell_config)
+        run = container.resolve(RunService).import_calls(agent_id, parse_retell(retell_call()))
+        metrics_path = tmp_path / "metrics.json"
+        metrics_path.write_text(json.dumps([{"metric": "no verdict"}]))
+
+        result = cli_runner.invoke(
+            main,
+            ["results", "set-metrics", run["results"][0]["id"], "--metrics", str(metrics_path)],
+        )
+
+        assert result.exit_code == 1
+
     def test_unknown_agent_fails(self, cli_runner, tmp_path, monkeypatch, retell_call):
         monkeypatch.chdir(tmp_path)
 
@@ -1289,3 +1603,226 @@ class TestCLIReplay:
 
         assert result.exit_code == 0, result.output
         assert "Replayed 1 conversation" in result.output
+
+
+class TestCLIFindings:
+    @pytest.fixture
+    def agent_id(self, tmp_path, monkeypatch, sample_retell_config, container):
+        monkeypatch.chdir(tmp_path)
+        return _create_agent_for_cli(container, sample_retell_config)
+
+    @pytest.fixture
+    async def finding_ids(self, agent_id, app_services):
+        diagnosis = DiagnosisResult(
+            diagnosis=Diagnosis(
+                fault_locations=[
+                    FaultLocation(
+                        anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
+                        relevant_text="Greet",
+                        explanation="why",
+                    )
+                ],
+                root_cause="Refunds are refused",
+                transcript_evidence=[EvidenceQuote(turn_index=1, quote="No refunds.")],
+            ),
+            fix=FixSuggestion(changes=[], summary="s", confidence=0.5),
+        )
+        ids = []
+        with patch(
+            "voicetest.services.diagnosis.DiagnosisService.diagnose_failure",
+            return_value=diagnosis,
+        ):
+            for _ in range(2):
+                outcome = await app_services.findings.diagnose(
+                    agent_id,
+                    transcript=[
+                        {"role": "user", "content": "Refund please"},
+                        {"role": "assistant", "content": "No refunds."},
+                    ],
+                    metric_results=[
+                        MetricResult(metric="Offers refund", passed=False, reasoning="no")
+                    ],
+                )
+                ids.append(outcome.finding["id"])
+        return ids
+
+    def _invoke(self, cli_runner, app_services, *args):
+        result = cli_runner.invoke(main, ["--json", *args], obj={"services": app_services})
+        assert result.exit_code == 0, result.output
+        return json.loads(result.stdout)
+
+    def test_list_by_id_and_name_with_filters(
+        self, cli_runner, app_services, agent_id, finding_ids
+    ):
+        by_id = self._invoke(cli_runner, app_services, "findings", "list", agent_id)
+        by_name = self._invoke(cli_runner, app_services, "findings", "list", "CLI Test Agent")
+        filtered = self._invoke(
+            cli_runner, app_services, "findings", "list", agent_id, "--status", "wont_fix"
+        )
+
+        assert sorted(f["id"] for f in by_id) == sorted(finding_ids)
+        assert by_name == by_id
+        assert filtered == []
+
+    def test_show(self, cli_runner, app_services, finding_ids):
+        shown = self._invoke(cli_runner, app_services, "findings", "show", finding_ids[0])
+
+        assert shown["root_cause"] == "Refunds are refused"
+        assert shown["evidence"][0]["quotes"] == [{"turn_index": 1, "quote": "No refunds."}]
+
+    def test_text_output(self, cli_runner, app_services, agent_id, finding_ids):
+        listed = cli_runner.invoke(
+            main, ["findings", "list", agent_id], obj={"services": app_services}
+        )
+        shown = cli_runner.invoke(
+            main, ["findings", "show", finding_ids[0]], obj={"services": app_services}
+        )
+
+        assert listed.exit_code == 0, listed.output
+        assert "greeting" in listed.output
+        assert shown.exit_code == 0, shown.output
+        assert "No refunds." in shown.output
+
+    def test_set_status_on_several(self, cli_runner, app_services, finding_ids):
+        updated = self._invoke(
+            cli_runner, app_services, "findings", "set-status", "wont_fix", *finding_ids
+        )
+
+        assert [f["status"] for f in updated] == ["wont_fix", "wont_fix"]
+
+    def test_set_status_unknown_finding_fails(self, cli_runner, app_services, finding_ids):
+        result = cli_runner.invoke(
+            main,
+            ["findings", "set-status", "wont_fix", finding_ids[0], "missing"],
+            obj={"services": app_services},
+        )
+
+        assert result.exit_code == 1
+        assert "missing" in result.output
+
+    def test_unknown_agent_fails(self, cli_runner, app_services, agent_id):
+        result = cli_runner.invoke(
+            main, ["findings", "list", "nobody"], obj={"services": app_services}
+        )
+
+        assert result.exit_code == 1
+        assert "Agent not found" in result.output
+
+
+class TestCLIRunDiagnoseAndGuidelines:
+    @pytest.fixture
+    def agent_id(self, tmp_path, monkeypatch, sample_retell_config, container):
+        monkeypatch.chdir(tmp_path)
+        return _create_agent_for_cli(container, sample_retell_config)
+
+    @pytest.fixture
+    def run_id(self, agent_id, app_services):
+        results = [
+            TestResult(
+                test_name=name,
+                status="fail",
+                source_kind="imported",
+                transcript=[{"role": "assistant", "content": "No refunds."}],
+                metric_results=[MetricResult(metric="Offers refund", passed=False, reasoning="no")],
+                nodes_visited=["greeting"],
+            )
+            for name in ("a", "b")
+        ]
+        return app_services.runs.import_calls(agent_id, results)["id"]
+
+    def _invoke(self, cli_runner, app_services, *args):
+        result = cli_runner.invoke(main, ["--json", *args], obj={"services": app_services})
+        assert result.exit_code == 0, result.output
+        return json.loads(result.stdout)
+
+    def _diagnose(self, cli_runner, app_services, run_id, *args):
+        diagnosis = Diagnosis(
+            fault_locations=[
+                FaultLocation(
+                    anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
+                    relevant_text="",
+                    explanation="why",
+                )
+            ],
+            root_cause="Refunds are refused",
+        )
+        with (
+            patch("voicetest.services.diagnosis.DiagnosisService.diagnose", return_value=diagnosis),
+            patch(
+                "voicetest.services.diagnosis.DiagnosisService.group_failures",
+                return_value=[FailureGroup(failures=[0, 1], root_cause="Refunds are refused")],
+            ),
+        ):
+            return self._invoke(cli_runner, app_services, "runs", "diagnose", run_id, *args)
+
+    def test_runs_diagnose_merges_failures(self, cli_runner, app_services, run_id):
+        outcome = self._diagnose(cli_runner, app_services, run_id)
+
+        (merge,) = outcome["merges"]
+        assert merge["created"] is True
+        assert len(merge["result_ids"]) == 2
+        assert len(outcome["findings"][0]["evidence"]) == 2
+
+    def test_runs_diagnose_respects_max_calls(self, cli_runner, app_services, run_id):
+        outcome = self._diagnose(cli_runner, app_services, run_id, "--max-calls", "1")
+
+        assert len(outcome["diagnosed_result_ids"]) == 1
+        assert len(outcome["skipped_result_ids"]) == 1
+
+    def test_closing_proposes_then_list_accept_and_retire(
+        self, cli_runner, app_services, agent_id, run_id
+    ):
+        finding_id = self._diagnose(cli_runner, app_services, run_id)["merges"][0]["finding_id"]
+        self._invoke(
+            cli_runner, app_services, "findings", "set-status", "false_positive", finding_id
+        )
+
+        (proposed,) = self._invoke(cli_runner, app_services, "guidelines", "list", agent_id)
+        accepted = self._invoke(cli_runner, app_services, "guidelines", "accept", proposed["id"])
+        active = self._invoke(
+            cli_runner, app_services, "guidelines", "list", agent_id, "--status", "active"
+        )
+        retired = self._invoke(cli_runner, app_services, "guidelines", "retire", proposed["id"])
+        text = cli_runner.invoke(
+            main, ["guidelines", "list", "CLI Test Agent"], obj={"services": app_services}
+        )
+
+        assert proposed["kind"] == "judge_caution"
+        assert accepted[0]["status"] == "active"
+        assert [g["id"] for g in active] == [proposed["id"]]
+        assert retired[0]["status"] == "retired"
+        assert text.exit_code == 0, text.output
+        assert "retired" in text.output
+
+    def test_accepting_twice_fails(self, cli_runner, app_services, agent_id, run_id):
+        finding_id = self._diagnose(cli_runner, app_services, run_id)["merges"][0]["finding_id"]
+        self._invoke(
+            cli_runner, app_services, "findings", "set-status", "false_positive", finding_id
+        )
+        (proposed,) = self._invoke(cli_runner, app_services, "guidelines", "list", agent_id)
+        self._invoke(cli_runner, app_services, "guidelines", "accept", proposed["id"])
+
+        result = cli_runner.invoke(
+            main, ["guidelines", "accept", proposed["id"]], obj={"services": app_services}
+        )
+
+        assert result.exit_code == 1
+        assert "Cannot accept" in result.output
+
+    def test_skill_export_writes_an_agent_skills_zip(
+        self, cli_runner, app_services, agent_id, tmp_path
+    ):
+        target = tmp_path / "skill.zip"
+
+        written = self._invoke(
+            cli_runner, app_services, "agent", "skill", "export", agent_id, "-o", str(target)
+        )
+        default = cli_runner.invoke(
+            main, ["agent", "skill", "export", "CLI Test Agent"], obj={"services": app_services}
+        )
+
+        assert written == {"name": "improve-cli-test-agent", "path": str(target)}
+        names = zipfile.ZipFile(target).namelist()
+        assert "improve-cli-test-agent/SKILL.md" in names
+        assert default.exit_code == 0, default.output
+        assert (tmp_path / "improve-cli-test-agent.zip").exists()
