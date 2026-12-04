@@ -787,6 +787,23 @@ class TestVersioningMigrations:
             "r_empty": None,
         }
 
+    def test_skipped_purpose_backfill_is_rerun(self, tmp_path):
+        url = f"duckdb:///{tmp_path / 'v7.duckdb'}"
+        _create_v7_database(url).dispose()
+        create_db_engine(url).dispose()
+        engine = create_engine(url)
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE runs SET purpose = NULL"))
+        engine.dispose()
+
+        engine = create_db_engine(url)
+
+        with engine.begin() as conn:
+            purposes = dict(conn.execute(text("SELECT id, purpose FROM runs")).all())
+        assert purposes["r_test"] == "test"
+        assert purposes["r_import"] == "import"
+        assert purposes["r_mixed"] is None
+
     def test_migrated_schema_matches_fresh_schema(self, tmp_path):
         url = f"duckdb:///{tmp_path / 'v7.duckdb'}"
         _create_v7_database(url).dispose()

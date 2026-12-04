@@ -1,5 +1,6 @@
 """Repository classes for CRUD operations on each entity."""
 
+from collections.abc import Collection
 from collections.abc import Generator
 import contextlib
 from datetime import UTC
@@ -55,6 +56,7 @@ from voicetest.util.pathutil import resolve_path
 logger = logging.getLogger(__name__)
 
 FIX_RUN_PURPOSES = ("fix_baseline", "fix_attempt")
+UNFINISHED_RESULT_ERROR = "Run ended before this call finished"
 _NOT_FIX_RUN = Run.purpose.is_(None) | Run.purpose.notin_(FIX_RUN_PURPOSES)
 
 
@@ -336,6 +338,7 @@ _VERSION_COLUMNS = (
 )
 
 _AGENT_LOCKS: dict[str, threading.RLock] = {}
+_PG_LOCK_DEPTH = "voicetest_agent_write_lock_depth"
 _AGENT_LOCKS_GUARD = threading.Lock()
 
 
@@ -347,10 +350,21 @@ def _agent_lock(agent_id: str) -> threading.RLock:
 @contextlib.contextmanager
 def _agent_write_lock(session: Session, agent_id: str) -> Generator[None, None, None]:
     if session.get_bind().dialect.name == "postgresql":
+        depth = session.info.get(_PG_LOCK_DEPTH, 0)
+        if depth:
+            session.info[_PG_LOCK_DEPTH] = depth + 1
+            try:
+                yield
+            finally:
+                session.info[_PG_LOCK_DEPTH] = depth
+            return
+        session.info[_PG_LOCK_DEPTH] = 1
         try:
             session.execute(select(Agent.id).where(Agent.id == agent_id).with_for_update())
             yield
+            session.commit()
         finally:
+            session.info.pop(_PG_LOCK_DEPTH, None)
             session.rollback()
         return
     with _agent_lock(agent_id), SESSION_LOCK:
@@ -370,9 +384,10 @@ class AgentVersionRepository:
     def locked(self, agent_id: str) -> contextlib.AbstractContextManager:
         """Serialise version writes for one agent.
 
-        Postgres locks the agent row until the transaction that writes the
-        version commits or rolls back. DuckDB has one shared connection, so the
-        whole read-modify-write also holds the session lock."""
+        Postgres locks the agent row for one transaction covering the whole block:
+        versions inserted inside it are flushed, and committed together when it
+        exits. DuckDB has one shared connection, so the whole read-modify-write
+        also holds the session lock."""
         return _agent_write_lock(self.session, agent_id)
 
     def read_lock(self, agent_id: str) -> contextlib.AbstractContextManager:
@@ -473,7 +488,10 @@ class AgentVersionRepository:
                 agent.current_version_id = version.id
                 agent.graph_json = graph_json
                 agent.updated_at = now
-            self.session.commit()
+            if self.session.info.get(_PG_LOCK_DEPTH):
+                self.session.flush()
+            else:
+                self.session.commit()
         except Exception:
             self.session.rollback()
             raise
@@ -1133,9 +1151,15 @@ class RunRepository:
         self.session.commit()
 
     def complete(self, run_id: str) -> None:
-        """Mark a run as completed."""
+        """Mark a run as completed, erroring any result still running."""
         run = self.session.get(Run, run_id)
         if run:
+            self.session.query(Result).filter(
+                Result.run_id == run_id, Result.status == "running"
+            ).update(
+                {Result.status: "error", Result.error_message: UNFINISHED_RESULT_ERROR},
+                synchronize_session=False,
+            )
             run.completed_at = datetime.now(UTC)
             self.session.commit()
 
@@ -1167,6 +1191,30 @@ class RunRepository:
         except Exception:
             self.session.rollback()
             raise
+
+    def with_fix_runs(self, run_id: str) -> list[str]:
+        """The run and every fix run replayed from it, directly or through other fix runs."""
+        return self._with_fix_runs(run_id)
+
+    def has_active_fix_loop(self, run_id: str, statuses: Collection[str]) -> bool:
+        """Whether a fix loop in one of `statuses` uses this run or a fix run replayed from it."""
+        run_ids = self._with_fix_runs(run_id)
+        result_ids = select(Result.id).where(Result.run_id.in_(run_ids))
+        evidence_findings = select(FindingEvidence.finding_id).where(
+            FindingEvidence.result_id.in_(result_ids)
+        )
+        attempt_loops = select(FixAttempt.fix_loop_id).where(FixAttempt.run_id.in_(run_ids))
+        row = (
+            self.session.query(FixLoop.id)
+            .filter(
+                FixLoop.status.in_(list(statuses)),
+                FixLoop.baseline_run_id.in_(run_ids)
+                | FixLoop.finding_id.in_(evidence_findings)
+                | FixLoop.id.in_(attempt_loops),
+            )
+            .first()
+        )
+        return row is not None
 
     def _with_fix_runs(self, run_id: str) -> list[str]:
         run_ids = [run_id]

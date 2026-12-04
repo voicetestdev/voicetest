@@ -1475,8 +1475,11 @@ async def delete_run(run_id: str, http_request: Request) -> dict:
     if not run_svc.get_run(run_id):
         raise HTTPException(status_code=404, detail="Run not found")
 
-    if _resolve(http_request, RunCoordinator).is_active(run_id):
-        raise HTTPException(status_code=400, detail="Cannot delete an active run")
+    if run_svc.run_in_use(run_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete a run that is active or in use by a running fix loop",
+        )
 
     run_svc.delete_run(run_id)
     return {"status": "deleted", "id": run_id}

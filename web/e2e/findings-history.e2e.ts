@@ -1,11 +1,3 @@
-/**
- * E2E tests for the Findings tab, a fix loop's attempts timeline and the
- * History view, against mocked API routes.
- *
- * Run with:
- *   cd web && npx vite build && npx playwright test --config=e2e/playwright.config.ts findings-history
- */
-
 import { test, expect, type Page, type Route } from "@playwright/test";
 
 const AGENT_ID = "agent-e2e";

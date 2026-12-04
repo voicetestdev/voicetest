@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from voicetest.exceptions import NotRejudgeableError
+from voicetest.exceptions import ReadOnlyAgentError
 from voicetest.llm.usage import PHASE_REVISE
 from voicetest.models.agent import AgentGraph
 from voicetest.models.anchor import Anchor
@@ -231,6 +232,23 @@ class TestFixLoop:
         assert all(a.base_version_id == "v1" for a in outcome.attempts)
         assert outcome.results[1].test_passed is True
 
+    async def test_save_failure_keeps_the_fixed_verdict(self):
+        class ReadOnlyStore(MemoryFixStore):
+            def promote(self, base_version_id, changes, attempt_id):
+                raise ReadOnlyAgentError("agent file can't be written")
+
+        def behaviour(prompt, call_id, n):
+            return [_metric(REFUND, _refund_fixed(prompt)), _metric(POLITE, True)], []
+
+        inp = _input([_target()], suggestion=_fix(REFUNDS), save_on_fixed=True)
+        store = ReadOnlyStore(GRAPH)
+        outcome, _ = await _run(FakeReplayer(behaviour), FakeFixer(), inp, store)
+
+        assert outcome.verdict == LoopVerdict.FIXED
+        assert outcome.saved_version_id is None
+        assert store.loop["status"] == FixLoopStatus.COMPLETED
+        assert store.loop["verdict"] == LoopVerdict.FIXED
+
     async def test_regression_on_a_call_that_did_not_diverge_rejects_the_attempt(self):
         def behaviour(prompt, call_id, n):
             fixed = _refund_fixed(prompt)
@@ -247,7 +265,27 @@ class TestFixLoop:
         assert other.metrics[0].outcome == MetricOutcomeKind.REGRESSED
         assert other.metrics[0].diverged is False
 
-    async def test_regression_after_divergence_is_reported_but_not_decisive(self):
+    async def test_regression_after_node_path_divergence_is_reported_but_not_decisive(self):
+        def behaviour(prompt, call_id, n):
+            fixed = _refund_fixed(prompt)
+            if call_id == "t1":
+                return [_metric(REFUND, fixed), _metric(POLITE, True)], _transcript("Hi.")
+            transcript = _transcript("Hi.", "Bye.")
+            if fixed:
+                transcript[0].metadata["node_id"] = "refunds"
+            return [_metric(POLITE, not fixed)], transcript
+
+        inp = _input([_target(), _other()], suggestion=_fix(REFUNDS), max_iterations=1)
+        outcome, _ = await _run(FakeReplayer(behaviour), FakeFixer(), inp)
+
+        (attempt,) = outcome.attempts
+        assert attempt.verdict == AttemptVerdict.FIXED
+        other = attempt.outcomes[1]
+        assert other.divergence.node_path.turn == 0
+        assert other.metrics[0].outcome == MetricOutcomeKind.REGRESSED
+        assert other.metrics[0].diverged is True
+
+    async def test_reworded_reply_does_not_excuse_a_regression(self):
         def behaviour(prompt, call_id, n):
             fixed = _refund_fixed(prompt)
             if call_id == "t1":
@@ -259,11 +297,10 @@ class TestFixLoop:
         outcome, _ = await _run(FakeReplayer(behaviour), FakeFixer(), inp)
 
         (attempt,) = outcome.attempts
-        assert attempt.verdict == AttemptVerdict.FIXED
+        assert attempt.verdict == AttemptVerdict.REGRESSED
         other = attempt.outcomes[1]
         assert other.divergence.text.turn == 0
-        assert other.metrics[0].outcome == MetricOutcomeKind.REGRESSED
-        assert other.metrics[0].diverged is True
+        assert other.metrics[0].diverged is False
 
     async def test_target_judged_before_the_divergence_is_not_diverged(self):
         def behaviour(prompt, call_id, n):

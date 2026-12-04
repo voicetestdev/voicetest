@@ -100,12 +100,9 @@ class FixLoopRunner:
 
     def _end(self, store: DbFixStore, status: FixLoopStatus, error: str) -> None:
         self._session.rollback()
-        try:
-            store.close_open_runs(error)
-        finally:
-            fields = {"status": status, "completed": True}
-            if status == FixLoopStatus.CANCELLED:
-                fields["stop_reason"] = StopReason.CANCELLED
-            else:
-                fields["error"] = error
-            store.update_loop(**fields)
+        fields = {"status": status, "completed": True}
+        if status == FixLoopStatus.CANCELLED:
+            fields["stop_reason"] = StopReason.CANCELLED
+        else:
+            fields["error"] = error
+        store.update_loop(**fields)

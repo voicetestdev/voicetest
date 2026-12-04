@@ -252,17 +252,6 @@ class DbFixStore:
         finally:
             self._coordinator.end(run_id)
 
-    def close_open_runs(self, error: str) -> None:
-        """Complete any run left filling when the loop stopped, erroring unfinished results."""
-        for run_id in list(self._open_runs):
-            try:
-                run = self._runs.get_run(run_id) or {"results": []}
-                for result in run["results"]:
-                    if result["status"] == "running":
-                        self._runs.mark_result_error(result["id"], error)
-            finally:
-                self.finish_run(run_id)
-
     def save_attempt(self, attempt: FixAttemptRecord) -> None:
         data = attempt.model_dump(mode="json")
         self._attempts.save(

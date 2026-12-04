@@ -33,6 +33,12 @@ class Divergence(BaseModel):
         points = [p for p in (self.node_path, self.text, self.tool_call) if p is not None]
         return min(points, key=lambda p: p.turn) if points else None
 
+    @property
+    def structural(self) -> DivergencePoint | None:
+        """The earlier of the node-path and tool-call points: reworded replies alone don't count."""
+        points = [p for p in (self.node_path, self.tool_call) if p is not None]
+        return min(points, key=lambda p: p.turn) if points else None
+
 
 def _replies(transcript: list[Message]) -> list[tuple[int, Message]]:
     return [(i, m) for i, m in enumerate(transcript) if m.role == "assistant"]

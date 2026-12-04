@@ -85,7 +85,7 @@ Follow it in the finding's attempts timeline: changes applied and skipped, the v
 
 !!! note "Replays drift"
 
-    A replay follows the caller's recorded words, so once the patched agent says something different, later caller turns may not fit. Checks are most reliable for failures early in a call. A regression on a call that diverged before the judged turn is shown but doesn't reject the attempt.
+    A replay follows the caller's recorded words, so once the patched agent says something different, later caller turns may not fit. Checks are most reliable for failures early in a call. A regression on a call whose node path or tool calls diverged before the judged turn is shown but doesn't reject the attempt; reworded replies alone don't excuse a regression.
 
 From the CLI, with `voicetest serve` stopped:
 

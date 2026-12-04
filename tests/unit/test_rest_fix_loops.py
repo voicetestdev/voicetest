@@ -446,6 +446,21 @@ class TestFixLoopLifecycle:
 
         assert _loop(db_client, "fresh")["status"] == "running"
 
+    def test_source_run_cannot_be_deleted_while_a_loop_uses_it(
+        self, db_client, agent_id, imported, finding, resolved
+    ):
+        repo = resolved(FixLoopRepository)
+        repo.create("busy", agent_id, finding["id"], status="running")
+        repo.update("busy", heartbeat_at=datetime.now(UTC))
+
+        blocked = db_client.delete(f"/api/runs/{imported['id']}")
+        repo.update("busy", status="completed")
+        allowed = db_client.delete(f"/api/runs/{imported['id']}")
+
+        assert blocked.status_code == 400
+        assert "fix loop" in blocked.json()["detail"]
+        assert allowed.status_code == 200
+
     def test_unknown_loop_is_404(self, db_client):
         assert db_client.get("/api/fix-loops/missing").status_code == 404
         assert db_client.delete("/api/fix-loops/missing").status_code == 404

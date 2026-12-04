@@ -160,7 +160,7 @@ Each attempt gets a verdict:
 | `no_change`      | Nothing improved.                                                                 |
 | `not_reproduced` | (Loop only.) The target failures passed in the baseline, so nothing was tried.    |
 
-A replay follows the recorded user turns, so once the patched agent replies differently they may no longer fit. Each call records where its replay departed from the baseline; a regression on a call that diverged before the judged turn is reported but doesn't reject the attempt.
+A replay follows the recorded user turns, so once the patched agent replies differently they may no longer fit. Each call records where its replay departed from the baseline; a regression on a call whose node path or tool calls diverged before the judged turn is reported but doesn't reject the attempt. Reworded replies alone don't count as divergence.
 
 !!! note "Keep the LLM cache on"
 

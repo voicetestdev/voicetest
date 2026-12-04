@@ -1588,6 +1588,10 @@ def runs_delete(ctx, run_id, yes):
         click.confirm(f"Delete run {run_id}?", abort=True)
 
     svc = _services().runs
+    if svc.run_in_use(run_id):
+        raise click.ClickException(
+            f"Run {run_id} is active or in use by a running fix loop; try again when it finishes"
+        )
     svc.delete_run(run_id)
 
     if ctx.find_root().obj.get("json"):
@@ -1636,11 +1640,6 @@ def runs_diagnose(ctx, run_id: str, model: str | None, max_calls: int | None):
         )
 
 
-# ---------------------------------------------------------------------------
-# Results subgroup
-# ---------------------------------------------------------------------------
-
-
 @main.group()
 def results():
     """Manage individual run results."""
@@ -1674,11 +1673,6 @@ def results_set_metrics(ctx, result_id: str, metrics_path: Path):
         click.echo(json.dumps(updated, default=str))
         return
     _echo(f"[green]Stored {len(metrics)} metric(s); result is {updated['status']}[/green]")
-
-
-# ---------------------------------------------------------------------------
-# Findings subgroup
-# ---------------------------------------------------------------------------
 
 
 def _resolve_agent_id(agent_ref: str) -> str:
@@ -1825,11 +1819,6 @@ def findings_set_status(ctx, status, finding_ids):
     _echo(f"[green]Set {len(updated)} finding(s) to {status}[/green]")
 
 
-# ---------------------------------------------------------------------------
-# Guidelines subgroup
-# ---------------------------------------------------------------------------
-
-
 @main.group()
 def guidelines():
     """Review the guidelines learned from an agent's closed findings."""
@@ -1903,11 +1892,6 @@ def guidelines_accept(ctx, guideline_ids):
 def guidelines_retire(ctx, guideline_ids):
     """Retire guidelines, or reject proposed ones; retired guidelines leave the skill."""
     _decide_guidelines(ctx, guideline_ids, GuidelineDecision.RETIRE)
-
-
-# ---------------------------------------------------------------------------
-# Fix loop (top-level)
-# ---------------------------------------------------------------------------
 
 
 @main.command("fix-loop")

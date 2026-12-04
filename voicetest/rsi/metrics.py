@@ -153,6 +153,12 @@ def external_metric(data: dict) -> MetricResult:
     passed = data.get("passed")
     score = data.get("score")
     threshold = data.get("threshold")
+    if passed is not None and not isinstance(passed, bool):
+        raise ValueError(f"Metric {data['metric']!r}: 'passed' must be true or false")
+    for field in ("score", "threshold", "confidence"):
+        value = data.get(field)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int | float)):
+            raise ValueError(f"Metric {data['metric']!r}: {field!r} must be a number")
     if passed is None:
         if score is None or threshold is None:
             raise ValueError(

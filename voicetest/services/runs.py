@@ -7,6 +7,7 @@ import logging
 from voicetest.judges.metric import conversation_for_judge
 from voicetest.models.agent import AgentGraph
 from voicetest.models.events import JUDGE_INPUT_EVENTS
+from voicetest.models.fix_loop import ACTIVE_STATUSES
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
@@ -161,6 +162,12 @@ class RunService:
         )
         self._publish(run_id=run_id)
         return result_id
+
+    def run_in_use(self, run_id: str) -> bool:
+        """Whether deleting this run would pull runs out from under an active run or fix loop."""
+        if any(self._coordinator.is_active(rid) for rid in self._runs.with_fix_runs(run_id)):
+            return True
+        return self._runs.has_active_fix_loop(run_id, [s.value for s in ACTIVE_STATUSES])
 
     def delete_run(self, run_id: str) -> None:
         """Delete a run and all its results."""

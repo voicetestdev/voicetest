@@ -26,6 +26,9 @@ from pydantic import Field
 from voicetest.exceptions import InvalidTransitionError
 from voicetest.exceptions import NotRejudgeableError
 from voicetest.exceptions import PromoteRefusedError
+from voicetest.exceptions import ReadOnlyAgentError
+from voicetest.exceptions import RoundTripError
+from voicetest.exceptions import VersionConflictError
 from voicetest.llm.usage import PHASE_DIAGNOSE
 from voicetest.llm.usage import PHASE_REVISE
 from voicetest.llm.usage import PhaseUsage
@@ -63,6 +66,15 @@ from voicetest.rsi.metrics import with_identity
 
 
 _logger = logging.getLogger(__name__)
+
+_SAVE_ERRORS = (
+    PromoteRefusedError,
+    ReadOnlyAgentError,
+    RoundTripError,
+    VersionConflictError,
+    OSError,
+    ValueError,
+)
 
 PURPOSE_FIX_BASELINE = "fix_baseline"
 PURPOSE_FIX_ATTEMPT = "fix_attempt"
@@ -347,7 +359,7 @@ def compare_replays(
 def _diverged_keys(
     call: EvaluationCall, baseline: TestResult, point: Divergence | None
 ) -> set[str]:
-    first = point.first if point is not None else None
+    first = point.structural if point is not None else None
     if first is None:
         return set()
     default_turn = _last_reply_turn(baseline.transcript)
@@ -675,7 +687,7 @@ class FixLoop:
             version_id = self._store.promote(
                 inp.base_version_id, [a.change for a in record.changes_applied], record.id
             )
-        except PromoteRefusedError as e:
+        except _SAVE_ERRORS as e:
             _logger.warning("Fixed attempt %s was not saved: %s", record.id, e)
             return None
         record.saved_version_id = version_id

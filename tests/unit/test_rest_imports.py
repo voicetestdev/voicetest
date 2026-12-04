@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from voicetest.services import RunService
 
 
@@ -273,6 +275,24 @@ class TestSetResultMetrics:
         response = db_client.post(
             f"/api/results/{result_id}/metrics", json={"metrics": [{"metric": "no verdict"}]}
         )
+
+        assert response.status_code == 400
+
+    @pytest.mark.parametrize(
+        "metric",
+        [
+            {"metric": "m", "score": "0.8", "threshold": 0.7},
+            {"metric": "m", "score": 0.8, "threshold": None, "passed": "yes"},
+            {"metric": "m", "score": True, "threshold": 0.7},
+        ],
+    )
+    def test_non_numeric_score_is_400(
+        self, db_client, make_agent, sample_retell_config, retell_call, metric
+    ):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+        result_id = self._imported_result_id(db_client, agent_id, retell_call)
+
+        response = db_client.post(f"/api/results/{result_id}/metrics", json={"metrics": [metric]})
 
         assert response.status_code == 400
 

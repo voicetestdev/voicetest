@@ -5,6 +5,7 @@ import logging
 from sqlalchemy import Engine
 from sqlalchemy import create_engine
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
@@ -113,8 +114,12 @@ _MIGRATIONS: list[tuple[int, str, str | list[str], str]] = [
             "AND NOT EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id "
             "AND (results.source_kind IS NULL OR results.source_kind <> 'imported'))",
         ],
-        "SELECT 1 FROM information_schema.columns "
-        "WHERE table_name = 'runs' AND column_name = 'purpose'",
+        "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE purpose IS NULL AND ("
+        "EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id "
+        "AND (results.test_case_id IS NOT NULL OR results.call_id IS NOT NULL)) "
+        "OR (EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id) "
+        "AND NOT EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id "
+        "AND (results.source_kind IS NULL OR results.source_kind <> 'imported')))))",
     ),
     (
         11,
@@ -190,6 +195,15 @@ def _has_table(conn, table_name: str) -> bool:
     return result.fetchone() is not None
 
 
+def _verified(engine: Engine, verify_sql: str) -> bool:
+    """Whether a migration's check finds it applied; a check that errors finds it not."""
+    try:
+        with engine.connect() as conn:
+            return conn.execute(text(verify_sql)).fetchone() is not None
+    except SQLAlchemyError:
+        return False
+
+
 def _migrate_schema(engine: Engine) -> None:
     """Run pending schema migrations.
 
@@ -207,25 +221,23 @@ def _migrate_schema(engine: Engine) -> None:
 
         current = _get_current_version(conn)
 
-        # Detect phantom stamps where the version row exists but the migration
-        # was never actually applied (rare DB-corruption recovery path)
-        for version, description, _sql, verify_sql in _MIGRATIONS:
-            if version > current:
-                break
-            result = conn.execute(text(verify_sql))
-            if result.fetchone() is None:
-                logger.warning(
-                    "Phantom migration %d detected (%s) — re-running",
-                    version,
-                    description,
-                )
-                conn.execute(
-                    text("DELETE FROM schema_version WHERE version = :v"),
-                    {"v": version},
-                )
-                current = _get_current_version(conn)
+    phantoms = {
+        version
+        for version, _description, _sql, verify_sql in _MIGRATIONS
+        if version <= current and not _verified(engine, verify_sql)
+    }
+    if phantoms:
+        with engine.begin() as conn:
+            for version, description, _sql, _verify in _MIGRATIONS:
+                if version in phantoms:
+                    logger.warning(
+                        "Phantom migration %d detected (%s) — re-running", version, description
+                    )
+                    conn.execute(
+                        text("DELETE FROM schema_version WHERE version = :v"), {"v": version}
+                    )
 
-        pending = [m for m in _MIGRATIONS if m[0] > current]
+    pending = [m for m in _MIGRATIONS if m[0] > current or m[0] in phantoms]
 
     if not pending:
         logger.info("Schema up to date at version %d", current)

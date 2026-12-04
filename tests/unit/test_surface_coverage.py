@@ -58,7 +58,6 @@ REST_SURFACED = {
     "AgentService.delete_agent",
     "AgentService.import_agent",
     "AgentService.export_agent",
-    # Agent versions
     "AgentVersionService.list_versions",
     "AgentVersionService.get_version",
     "AgentVersionService.diff",
@@ -99,14 +98,12 @@ REST_SURFACED = {
     "DiagnosisService.diagnose_failure",
     "DiagnosisService.apply_and_rerun",
     "DiagnosisService.revise_fix",
-    # Findings
     "FindingService.diagnose",
     "FindingService.get",
     "FindingService.list_for_agent",
     "FindingService.set_status",
     "FindingService.diagnose_run",
     "FindingService.split",
-    # Guidelines and improvement skill
     "GuidelineService.list_for_agent",
     "GuidelineService.propose_for_findings",
     "GuidelineService.decide",
@@ -114,7 +111,6 @@ REST_SURFACED = {
     "GuidelineService.get_skill",
     "GuidelineService.export_skill",
     "GuidelineService.set_notes",
-    # Fix loops
     "FixLoopService.start",
     "FixLoopService.get",
     "FixLoopService.list_for_agent",
@@ -163,7 +159,6 @@ CLI_SURFACED = {
     "AgentService.delete_agent",
     "AgentService.load_graph",
     "AgentService.migrate_node_types",
-    # Agent versions
     "AgentVersionService.list_versions",
     "AgentVersionService.get_version",
     "AgentVersionService.diff",
@@ -184,17 +179,14 @@ CLI_SURFACED = {
     # Test execution
     "TestExecutionService.run_test",
     "TestExecutionService.run_tests",
-    # Findings
     "FindingService.get",
     "FindingService.list_for_agent",
     "FindingService.set_status",
     "FindingService.diagnose_run",
-    # Guidelines and improvement skill
     "GuidelineService.list_for_agent",
     "GuidelineService.propose_for_findings",
     "GuidelineService.decide",
     "GuidelineService.export_skill",
-    # Fix loops
     "FixLoopService.start",
     "FixLoopService.get",
     # Run history
@@ -250,6 +242,7 @@ TUI_SURFACED = {
 INTERNAL_ONLY = {
     "AgentService.get_start_speaker": "Read by RunRunner; clients get it from the agent record",
     "AgentService.register_linked_agent": "Called at server startup for VOICETEST_LINKED_AGENTS",
+    "RunService.run_in_use": "Guard checked by the REST and CLI run delete paths",
     "AgentVersionService.load": "Every service loads agent graphs through it",
     "AgentVersionService.commit": "Every agent graph write path goes through it",
     "AgentVersionService.create_candidate": "Called by the fix loop for each attempt",

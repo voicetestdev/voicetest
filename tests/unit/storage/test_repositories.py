@@ -27,6 +27,7 @@ from voicetest.models.results import TestRun
 from voicetest.models.test_case import TestCase
 from voicetest.rsi.metrics import dynamic_variables_hash
 from voicetest.storage.models import Base
+from voicetest.storage.repositories import UNFINISHED_RESULT_ERROR
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import RunRepository
 from voicetest.storage.repositories import TestCaseRepository
@@ -554,6 +555,18 @@ class TestRunRepository:
 
         run = run_repo.get_with_results(run_record["id"])
         assert run["completed_at"] is not None
+
+    def test_complete_errors_results_still_running(self, run_repo, agent_repo):
+        agent = agent_repo.create(name="Agent", source_type="test", graph_json="{}")
+        run_record = run_repo.create(agent["id"])
+        pending = run_repo.create_pending_result(run_record["id"], "tc", "Unfinished")
+
+        run_repo.complete(run_record["id"])
+
+        (result,) = run_repo.get_with_results(run_record["id"])["results"]
+        assert result["id"] == pending
+        assert result["status"] == "error"
+        assert result["error_message"] == UNFINISHED_RESULT_ERROR
 
     def test_list_for_agent(self, run_repo, agent_repo):
         agent1 = agent_repo.create(name="Agent 1", source_type="test", graph_json="{}")
