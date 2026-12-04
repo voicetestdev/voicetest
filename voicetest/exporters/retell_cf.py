@@ -16,6 +16,7 @@ from voicetest.services.settings import SettingsService
 
 
 _TERMINAL_TOOL_TYPES = {"end_call", "transfer_call"}
+DEFAULT_RETELL_MODEL = "gpt-4.1"
 
 _NODE_TYPE_TO_RETELL: dict[NodeType, str] = {
     NodeType.EXTRACT: "extract_dynamic_variables",
@@ -58,6 +59,17 @@ class RetellCFExporter:
         return json.dumps(agent_wrapper, indent=2)
 
 
+def _legacy_model_config(metadata: dict[str, Any], default_model: str) -> dict[str, Any]:
+    choice = metadata.get("model_choice") or {}
+    config: dict[str, Any] = {
+        "type": choice.get("type") or "cascading",
+        "primary": {"model": choice.get("model") or default_model},
+    }
+    if metadata.get("model_temperature") is not None:
+        config["temperature"] = metadata["model_temperature"]
+    return config
+
+
 def export_retell_cf(graph: AgentGraph, *, layout_enabled: bool = False) -> dict[str, Any]:
     """Export AgentGraph to Retell Conversation Flow format."""
     metadata = graph.source_metadata or {}
@@ -66,8 +78,9 @@ def export_retell_cf(graph: AgentGraph, *, layout_enabled: bool = False) -> dict
     if layout_enabled:
         positions = compute_layout(graph)
 
-    default_model = graph.default_model or "gpt-4o"
-    model_choice = metadata.get("model_choice", {"type": "cascading", "model": default_model})
+    model_config = metadata.get("model_config") or _legacy_model_config(
+        metadata, graph.default_model or DEFAULT_RETELL_MODEL
+    )
 
     begin_message = metadata.get("begin_message", "")
 
@@ -75,7 +88,7 @@ def export_retell_cf(graph: AgentGraph, *, layout_enabled: bool = False) -> dict
         "start_node_id": graph.entry_node_id,
         "nodes": _build_nodes(graph, graph.entry_node_id, begin_message, positions),
         "start_speaker": metadata.get("start_speaker", "agent"),
-        "model_choice": model_choice,
+        "model_config": model_config,
     }
 
     general_prompt = metadata.get("general_prompt", "")
@@ -89,8 +102,6 @@ def export_retell_cf(graph: AgentGraph, *, layout_enabled: bool = False) -> dict
         result["conversation_flow_id"] = metadata["conversation_flow_id"]
     if "version" in metadata:
         result["version"] = metadata["version"]
-    if "model_temperature" in metadata:
-        result["model_temperature"] = metadata["model_temperature"]
     if "tool_call_strict_mode" in metadata:
         result["tool_call_strict_mode"] = metadata["tool_call_strict_mode"]
     if "knowledge_base_ids" in metadata:

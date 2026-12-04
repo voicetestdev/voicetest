@@ -150,6 +150,7 @@ class RetellConfig(BaseModel):
     global_prompt: str | None = None
     model_choice: RetellModelChoice | None = None
     model_temperature: float | None = None
+    retell_model_config: dict[str, Any] | None = Field(default=None, alias="model_config")
     tool_call_strict_mode: bool | None = None
     start_speaker: str | None = None
     knowledge_base_ids: list[str] = []
@@ -281,6 +282,8 @@ class RetellImporter:
             source_metadata["model_choice"] = retell.model_choice.model_dump(exclude_none=True)
         if retell.model_temperature is not None:
             source_metadata["model_temperature"] = retell.model_temperature
+        if retell.retell_model_config:
+            source_metadata["model_config"] = retell.retell_model_config
         if retell.tool_call_strict_mode is not None:
             source_metadata["tool_call_strict_mode"] = retell.tool_call_strict_mode
         if retell.start_speaker:
@@ -294,8 +297,8 @@ class RetellImporter:
         if agent_envelope:
             source_metadata["agent_envelope"] = agent_envelope
 
-        default_model = None
-        if retell.model_choice and retell.model_choice.model:
+        default_model = ((retell.retell_model_config or {}).get("primary") or {}).get("model")
+        if default_model is None and retell.model_choice and retell.model_choice.model:
             default_model = retell.model_choice.model
 
         return AgentGraph(
