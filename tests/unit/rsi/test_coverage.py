@@ -1,5 +1,3 @@
-"""Tests for voicetest.rsi.coverage."""
-
 import pytest
 
 from voicetest.models.agent import AgentGraph

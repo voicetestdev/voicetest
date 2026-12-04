@@ -17,44 +17,42 @@ class StaleGraphSchemaError(Exception):
 
 
 class VersionConflictError(Exception):
-    """Raised when a save is based on a version that is no longer the agent's current one."""
+    pass
 
 
 class ReadOnlyAgentError(Exception):
-    """Raised when a save would have to write a linked file voicetest cannot write."""
+    pass
 
 
 class RoundTripError(Exception):
-    """Raised when a change does not survive exporting and re-importing a linked file."""
+    pass
 
 
 class PromoteRefusedError(Exception):
-    """Raised when a fix's changes no longer apply to the agent's current version."""
-
     def __init__(self, message: str, skipped: list):
         super().__init__(message)
         self.skipped = skipped
 
 
 class InvalidAnchorError(ValueError):
-    """Raised when an anchor is incomplete or points at text that cannot be edited."""
+    pass
 
 
 class AnchorNotFoundError(ValueError):
-    """Raised when an anchor points at something the agent graph does not contain."""
+    pass
 
 
 class NotFoundError(LookupError):
-    """Raised when a finding, result or version a request names does not exist."""
+    pass
 
 
 class NothingToDiagnoseError(ValueError):
-    """Raised when a diagnosis is requested for a result with no failed metrics."""
+    pass
 
 
 class InvalidTransitionError(ValueError):
-    """Raised when a finding cannot move to the requested status."""
+    pass
 
 
 class NotRejudgeableError(ValueError):
-    """A fix loop's target metric can't be judged again on a replay."""
+    pass

@@ -1,5 +1,3 @@
-"""Findings: stored diagnoses, their statuses and the transitions between them."""
-
 from enum import StrEnum
 from typing import Literal
 
@@ -13,8 +11,6 @@ from voicetest.models.diagnosis import EvidenceQuote
 
 
 class FindingStatus(StrEnum):
-    """Where a finding stands."""
-
     OPEN = "open"
     FIX_PROPOSED = "fix_proposed"
     FIXED = "fixed"
@@ -41,12 +37,6 @@ SYSTEM_TRANSITIONS: dict[FindingStatus, frozenset[FindingStatus]] = {
 
 
 def check_transition(current: str, target: str, actor: Actor) -> FindingStatus:
-    """The target status if the actor may move a finding there from current.
-
-    A person can mark any finding false_positive or wont_fix, and reopen any
-    finding. The fix loop moves open, fix_proposed and not_reproduced findings to
-    fix_proposed, fixed or not_reproduced, and never overrides a person's decision
-    or a fix."""
     try:
         source = FindingStatus(current)
         status = FindingStatus(target)
@@ -67,8 +57,6 @@ def check_transition(current: str, target: str, actor: Actor) -> FindingStatus:
 
 
 class AnchorResolution(BaseModel):
-    """An anchor resolved against an agent version: its text there, or stale."""
-
     version_id: str | None = None
     status: Literal["resolved", "stale"]
     text: str | None = None
@@ -76,16 +64,12 @@ class AnchorResolution(BaseModel):
 
 
 class FindingAnchorRecord(Anchor):
-    """A stored anchor, with the version it was made against."""
-
     id: str
     agent_version_id: str | None = None
     resolution: AnchorResolution | None = None
 
 
 class FindingEvidenceRecord(BaseModel):
-    """One result's failed metric, with the quoted turns that show the failure."""
-
     id: str
     result_id: str | None = None
     run_id: str | None = None
@@ -97,8 +81,6 @@ class FindingEvidenceRecord(BaseModel):
 
 
 class FindingRecord(BaseModel):
-    """A stored diagnosis of one problem."""
-
     id: str
     agent_id: str
     agent_version_id: str | None = None
@@ -114,10 +96,6 @@ class FindingRecord(BaseModel):
 
 
 class FindingMerge(BaseModel):
-    """Failing results of a run diagnosis stored as evidence of one finding.
-
-    created is false when they were merged into an existing open finding."""
-
     finding_id: str
     created: bool
     result_ids: list[str]
@@ -125,15 +103,11 @@ class FindingMerge(BaseModel):
 
 
 class RunDiagnosisError(BaseModel):
-    """A failing result whose diagnosis failed."""
-
     result_id: str
     error: str
 
 
 class RunDiagnosis(BaseModel):
-    """The findings a run's failing results were diagnosed into."""
-
     run_id: str
     agent_id: str
     diagnosed_result_ids: list[str] = Field(default_factory=list)
@@ -145,7 +119,5 @@ class RunDiagnosis(BaseModel):
 
 
 class FindingSplit(BaseModel):
-    """A finding after some of its evidence moved to a new finding."""
-
     source: FindingRecord
     finding: FindingRecord

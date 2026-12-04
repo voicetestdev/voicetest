@@ -9,8 +9,8 @@ from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 
-from voicetest.container import _is_postgres_url
 from voicetest.container import create_container
+from voicetest.storage.engine import is_duckdb_url
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import RunRepository
 from voicetest.storage.repositories import TestCaseRepository
@@ -93,16 +93,22 @@ class TestContainerRepositories:
 class TestSessionScopeByBackend:
     """Tests for conditional session scope (singleton vs transient)."""
 
-    def test_is_postgres_url_detection(self):
-        """_is_postgres_url correctly identifies PostgreSQL connection strings."""
-
-        assert _is_postgres_url("postgresql://user:pass@host/db")
-        assert _is_postgres_url("postgres://user:pass@host/db")
-        assert _is_postgres_url("postgresql://user:pass@ep-cool.neon.tech/db")
-        assert not _is_postgres_url("duckdb:///path/to/file.duckdb")
-        assert not _is_postgres_url("sqlite:///:memory:")
-        assert not _is_postgres_url(None)
-        assert not _is_postgres_url("")
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            (None, True),
+            ("", True),
+            ("duckdb:///path/to/file.duckdb", True),
+            ("postgresql://user:pass@host/db", False),
+            ("postgresql+psycopg://user:pass@host/db", False),
+            ("postgresql+asyncpg://user:pass@host/db", False),
+            ("postgresql://user:pass@ep-cool.neon.tech/db", False),
+            ("mysql+pymysql://user:pass@host/db", False),
+            ("sqlite:///:memory:", False),
+        ],
+    )
+    def test_is_duckdb_url(self, url, expected):
+        assert is_duckdb_url(url) is expected
 
     def test_duckdb_sessions_are_singleton(self, fresh_container):
         """DuckDB (no VOICETEST_DATABASE_URL) uses singleton sessions."""
@@ -110,9 +116,13 @@ class TestSessionScopeByBackend:
         session2 = fresh_container.resolve(Session)
         assert session1 is session2
 
-    def test_postgres_sessions_are_transient(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize(
+        "url",
+        ["postgresql://user:pass@localhost/testdb", "postgresql+psycopg://user:pass@localhost/db"],
+    )
+    def test_postgres_sessions_are_transient(self, tmp_path, monkeypatch, url):
         """PostgreSQL VOICETEST_DATABASE_URL produces transient (non-shared) sessions."""
-        monkeypatch.setenv("VOICETEST_DATABASE_URL", "postgresql://user:pass@localhost/testdb")
+        monkeypatch.setenv("VOICETEST_DATABASE_URL", url)
 
         # Keep mock active through resolution — engine factory is lazy.
         with patch("voicetest.container.create_db_engine") as mock_engine_fn:

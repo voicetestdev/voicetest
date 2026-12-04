@@ -16,8 +16,6 @@ from voicetest.llm.usage import record_lm_call
 
 
 class UsageLM:
-    """A stand-in LM whose calls append history entries with usage, like dspy.LM."""
-
     def __init__(self):
         self.history = []
 

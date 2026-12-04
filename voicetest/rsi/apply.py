@@ -1,5 +1,3 @@
-"""Apply proposed text changes to an agent graph, reporting what was applied and what wasn't."""
-
 import re
 
 from voicetest.models.agent import AgentGraph
@@ -37,7 +35,6 @@ def _normalised_pattern(text: str) -> re.Pattern[str] | None:
 
 
 def _find_spans(text: str, needle: str) -> tuple[list[tuple[int, int]], bool]:
-    """Spans of needle in text: exact matches, else whitespace-normalised ones."""
     exact = []
     start = text.find(needle)
     while start != -1:
@@ -66,10 +63,6 @@ def _prefix_pattern(text: str) -> str:
 
 
 def matches_rendered_text(text: str, needle: str) -> bool:
-    """Whether needle could be text as rendered, with values in place of its placeholders.
-
-    The needle must span at least one placeholder and contain some literal text
-    around it."""
     chunks = _PLACEHOLDER.split(text)
     if len(chunks) < 2:
         return False
@@ -141,14 +134,6 @@ def apply_changes(
     changes: list[PromptChange],
     dynamic_variables: dict[str, str] | None = None,
 ) -> tuple[AgentGraph, list[AppliedChange], list[SkippedChange]]:
-    """Apply changes in order to a copy of the graph by replacing each original_text.
-
-    A change applies when its original_text occurs exactly once in the anchored
-    text, or, failing that, exactly once after normalising whitespace. Anything
-    else is skipped with a reason. Changes anchored to a dynamic variable are always
-    skipped as external, and a change whose original_text is found only inside one
-    of dynamic_variables' values (the values of the calls it concerns) is skipped
-    with that variable's name. The input graph is not modified."""
     modified = graph.model_copy(deep=True)
     applied: list[AppliedChange] = []
     skipped: list[SkippedChange] = []

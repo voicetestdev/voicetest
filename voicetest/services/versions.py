@@ -1,5 +1,3 @@
-"""Agent version service: every agent graph write becomes an immutable version."""
-
 from collections.abc import Callable
 from contextvars import ContextVar
 import hashlib
@@ -49,7 +47,6 @@ GraphMutation = Callable[[AgentGraph], AgentGraph | None]
 
 
 def content_hash(graph: AgentGraph) -> str:
-    """Hash of a graph's canonical JSON, after validation has filled edge IDs."""
     canonical = json.dumps(graph.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -83,8 +80,6 @@ class _State:
 
 
 class AgentVersionService:
-    """Loads agents through their versions and records every graph write as a new version."""
-
     def __init__(
         self,
         agent_repo: AgentRepository,
@@ -98,11 +93,6 @@ class AgentVersionService:
         self._exporters = exporter_registry
 
     def load(self, agent_id: str) -> tuple[dict, AgentGraph, dict]:
-        """Return the agent, its current graph and the version that graph came from.
-
-        A linked agent whose file changed outside voicetest gets an `origin=file`
-        version first; a database agent with no versions yet gets an
-        `origin=migration` version from its stored graph."""
         agent = self._require_agent(agent_id)
         with self._versions.read_lock(agent_id):
             state = self._read_state(agent)
@@ -120,11 +110,6 @@ class AgentVersionService:
         created_by: str | None = None,
         fix_attempt_id: str | None = None,
     ) -> tuple[AgentGraph, dict]:
-        """Apply mutate to the current graph and store the result as the new current version.
-
-        Raises VersionConflictError when base_version_id is not current, except
-        for fixes, which are re-applied to the current graph. Writes linked files
-        atomically. Returns the current version unchanged when content is identical."""
         agent = self._require_agent(agent_id)
         with self._versions.locked(agent_id):
             state = self._current_state(agent, record_missing=origin != ORIGIN_IMPORT)
@@ -175,7 +160,6 @@ class AgentVersionService:
         fix_attempt_id: str | None = None,
         created_by: str = CREATED_BY_FIX_LOOP,
     ) -> dict:
-        """Store a graph as a candidate version that is never current and never written to disk."""
         self._require_agent(agent_id)
         graph = _validated(graph)
         with self._versions.locked(agent_id):
@@ -199,11 +183,6 @@ class AgentVersionService:
         fix_attempt_id: str | None = None,
         created_by: str | None = None,
     ) -> tuple[AgentGraph, dict]:
-        """Save a fix's changes as a new saved version on top of the current version.
-
-        The changes are re-applied to the current graph, so a fix still saves after
-        unrelated edits; raises PromoteRefusedError if any change no longer applies."""
-
         def apply(graph: AgentGraph) -> AgentGraph:
             modified, _applied, skipped = apply_changes(graph, changes)
             if skipped:
@@ -226,9 +205,6 @@ class AgentVersionService:
     def revert(
         self, agent_id: str, version_id: str, created_by: str | None = None
     ) -> tuple[AgentGraph, dict]:
-        """Make an earlier version's content current again, as a new `revert` version.
-
-        Linked agents get that version's recorded file bytes written back verbatim."""
         agent = self._require_agent(agent_id)
         target = self._versions.get(version_id)
         if target is None or target["agent_id"] != agent_id:
@@ -264,23 +240,19 @@ class AgentVersionService:
             )
 
     def find_version(self, agent_id: str, graph: AgentGraph) -> dict | None:
-        """Find the agent's newest version whose content matches graph, if any."""
         return self._versions.find_by_content_hash(agent_id, content_hash(_validated(graph)))
 
     def list_versions(self, agent_id: str) -> list[dict]:
-        """List an agent's versions, newest first, without graphs."""
         self._require_agent(agent_id)
         return self._versions.list_for_agent(agent_id)
 
     def get_version(self, version_id: str) -> dict:
-        """Get one version with its graph."""
         version = self._versions.get(version_id)
         if version is None:
             raise ValueError(f"Version not found: {version_id}")
         return {**version, "graph": self._version_graph(version_id).model_dump(mode="json")}
 
     def graph_at(self, agent_id: str, version_id: str | None = None) -> tuple[dict, AgentGraph]:
-        """Return an agent version and its graph; the current version when version_id is None."""
         if version_id is None:
             _agent, graph, version = self.load(agent_id)
             return version, graph
@@ -291,7 +263,6 @@ class AgentVersionService:
         return version, self._version_graph(version_id)
 
     def plot(self, agent_id: str, version_id: str | None = None) -> AgentPlot:
-        """Mermaid plot of an agent version, with its drawn nodes and edges mapped to the graph."""
         version, graph = self.graph_at(agent_id, version_id)
         return AgentPlot(
             **build_plot(graph).model_dump(),
@@ -301,7 +272,6 @@ class AgentVersionService:
         )
 
     def diff(self, agent_id: str, from_version_id: str, to_version_id: str) -> list[dict]:
-        """List what changed between two of an agent's versions."""
         graphs = []
         for version_id in (from_version_id, to_version_id):
             version = self._versions.get(version_id)

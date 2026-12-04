@@ -55,11 +55,6 @@ class DiagnosisService:
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
     ) -> DiagnosisResult:
-        """Diagnose a test failure and suggest a fix.
-
-        dynamic_variables, when the result has any, are shown to the judge so it can
-        attribute a failure to a value supplied by the caller. guidelines are the
-        agent's improvement guidelines matching this failure."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
         diagnosis = await judge.diagnose(
             graph,
@@ -90,7 +85,6 @@ class DiagnosisService:
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
     ) -> Diagnosis:
-        """Diagnose a test failure without suggesting a fix."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
         return await judge.diagnose(
             graph,
@@ -109,7 +103,6 @@ class DiagnosisService:
         open_findings: list[GroupedFinding],
         judge_model: str | None = None,
     ) -> list[FailureGroup]:
-        """Partition failures at one place by root cause, matched to open findings there."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
         return await judge.group_failures(place, failures, open_findings)
 
@@ -122,7 +115,6 @@ class DiagnosisService:
         attempts: str,
         judge_model: str | None = None,
     ) -> ProposedGuideline:
-        """Write a proposed guideline's cue, action and metric wording."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
         return await judge.propose_guideline(kind, finding, anchors, evidence, attempts)
 
@@ -135,7 +127,6 @@ class DiagnosisService:
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
     ) -> FixSuggestion:
-        """Suggest changes to graph for a stored diagnosis."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
         return await judge.suggest_fix(
             graph,
@@ -156,10 +147,6 @@ class DiagnosisService:
         metrics_config: MetricsConfig | None = None,
         score_tolerance: float = DEFAULT_SCORE_TOLERANCE,
     ) -> FixAttemptResult:
-        """Apply changes to a copy of graph, rerun the test, and compare each metric.
-
-        original_metrics are all the metrics of the result being fixed; its failed
-        metrics are the targets."""
         modified_graph, applied, skipped = apply_changes(
             graph, changes, variable_values(test_case.dynamic_variables)
         )
@@ -195,7 +182,6 @@ class DiagnosisService:
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
     ) -> FixSuggestion:
-        """Revise a fix given every previous attempt, each applied to the base graph."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
         return await judge.revise_fix(
             graph, diagnosis, attempts, dynamic_variables=dynamic_variables, guidelines=guidelines

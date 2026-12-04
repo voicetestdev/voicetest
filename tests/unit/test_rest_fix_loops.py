@@ -462,8 +462,11 @@ class TestFixLoopLifecycle:
         assert allowed.status_code == 200
 
     def test_unknown_loop_is_404(self, db_client):
-        assert db_client.get("/api/fix-loops/missing").status_code == 404
-        assert db_client.delete("/api/fix-loops/missing").status_code == 404
+        fetched = db_client.get("/api/fix-loops/missing")
+        cancelled = db_client.delete("/api/fix-loops/missing")
+
+        assert fetched.status_code == 404
+        assert cancelled.status_code == 404
 
     def test_fix_runs_are_not_orphaned_while_the_loop_fills_them(
         self, db_client, agent_id, finding, replays, revisions, monkeypatch

@@ -197,6 +197,7 @@ BAML adapter uses BAML's prompting format inside DSPy, getting benefits of both.
 ```python
 import dspy
 from dspy.adapters.baml_adapter import BAMLAdapter
+
 dspy.configure(adapter=BAMLAdapter())
 ```
 
@@ -216,8 +217,7 @@ Abstract base classes for STT, TTS, LLM, VAD:
 
 ```python
 class CustomTTS(tts.TTS):
-    async def synthesize(self, text: str) -> AsyncGenerator[SynthesizedAudio, None]:
-        ...
+    async def synthesize(self, text: str) -> AsyncGenerator[SynthesizedAudio, None]: ...
 ```
 
 ### Available Plugins (48+)
@@ -300,6 +300,7 @@ Container setup in `voicetest/container.py`:
 ```python
 import punq
 
+
 def create_container() -> punq.Container:
     container = punq.Container()
     container.register(ImporterRegistry, factory=_create_registry, scope=punq.Scope.singleton)
@@ -312,6 +313,7 @@ Usage pattern:
 
 ```python
 from voicetest.container import get_container
+
 repo = get_container().resolve(AgentRepository)
 ```
 
@@ -346,10 +348,10 @@ Instead of binary pass/fail, judges return a 0-1 score with configurable thresho
 ```python
 class MetricResult(BaseModel):
     metric: str
-    score: float           # 0-1 how well criterion was met
-    passed: bool           # Derived: score >= threshold
+    score: float  # 0-1 how well criterion was met
+    passed: bool  # Derived: score >= threshold
     reasoning: str
-    threshold: float       # Threshold used for this evaluation
+    threshold: float  # Threshold used for this evaluation
     confidence: float | None
 ```
 

@@ -446,7 +446,6 @@ class UpdatePromptRequest(BaseModel):
     edge_id: str | None = Field(default=None, description="Deprecated: use anchor.")
 
     def legacy_anchor(self) -> Anchor:
-        """The anchor named by the deprecated flat fields."""
         if self.edge_id is not None or self.transition_target_id is not None:
             return Anchor(
                 kind=AnchorKind.EDGE_CONDITION,
@@ -912,8 +911,6 @@ async def import_call(
 
 
 class SetMetricsRequest(BaseModel):
-    """Externally judged metric results to store on a result."""
-
     metrics: list[dict[str, Any]]
 
 
@@ -1608,8 +1605,6 @@ def _load_result_context(
 
 
 def _parse_changes(raw: list, graph: AgentGraph) -> list[PromptChangeModel]:
-    """Validate changes, accepting the deprecated flat location fields, and complete
-    each anchor's edge or node from the graph."""
     try:
         changes = [PromptChangeModel.model_validate(c) for c in raw]
     except ValidationError as e:
@@ -1627,7 +1622,6 @@ def _result_dynamic_variables(result_dict: dict, test_case: "TestCase") -> dict[
 def _dynamic_variable_context(
     http_request: Request, result_dict: dict, test_case: "TestCase"
 ) -> DynamicVariableContext | None:
-    """A result's dynamic variables, classified across the results of its run."""
     values = _result_dynamic_variables(result_dict, test_case)
     if not values:
         return None
@@ -1642,8 +1636,6 @@ def _dynamic_variable_context(
 
 
 class DiagnoseRequest(BaseModel):
-    """A stored result, or an inline transcript with its judged metrics, to diagnose."""
-
     result_id: str | None = None
     transcript: list[Message] | None = None
     metric_results: list[MetricResult] | None = None
@@ -1662,8 +1654,6 @@ class DiagnoseRequest(BaseModel):
 
 
 class DiagnoseResponse(BaseModel):
-    """The stored finding, with the diagnosis and suggested fix it came from."""
-
     finding_id: str
     finding: FindingRecord
     diagnosis: DiagnosisModel
@@ -1674,14 +1664,10 @@ class DiagnoseResponse(BaseModel):
 
 
 class SetFindingStatusRequest(BaseModel):
-    """A status a person sets on a finding: open (reopen), false_positive or wont_fix."""
-
     status: FindingStatus
 
 
 class SetFindingsStatusRequest(SetFindingStatusRequest):
-    """A status to set on several of an agent's findings at once."""
-
     finding_ids: list[str] = Field(min_length=1)
 
 
@@ -1812,8 +1798,6 @@ async def set_finding_status(
 
 
 class SplitFindingRequest(BaseModel):
-    """Evidence rows to move from a finding to a new one, and the new finding's root cause."""
-
     evidence_ids: list[str] = Field(min_length=1)
     root_cause: str | None = None
 
@@ -1834,8 +1818,6 @@ async def split_finding(
 
 
 class RunDiagnoseRequest(BaseModel):
-    """Options for diagnosing a run's failing results."""
-
     model: str | None = None
     max_calls: int | None = Field(default=None, ge=1)
 
@@ -1884,11 +1866,6 @@ def _set_finding_status(
 
 
 class FixLoopRequest(BaseModel):
-    """Start a fix loop for a stored finding, or for a diagnose request (R2).
-
-    result_ids narrows the other calls checked; the finding's target calls are
-    always checked. score_tolerance and max_calls default to the [diagnosis] settings."""
-
     finding_id: str | None = None
     diagnose: DiagnoseRequest | None = None
     max_iterations: int = Field(default=3, ge=1, le=10)
@@ -2013,30 +1990,22 @@ async def save_fix_attempt(
 
 
 class ProposeGuidelinesRequest(BaseModel):
-    """A closed finding to propose guidelines from."""
-
     finding_id: str
     model: str | None = None
 
 
 class GuidelineDecisionRequest(BaseModel):
-    """A decision on several guidelines: accept, reject or retire."""
-
     guideline_ids: list[str] = Field(min_length=1)
     decision: GuidelineDecision
 
 
 class EditGuidelineRequest(BaseModel):
-    """New wording for a proposed or active guideline; omitted fields stay as they are."""
-
     cue: str | None = None
     action: str | None = None
     metric_wording: str | None = None
 
 
 class SkillNotesRequest(BaseModel):
-    """The improvement skill's notes, written by people."""
-
     notes: str
 
 

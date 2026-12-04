@@ -1,10 +1,3 @@
-"""Judged replay of recorded calls against an agent graph.
-
-A recorded call (imported, live or replayed) is replayed by sending its recorded user
-turns to the agent with a `ScriptedUserSimulator`, using the call's dynamic variables,
-then judged again with the call's re-judgeable metrics. A simulated test result is
-rerun from its test case instead."""
-
 from collections.abc import Awaitable
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -50,12 +43,6 @@ OnTurn = Callable[[list[Message]], Awaitable[None] | None]
 
 @dataclass
 class ReplayParams:
-    """How to replay and judge calls.
-
-    `metrics_snapshot` resolves global metric criteria and default thresholds;
-    `start_speaker` is the agent's override, used when the recording doesn't show
-    who spoke first. Audio evaluation is always off for replays."""
-
     options: RunOptions
     metrics_snapshot: MetricsConfig | None = None
     start_speaker: StartSpeaker | None = None
@@ -63,12 +50,6 @@ class ReplayParams:
 
 
 class ReplayOutcome(BaseModel):
-    """One call's replay: the new result and what can be said about it.
-
-    `judged` is false when the source had no re-judgeable metric, so the result's
-    status is the source's unjudged status. `tool_call` is the first turn at which the
-    recorded call (or the replay) reached a tool call, past which the replay diverges."""
-
     source_result_id: str | None
     result: TestResult
     judged: bool
@@ -77,8 +58,6 @@ class ReplayOutcome(BaseModel):
 
 
 def test_case_finder(test_cases: TestCaseService) -> TestCaseFinder:
-    """Look test cases up by ID, in the database or in an agent's linked test files."""
-
     def find(test_case_id: str) -> TestCase | None:
         record = test_cases.get_test(test_case_id) or test_cases.find_linked_test(test_case_id)
         return test_cases.to_model(record) if record else None
@@ -110,8 +89,6 @@ def _threshold(metric: MetricResult, snapshot: MetricsConfig | None) -> float:
 
 
 class Replayer:
-    """Replays recorded calls against a graph and judges each replay."""
-
     def __init__(
         self,
         test_execution_service: TestExecutionService,
@@ -127,7 +104,6 @@ class Replayer:
         params: ReplayParams,
         on_outcome: Callable[[int, ReplayOutcome], Awaitable[None]] | None = None,
     ) -> list[ReplayOutcome]:
-        """Replay each call (a stored result dict), in source order."""
         outcomes: list[ReplayOutcome | None] = [None] * len(calls)
 
         async def one(indexed: tuple[int, dict]) -> tuple[int, ReplayOutcome]:
@@ -149,7 +125,6 @@ class Replayer:
         params: ReplayParams,
         on_turn: OnTurn | None = None,
     ) -> ReplayOutcome:
-        """Replay one call and judge it; a failure becomes an `error` result."""
         name = f"Replay of {call.get('test_name') or 'call'}"
         options = params.options.model_copy(update={"audio_eval": False})
         try:

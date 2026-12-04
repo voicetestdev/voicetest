@@ -1,5 +1,3 @@
-"""Which nodes and edges of an agent graph results reached, and where findings sit on it."""
-
 from collections.abc import Iterable
 
 from pydantic import BaseModel
@@ -12,27 +10,17 @@ from voicetest.rsi.anchors import resolve
 
 
 class Visit(BaseModel):
-    """The nodes one result passed through, in order, and whether it was a test."""
-
     nodes_visited: list[str]
     is_test: bool
 
 
 class Placement(BaseModel):
-    """Where an anchor is drawn: on a node, on an edge, or nowhere."""
-
     node_id: str | None = None
     edge_id: str | None = None
     stale: bool = False
 
 
 def traversed_edges(graph: AgentGraph, nodes_visited: list[str]) -> list[str]:
-    """Edge IDs walked between consecutive visited nodes.
-
-    A step counts for a transition when exactly one of the source's transitions
-    leads to the next node, and for a go-back condition when the source is a
-    global node with exactly one go-back condition and no transition to that node.
-    Ambiguous steps and entries into global nodes count for no edge."""
     edges: list[str] = []
     for source_id, target_id in zip(nodes_visited, nodes_visited[1:], strict=False):
         source = graph.get_node(source_id)
@@ -51,7 +39,6 @@ def traversed_edges(graph: AgentGraph, nodes_visited: list[str]) -> list[str]:
 def visit_coverage(
     graph: AgentGraph, visits: Iterable[Visit]
 ) -> tuple[dict[str, ElementCoverage], dict[str, ElementCoverage]]:
-    """Count, per node and per edge, the results that reached it at least once."""
     nodes: dict[str, ElementCoverage] = {}
     edges: dict[str, ElementCoverage] = {}
     for visit in visits:
@@ -69,7 +56,6 @@ def visit_coverage(
 
 
 def place(anchor: Anchor, graph: AgentGraph) -> Placement:
-    """Where an anchor is drawn on the plot of graph, marked stale when it no longer resolves."""
     stale = resolve(anchor, graph).status == "stale"
     match anchor.kind:
         case AnchorKind.EDGE_CONDITION:

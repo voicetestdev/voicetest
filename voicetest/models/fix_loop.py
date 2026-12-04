@@ -1,5 +1,3 @@
-"""Fix loops: a finding's checked fix attempts, and the calls they were checked against."""
-
 from enum import StrEnum
 
 from pydantic import BaseModel
@@ -18,8 +16,6 @@ DEFAULT_MAX_ITERATIONS = 3
 
 
 class FixLoopStatus(StrEnum):
-    """Where a fix loop's job stands."""
-
     QUEUED = "queued"
     RUNNING = "running"
     CANCELLING = "cancelling"
@@ -32,8 +28,6 @@ ACTIVE_STATUSES = frozenset({FixLoopStatus.QUEUED, FixLoopStatus.RUNNING, FixLoo
 
 
 class LoopVerdict(StrEnum):
-    """A loop's overall verdict: its best attempt's, or not_reproduced."""
-
     FIXED = "fixed"
     REGRESSED = "regressed"
     IMPROVED = "improved"
@@ -42,8 +36,6 @@ class LoopVerdict(StrEnum):
 
 
 class StopReason(StrEnum):
-    """Why a loop stopped iterating."""
-
     FIXED = "fixed"
     NOT_REPRODUCED = "not_reproduced"
     MAX_ITERATIONS = "max_iterations"
@@ -52,11 +44,6 @@ class StopReason(StrEnum):
 
 
 class FixLoopParams(BaseModel):
-    """How a fix loop runs.
-
-    result_ids narrows the other calls checked to these results; the finding's
-    target calls are always checked."""
-
     max_iterations: int = Field(default=DEFAULT_MAX_ITERATIONS, ge=1, le=10)
     score_tolerance: float = Field(default=0.1, ge=0.0, le=1.0)
     max_calls: int = Field(default=50, ge=1)
@@ -66,8 +53,6 @@ class FixLoopParams(BaseModel):
 
 
 class EvaluationSet(BaseModel):
-    """The recorded calls a loop checks fixes against, and the ones it left out."""
-
     target_result_ids: list[str] = Field(default_factory=list)
     included_result_ids: list[str] = Field(default_factory=list)
     sampled_out_result_ids: list[str] = Field(default_factory=list)
@@ -76,8 +61,6 @@ class EvaluationSet(BaseModel):
 
 
 class CallOutcome(BaseModel):
-    """One call's comparison between its baseline replay and its patched replay."""
-
     source_result_id: str
     target: bool = False
     baseline_result_id: str | None = None
@@ -90,8 +73,6 @@ class CallOutcome(BaseModel):
 
 
 class FixAttemptRecord(BaseModel):
-    """One checked fix: its changes, candidate version, patched run and per-call outcomes."""
-
     id: str
     fix_loop_id: str
     finding_id: str | None = None
@@ -113,13 +94,10 @@ class FixAttemptRecord(BaseModel):
     created_at: str | None = None
 
     def metric_outcomes(self) -> list[MetricOutcome]:
-        """Every call's metric outcomes, in call order."""
         return [m for call in self.outcomes for m in call.metrics]
 
 
 class FixLoopRecord(BaseModel):
-    """A fix loop with its parameters, evaluation set, baseline run and attempts."""
-
     id: str
     agent_id: str
     finding_id: str
@@ -142,8 +120,6 @@ class FixLoopRecord(BaseModel):
 
 
 class FixLoopEstimate(BaseModel):
-    """What a fix loop would check, and roughly how many LLM calls it would make."""
-
     dry_run: bool = True
     evaluation_set: EvaluationSet
     calls: int
@@ -152,8 +128,6 @@ class FixLoopEstimate(BaseModel):
 
 
 class SavedAttempt(BaseModel):
-    """A fix attempt saved as the agent's new current version."""
-
     attempt: FixAttemptRecord
     version: dict
     rebased: bool

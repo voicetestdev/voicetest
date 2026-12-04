@@ -1,8 +1,3 @@
-"""Background fix-loop runner: drives a queued `FixLoopJob` through `FixLoop`.
-
-Scheduled by the REST endpoint on FastAPI BackgroundTasks, and run in the foreground
-by `voicetest fix-loop`. Not a *Service: like RunRunner it owns a job, not a surface."""
-
 import asyncio
 import logging
 
@@ -32,8 +27,6 @@ CANCELLED_ERROR = "Fix loop cancelled"
 
 
 class FixLoopRunner:
-    """Runs one fix loop job to its end, recording errors and cancellation on the loop."""
-
     def __init__(
         self,
         loop_repo: FixLoopRepository,
@@ -61,7 +54,6 @@ class FixLoopRunner:
         self._guidelines = guideline_service
 
     async def execute(self, job: FixLoopJob) -> LoopOutcome | None:
-        """Run the job. Returns the loop's outcome, or None when it failed."""
         if not self._coordinator.is_fix_loop_active(job.loop_id):
             self._coordinator.start_fix_loop(job.loop_id)
         loop = self._loops.get(job.loop_id)

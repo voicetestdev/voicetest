@@ -55,7 +55,6 @@ class TransitionCondition(BaseModel):
     logical_operator: Literal["and", "or"] = "and"
 
     def equations_text(self) -> str:
-        """Render the equation clauses joined by the condition's logical operator."""
         clauses = []
         for eq in self.equations:
             if eq.operator in ("exists", "not_exist"):
@@ -153,10 +152,6 @@ class AgentNode(BaseModel):
 
 
 def assign_transition_ids(node: AgentNode) -> None:
-    """Give each of the node's transitions without an ID a deterministic one.
-
-    The ID is `{node}__{target}__{k}`, where k is the edge's ordinal among the
-    node's edges to that target, bumped past any ID already in use."""
     used = {t.id for t in node.transitions if t.id}
     ordinals: dict[str, int] = {}
     for transition in node.transitions:
@@ -210,7 +205,6 @@ class AgentGraph(BaseModel):
         return self
 
     def find_transition(self, edge_id: str) -> tuple[AgentNode, Transition] | None:
-        """Return the node and transition with this edge ID, or None."""
         for node in self.nodes.values():
             for transition in node.transitions:
                 if transition.id == edge_id:

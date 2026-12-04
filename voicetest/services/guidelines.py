@@ -1,8 +1,3 @@
-"""Guideline service: guidelines learned from closed findings, and the improvement skill.
-
-Guidelines and the skill are only for improving the agent (diagnosis and fix
-prompts, and outside agents doing the same work). They are never given to the agent."""
-
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -99,15 +94,11 @@ _DECISIONS = {
 
 @dataclass
 class GuidelineSelection:
-    """The guidelines matching a diagnosis or fix: active ones are given to the prompt,
-    proposed ones are only logged as shadow uses."""
-
     used: list[GuidelineRecord] = field(default_factory=list)
     shadow: list[GuidelineRecord] = field(default_factory=list)
 
     @property
     def text(self) -> str | None:
-        """The used guidelines as prompt text, or None when there are none."""
         return format_guidelines(self.used) if self.used else None
 
 
@@ -155,9 +146,6 @@ def _outcomes(uses: list[dict]) -> OutcomeStats:
 
 
 class GuidelineService:
-    """Proposes guidelines when findings close, selects them for prompts, and renders
-    each agent's improvement skill from the active ones."""
-
     def __init__(
         self,
         guideline_repo: GuidelineRepository,
@@ -183,17 +171,11 @@ class GuidelineService:
     def list_for_agent(
         self, agent_id: str, statuses: list[str] | None = None
     ) -> list[GuidelineRecord]:
-        """An agent's guidelines, oldest first, with evidence and outcome stats."""
         return self._with_stats(self._guidelines.list_for_agent(agent_id, statuses))
 
     async def propose_for_findings(
         self, finding_ids: list[str], judge_model: str | None = None
     ) -> list[GuidelineRecord]:
-        """Propose guidelines from closed findings; open ones propose nothing.
-
-        A finding adds evidence to a live guideline of the same kind and scope instead
-        of proposing a second one, and never adds evidence twice. Proposals stay
-        `proposed` until a person accepts them."""
         proposed: list[GuidelineRecord] = []
         for finding_id in finding_ids:
             proposed.extend(await self._propose(finding_id, judge_model))
@@ -202,9 +184,6 @@ class GuidelineService:
     def decide(
         self, guideline_ids: list[str], decision: str, agent_id: str | None = None
     ) -> list[GuidelineRecord]:
-        """Accept or reject proposed guidelines, or retire proposed or active ones.
-
-        Every guideline must exist, and belong to agent_id when given."""
         target, sources = _DECISIONS[GuidelineDecision(decision)]
         rows = self._require(guideline_ids, agent_id)
         for row in rows:
@@ -224,7 +203,6 @@ class GuidelineService:
         action: str | None = None,
         metric_wording: str | None = None,
     ) -> GuidelineRecord:
-        """Change a proposed or active guideline's wording."""
         (row,) = self._require([guideline_id], None)
         if row["status"] == GuidelineStatus.RETIRED.value:
             raise InvalidTransitionError(f"Guideline {guideline_id} is retired")
@@ -243,8 +221,6 @@ class GuidelineService:
         return self._with_stats([updated])[0]
 
     def withdraw_for_findings(self, finding_ids: list[str]) -> list[GuidelineRecord]:
-        """Withdraw the evidence these reopened findings gave, retiring guidelines left
-        with none. Returns the guidelines retired."""
         affected = self._guidelines.withdraw_evidence(finding_ids)
         if not affected:
             return []
@@ -266,7 +242,6 @@ class GuidelineService:
         node_ids: Iterable[str] = (),
         anchors: Iterable[Anchor] = (),
     ) -> GuidelineSelection:
-        """The proposed and active guidelines whose scope matches, by scope only."""
         keys, nodes, places = list(metric_keys), list(node_ids), list(anchors)
         selection = GuidelineSelection()
         for row in self._guidelines.list_for_agent(agent_id, _LIVE):
@@ -286,7 +261,6 @@ class GuidelineService:
         finding_id: str | None = None,
         fix_attempt_id: str | None = None,
     ) -> None:
-        """Log which guidelines a diagnosis or attempt used, and which only matched."""
         if selection is None:
             return
         uses = [
@@ -305,24 +279,20 @@ class GuidelineService:
         self._guidelines.add_uses(uses)
 
     def current_revision(self, agent_id: str, graph: AgentGraph | None = None) -> dict:
-        """The skill revision matching the agent's current state, recorded if new."""
         agent = self._require_agent(agent_id)
         latest = self._skills.latest(agent_id)
         return self._revise(agent, graph, latest["notes"] if latest else "", latest)
 
     def get_skill(self, agent_id: str) -> SkillRecord:
-        """The agent's rendered improvement skill and its current revision."""
         agent = self._require_agent(agent_id)
         revision = self.current_revision(agent_id)
         return self._skill_record(agent, revision)
 
     def export_skill(self, agent_id: str) -> tuple[str, bytes]:
-        """The skill as a zip of one directory named after the skill; returns (name, zip)."""
         skill = self.get_skill(agent_id)
         return skill.name, skill_zip(skill.name, skill.files)
 
     def set_notes(self, agent_id: str, notes: str) -> SkillRecord:
-        """Replace the skill's notes written by people; a change makes a new revision."""
         agent = self._require_agent(agent_id)
         revision = self._revise(agent, None, notes, self._skills.latest(agent_id))
         return self._skill_record(agent, revision)

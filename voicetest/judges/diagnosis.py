@@ -208,8 +208,6 @@ class ProposeGuidelineSignature(dspy.Signature):
 
 
 class DiagnosisJudge:
-    """Diagnose test failures and suggest prompt and edge condition fixes."""
-
     def __init__(self, model: str):
         self.model = model
 
@@ -228,11 +226,6 @@ class DiagnosisJudge:
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
     ) -> Diagnosis:
-        """Diagnose where and why a test failed.
-
-        dynamic_variables are the call's runtime variable values, shown to the judge
-        so it can attribute a failure to them; guidelines are the agent's matching
-        improvement guidelines."""
         if self._mock_mode and self._mock_diagnosis:
             return self._mock_diagnosis
 
@@ -299,7 +292,6 @@ class DiagnosisJudge:
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
     ) -> FixSuggestion:
-        """Revise a fix given every previous attempt, each applied to the same base graph."""
         if self._mock_mode and self._mock_fix:
             return self._mock_fix
 
@@ -328,9 +320,6 @@ class DiagnosisJudge:
         open_findings: list[GroupedFinding],
         on_error: OnErrorCallback | None = None,
     ) -> list[FailureGroup]:
-        """Partition failures at one place by root cause and match each part to an open finding.
-
-        Failures the model leaves out or names twice end up in a group of their own."""
         result = await call_llm(
             self.model,
             GroupFailuresSignature,
@@ -360,7 +349,6 @@ class DiagnosisJudge:
         attempts: str,
         on_error: OnErrorCallback | None = None,
     ) -> ProposedGuideline:
-        """Write a guideline's cue, action and, for judge_caution, clearer metric wording."""
         result = await call_llm(
             self.model,
             ProposeGuidelineSignature,
@@ -379,7 +367,6 @@ class DiagnosisJudge:
         )
 
     def _format_transcript_with_nodes(self, transcript: list[Message]) -> str:
-        """Format transcript lines as `turn_index [node_id] ROLE: content`."""
         lines = []
         for index, msg in enumerate(transcript):
             node_id = msg.metadata.get("node_id")
@@ -388,7 +375,6 @@ class DiagnosisJudge:
         return "\n".join(lines)
 
     def _format_fault_locations(self, diagnosis: Diagnosis, graph: AgentGraph) -> str:
-        """Format fault locations by anchor label, with their text and explanation."""
         lines = []
         for loc in diagnosis.fault_locations:
             lines.append(f"  - [{_location_label(loc, graph)}] {loc.explanation}")
@@ -397,7 +383,6 @@ class DiagnosisJudge:
         return "\n".join(lines)
 
     def _format_attempts(self, attempts: list[FixAttemptResult], graph: AgentGraph) -> str:
-        """Format previous attempts: applied and skipped changes, and metric outcomes."""
         blocks = []
         for attempt in attempts:
             verdict = f" (verdict: {attempt.verdict.value})" if attempt.verdict else ""
@@ -454,11 +439,9 @@ class DiagnosisJudge:
     def _parse_fault_locations(
         self, raw: str, graph: AgentGraph | None = None
     ) -> list[FaultLocation]:
-        """Parse fault locations from LLM JSON output, resolving anchor labels."""
         return _parse_items(raw, FaultLocation, "fault locations", graph)
 
     def _parse_changes(self, raw: str, graph: AgentGraph | None = None) -> list[PromptChange]:
-        """Parse prompt changes from LLM JSON output, resolving anchor labels."""
         return _parse_items(raw, PromptChange, "changes", graph)
 
 
@@ -532,7 +515,6 @@ def _format_outcome(outcome: MetricOutcome) -> str:
 
 
 def _parse_evidence(raw: str) -> list[EvidenceQuote]:
-    """Parse transcript evidence quotes, keeping unparseable output as one quote."""
     try:
         data = _load_list(raw)
     except (ValueError, SyntaxError):
@@ -550,7 +532,6 @@ def _parse_evidence(raw: str) -> list[EvidenceQuote]:
 
 
 def _with_anchor(item: object, graph: AgentGraph | None) -> object:
-    """Replace an item's anchor label with the anchor it names."""
     if graph is None or not isinstance(item, dict) or not isinstance(item.get("anchor"), str):
         return item
     fields = dict(item)

@@ -150,11 +150,6 @@ def _parse_arguments(arguments: Any) -> dict[str, Any]:
 
 
 class _Transcript:
-    """Builds voicetest messages from a call's `transcript_with_tool_calls` entries.
-
-    Node transitions set the node of the messages that follow them; tool calls and
-    their results become one tool message per call, paired by tool_call_id."""
-
     def __init__(self, start_timestamp: Any):
         self.messages: list[Message] = []
         self.nodes_visited: list[str] = []

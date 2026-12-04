@@ -236,10 +236,4 @@ class _PlotBuilder:
 
 
 def build_plot(graph: AgentGraph) -> GraphPlot:
-    """Mermaid text for the UI plot, with generated node and edge IDs mapped to the graph.
-
-    Nodes and edges get safe mermaid IDs (`n0`, `e0`, ...) and a class per node
-    type and edge kind. Each global node gets a dashed edge from a global-entry
-    marker and, per go-back condition, a dashed edge to a back marker, since the
-    node it returns to is whichever node the call left."""
     return _PlotBuilder(graph).build()

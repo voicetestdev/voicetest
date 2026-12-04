@@ -1,5 +1,3 @@
-"""Tests for voicetest.rsi.compare."""
-
 from voicetest.models.diagnosis import AttemptVerdict
 from voicetest.models.diagnosis import MetricOutcome
 from voicetest.models.diagnosis import MetricOutcomeKind

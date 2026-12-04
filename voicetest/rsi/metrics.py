@@ -1,5 +1,3 @@
-"""Metric identity: each metric result's kind, stable key and the criterion to re-judge it."""
-
 from enum import StrEnum
 import hashlib
 import json
@@ -10,8 +8,6 @@ from voicetest.models.results import MetricResult
 
 
 class MetricKind(StrEnum):
-    """Where a metric comes from."""
-
     LLM = "llm"
     GLOBAL = "global"
     RULE = "rule"
@@ -22,29 +18,24 @@ RULE_PREFIXES = ("includes: ", "excludes: ", "pattern: ")
 
 
 def llm_key(criterion: str) -> str:
-    """Stable key of an LLM test metric: a hash of its criterion."""
     return "llm:" + hashlib.sha256(criterion.encode()).hexdigest()[:16]
 
 
 def global_key(name: str) -> str:
-    """Stable key of an agent's global metric."""
     return f"global:{name}"
 
 
 def global_display_name(name: str) -> str:
-    """The metric name a global metric's results are reported under."""
     return f"[{name}]"
 
 
 def tag_llm(result: MetricResult, criterion: str) -> MetricResult:
-    """Mark a result as an LLM test metric judged on criterion."""
     return result.model_copy(
         update={"kind": MetricKind.LLM.value, "key": llm_key(criterion), "criterion": criterion}
     )
 
 
 def tag_global(result: MetricResult, metric: GlobalMetric) -> MetricResult:
-    """Mark a result as the agent's global metric."""
     return result.model_copy(
         update={
             "metric": global_display_name(metric.name),
@@ -56,19 +47,16 @@ def tag_global(result: MetricResult, metric: GlobalMetric) -> MetricResult:
 
 
 def tag_rule(result: MetricResult) -> MetricResult:
-    """Mark a result as a deterministic rule, keyed by its rule text."""
     return result.model_copy(update={"kind": MetricKind.RULE.value, "key": result.metric})
 
 
 def tag_external(result: MetricResult, name: str, criterion: str | None) -> MetricResult:
-    """Mark a result as judged outside a test run, keyed by its given name."""
     return result.model_copy(
         update={"kind": MetricKind.EXTERNAL.value, "key": name, "criterion": criterion}
     )
 
 
 def with_identity(result: MetricResult) -> MetricResult:
-    """Fill a result's kind, key and criterion, inferring them from its name when absent."""
     if result.kind and result.key:
         return result
     kind = MetricKind(result.kind) if result.kind else _infer_kind(result.metric)
@@ -105,9 +93,6 @@ def _infer_kind(metric: str) -> MetricKind:
 
 
 def rejudge_criterion(result: MetricResult, snapshot: MetricsConfig | None = None) -> str | None:
-    """The criterion a result can be re-judged with, or None if it can't be re-judged.
-
-    A global metric's criterion is taken from the metrics snapshot when one is given."""
     identified = with_identity(result)
     match MetricKind(identified.kind):
         case MetricKind.LLM:
@@ -125,18 +110,15 @@ def rejudge_criterion(result: MetricResult, snapshot: MetricsConfig | None = Non
 
 
 def is_rejudgeable(result: MetricResult, snapshot: MetricsConfig | None = None) -> bool:
-    """Whether a result can be judged again on a new transcript."""
     return bool(rejudge_criterion(result, snapshot))
 
 
 def metrics_config_hash(config: MetricsConfig) -> str:
-    """Stable hash of an agent's metrics configuration, recorded on each run."""
     canonical = json.dumps(config.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def dynamic_variables_hash(values: dict | None) -> str | None:
-    """Stable hash of a result's dynamic variable values, or None when it has none."""
     if not values:
         return None
     canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), default=str)
@@ -144,10 +126,6 @@ def dynamic_variables_hash(values: dict | None) -> str | None:
 
 
 def external_metric(data: dict) -> MetricResult:
-    """Build an externally judged metric result from raw input.
-
-    Needs `metric`, and `passed` or a `score` with a `threshold`. The key defaults to
-    the metric name and the criterion to the metric text."""
     if not isinstance(data, dict) or not data.get("metric"):
         raise ValueError("Each metric needs a 'metric' name")
     passed = data.get("passed")
@@ -179,12 +157,10 @@ def external_metric(data: dict) -> MetricResult:
 
 
 def judged_status(metrics: list[MetricResult]) -> str:
-    """`pass` when every metric passed, else `fail`."""
     return "pass" if all(m.passed for m in metrics) else "fail"
 
 
 def external_metrics_by_call(data: dict) -> dict[str, list[MetricResult]]:
-    """Parse `{call_id: [metric, ...]}` into externally judged metric results."""
     if not isinstance(data, dict):
         raise ValueError("Metrics must be an object keyed by call ID")
     parsed = {}

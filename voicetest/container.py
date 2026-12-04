@@ -36,6 +36,7 @@ from voicetest.platforms.vapi import VapiPlatformClient
 from voicetest.services.settings import SettingsService
 from voicetest.storage.engine import create_db_engine
 from voicetest.storage.engine import get_session_factory
+from voicetest.storage.engine import is_duckdb_url
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import AgentVersionRepository
 from voicetest.storage.repositories import CallRepository
@@ -89,13 +90,6 @@ def _create_platform_registry() -> PlatformRegistry:
     return registry
 
 
-def _is_postgres_url(url: str | None) -> bool:
-    """Check if the given URL is a PostgreSQL connection string."""
-    if not url:
-        return False
-    return url.startswith("postgresql://") or url.startswith("postgres://")
-
-
 def create_container() -> punq.Container:
     """Create and configure the DI container."""
     container = punq.Container()
@@ -122,7 +116,7 @@ def create_container() -> punq.Container:
     #   multiple concurrent transient sessions deadlock waiting for the pool's
     #   single connection. Thread-safety of the singleton Session is enforced
     #   by the lock-wrapping in voicetest/storage/duckdb.py.
-    session_scope = None if _is_postgres_url(db_url) else punq.Scope.singleton
+    session_scope = punq.Scope.singleton if is_duckdb_url(db_url) else punq.Scope.transient
     container.register(
         Session,
         factory=lambda: container.resolve(sessionmaker)(),

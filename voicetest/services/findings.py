@@ -1,5 +1,3 @@
-"""Finding service: diagnose failures into stored findings with anchors and evidence."""
-
 from dataclasses import dataclass
 import logging
 
@@ -62,8 +60,6 @@ _ANCHOR_FIELDS = tuple(Anchor.model_fields)
 
 
 class DiagnoseOutcome(BaseModel):
-    """A stored finding, with the diagnosis and suggested fix it came from."""
-
     finding: dict
     diagnosis: Diagnosis
     fix: FixSuggestion
@@ -73,7 +69,6 @@ class DiagnoseOutcome(BaseModel):
 
 
 def finding_anchors(finding: dict) -> list[Anchor]:
-    """The anchors of a stored finding, as Anchor models."""
     return [
         Anchor.model_validate({field: anchor.get(field) for field in _ANCHOR_FIELDS})
         for anchor in finding.get("anchors", [])
@@ -81,7 +76,6 @@ def finding_anchors(finding: dict) -> list[Anchor]:
 
 
 def failed_metrics(metrics: list[MetricResult]) -> list[MetricResult]:
-    """The failed metrics, with their kind and key filled in."""
     return [with_identity(m) for m in metrics if not m.passed]
 
 
@@ -127,7 +121,6 @@ def _evidence_rows(result: dict, failed: list[MetricResult], quotes: list[dict])
 
 
 def _place(anchors: list[Anchor]) -> tuple[str, str]:
-    """Where a failure is grouped: the first anchored node, else the first anchor's kind."""
     for anchor in anchors:
         if anchor.node_id:
             return "node", anchor.node_id
@@ -135,8 +128,6 @@ def _place(anchors: list[Anchor]) -> tuple[str, str]:
 
 
 class FindingService:
-    """Stores diagnoses as findings and moves them through their statuses."""
-
     def __init__(
         self,
         finding_repo: FindingRepository,
@@ -169,11 +160,6 @@ class FindingService:
         dynamic_variables: dict | None = None,
         judge_model: str | None = None,
     ) -> DiagnoseOutcome:
-        """Diagnose a stored result, or an inline transcript with its judged metrics.
-
-        An inline transcript is first stored as an imported result in a new import
-        run. Only failed metrics are diagnosed; NothingToDiagnoseError when there
-        are none. The diagnosis is stored as an open finding."""
         if result_id is not None:
             result = self._require_result(agent_id, result_id)
         else:
@@ -250,12 +236,6 @@ class FindingService:
         dynamic_variables: DynamicVariableContext | None = None,
         skill_revision_id: str | None = None,
     ) -> dict:
-        """Store a diagnosis of one result as an open finding.
-
-        Fault locations become anchors completed against graph; incomplete anchors
-        and anchors to things graph lacks are dropped. Evidence quotes are kept only
-        where they appear in their turn of the result's transcript; one evidence row
-        is stored per failed metric."""
         return self._findings.create(
             agent_id,
             status=FindingStatus.OPEN.value,
@@ -273,15 +253,6 @@ class FindingService:
     async def diagnose_run(
         self, run_id: str, *, judge_model: str | None = None, max_calls: int | None = None
     ) -> RunDiagnosis:
-        """Diagnose every failing result of a run into findings, without suggesting fixes.
-
-        At most max_calls (default `[diagnosis] max_calls`) failing results are
-        diagnosed, with bounded concurrency. Failures are grouped by the node they
-        point at (else the anchor kind); one judge call per group partitions its
-        failures by root cause and matches each part against the agent's open
-        findings at that place. A matched part is merged into that finding as
-        evidence rows; any other part becomes a new open finding. Fixes are suggested
-        when a fix loop starts."""
         run = self._runs.get_with_results(run_id)
         if run is None:
             raise NotFoundError(f"Run not found: {run_id}")
@@ -334,9 +305,6 @@ class FindingService:
     def split(
         self, finding_id: str, evidence_ids: list[str], root_cause: str | None = None
     ) -> FindingSplit:
-        """Move some of a finding's evidence rows to a new open finding with the same anchors.
-
-        At least one evidence row must stay behind."""
         (finding,) = self._require_findings([finding_id], None)
         own = {e["id"] for e in finding["evidence"]}
         unknown = [i for i in evidence_ids if i not in own]
@@ -348,7 +316,6 @@ class FindingService:
         return FindingSplit(source=self.get(finding_id), finding=self.get(created["id"]))
 
     def get(self, finding_id: str, version_id: str | None = None) -> dict:
-        """Get a finding, its anchors resolved against version_id or the current version."""
         finding = self._findings.get(finding_id)
         if finding is None:
             raise NotFoundError(f"Finding not found: {finding_id}")
@@ -365,7 +332,6 @@ class FindingService:
         source_kind: str | None = None,
         anchor_kind: str | None = None,
     ) -> list[dict]:
-        """List an agent's findings, newest first, anchors resolved against its current version."""
         findings = self._findings.list_for_agent(
             agent_id,
             statuses=statuses,
@@ -380,10 +346,6 @@ class FindingService:
         return [self._with_resolutions(f, version, graph) for f in findings]
 
     def plot_coverage(self, agent_id: str, version_id: str | None = None) -> AgentCoverage:
-        """Node and edge visits from an agent version's runs, with open findings placed on them.
-
-        version_id defaults to the current version. Open findings are those open
-        or with a fix proposed; anchors that no longer resolve count as stale."""
         try:
             version, graph = self._versions.graph_at(agent_id, version_id)
         except ValueError as e:
@@ -442,10 +404,6 @@ class FindingService:
     def set_status(
         self, finding_ids: list[str], status: str, agent_id: str | None = None
     ) -> list[dict]:
-        """Set findings' status as a person: reopen, false_positive or wont_fix.
-
-        Every finding must exist, and belong to agent_id when given. Reopening
-        clears the version recorded as having fixed it."""
         target = None
         for finding in self._require_findings(finding_ids, agent_id):
             target = check_transition(finding["status"], status, "person")
@@ -456,8 +414,6 @@ class FindingService:
         return self._findings.set_status(finding_ids, target.value)
 
     def advance(self, finding_id: str, status: str, fixed_by_version_id: str | None = None) -> dict:
-        """Move a finding as the fix loop: fix_proposed, fixed (with its version) or
-        not_reproduced. Raises InvalidTransitionError from a person's decision or a fix."""
         (finding,) = self._require_findings([finding_id], None)
         target = check_transition(finding["status"], status, "system")
         if target == FindingStatus.FIXED:

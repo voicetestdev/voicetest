@@ -1,5 +1,3 @@
-"""Fix loop service: start, inspect, cancel and save server-side fix loops for findings."""
-
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC
@@ -70,7 +68,6 @@ _STARTABLE = [FixLoopStatus.QUEUED.value, FixLoopStatus.RUNNING.value]
 
 
 def loop_params(settings_service: SettingsService, **overrides: Any) -> FixLoopParams:
-    """Fix loop parameters, with score tolerance and max calls defaulting to settings."""
     diagnosis = settings_service.get_settings().diagnosis
     values = {
         "score_tolerance": diagnosis.score_tolerance,
@@ -82,8 +79,6 @@ def loop_params(settings_service: SettingsService, **overrides: Any) -> FixLoopP
 
 @dataclass
 class FixLoopJob:
-    """A queued fix loop and everything its runner needs."""
-
     loop_id: str
     agent_id: str
     finding_id: str
@@ -141,12 +136,6 @@ def _attempt_record(row: dict) -> FixAttemptRecord:
 
 
 class DbFixStore:
-    """Records a fix loop in the database: loop row, attempts, versions and replay runs.
-
-    Replay runs are registered with the RunCoordinator while they fill, so opening
-    one mid-flight doesn't mark it orphaned. Progress is published on the agent's
-    runs feed as `fix_loop_updated` events."""
-
     def __init__(
         self,
         loop: dict,
@@ -177,7 +166,6 @@ class DbFixStore:
         self._on_new_attempt = on_new_attempt
 
     def publish(self) -> None:
-        """Tell the agent's runs feed that this loop changed."""
         self._feed.publish(
             self._agent_id,
             {
@@ -284,8 +272,6 @@ class DbFixStore:
 
 
 class FixLoopService:
-    """Starts fix loops for findings and reports on them; FixLoopRunner runs them."""
-
     def __init__(
         self,
         loop_repo: FixLoopRepository,
@@ -323,12 +309,6 @@ class FixLoopService:
         judge_model: str | None = None,
         dry_run: bool = False,
     ) -> "FixLoopJob | FixLoopEstimate":
-        """Queue a fix loop for a stored finding, or for a diagnose request (R2).
-
-        A diagnose request (`result_id`, or `transcript` with `metric_results`) is
-        diagnosed into a finding first. Raises NotRejudgeableError when a target metric
-        can't be judged again. With dry_run, nothing is stored or run: returns the
-        evaluation set and an estimate of LLM calls."""
         if (finding_id is None) == (diagnose is None):
             raise ValueError("Give either finding_id or a diagnose request")
         params = params or loop_params(self._settings)
@@ -423,7 +403,6 @@ class FixLoopService:
         )
 
     def get(self, loop_id: str) -> FixLoopRecord:
-        """Get a loop with its finding and attempts; a stale in-flight loop becomes `error`."""
         row = self._loops.get(loop_id)
         if row is None:
             raise NotFoundError(f"Fix loop not found: {loop_id}")
@@ -437,16 +416,12 @@ class FixLoopService:
     def list_for_agent(
         self, agent_id: str, statuses: list[str] | None = None
     ) -> list[FixLoopRecord]:
-        """List an agent's loops, newest first, without attempts, optionally by status."""
         rows = [self._detect_orphan(r) for r in self._loops.list_for_agent(agent_id)]
         if statuses:
             rows = [r for r in rows if r["status"] in statuses]
         return [_loop_record(r) for r in rows]
 
     def cancel(self, loop_id: str) -> FixLoopRecord:
-        """Ask a queued or running loop to stop; stored as `cancelling` so every process sees it.
-
-        A loop that already finished is returned unchanged."""
         row = self._loops.get(loop_id)
         if row is None:
             raise NotFoundError(f"Fix loop not found: {loop_id}")
@@ -459,11 +434,6 @@ class FixLoopService:
         return self.get(loop_id)
 
     def save_attempt(self, attempt_id: str, created_by: str | None = None) -> SavedAttempt:
-        """Save an attempt's applied changes as the agent's new current version.
-
-        When the agent moved on from the attempt's base version, the changes are
-        re-applied to the current version and the attempt is marked as needing a
-        recheck; raises PromoteRefusedError with the changes that no longer apply."""
         row = self._attempts.get(attempt_id)
         if row is None:
             raise NotFoundError(f"Fix attempt not found: {attempt_id}")
@@ -633,7 +603,6 @@ class FixLoopService:
 
 
 def _finding_diagnosis(finding: dict) -> Diagnosis:
-    """Rebuild a diagnosis from a stored finding: its root cause, anchors and quotes."""
     locations = [
         FaultLocation(
             anchor=anchor,

@@ -94,7 +94,6 @@ class RunRunner:
             self._coordinator.end(job.run_id)
 
     async def _fail_run(self, job: RunJob, message: str) -> None:
-        """Mark every result of a run that can't start as errored, then complete and end it."""
         try:
             for result_id in job.result_ids.values():
                 self._runs.mark_result_error(result_id, message)

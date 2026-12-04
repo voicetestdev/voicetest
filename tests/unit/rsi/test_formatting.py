@@ -1,5 +1,3 @@
-"""Tests for voicetest.rsi.formatting."""
-
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import EquationClause

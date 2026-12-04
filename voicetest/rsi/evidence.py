@@ -1,5 +1,3 @@
-"""Verifying evidence quotes against the transcript turns they cite."""
-
 import re
 
 from pydantic import BaseModel
@@ -36,14 +34,11 @@ _PREFIXES = (
 
 
 class VerifiedEvidence(BaseModel):
-    """Quotes found in their turns, and those that were not."""
-
     verified: list[EvidenceQuote]
     dropped: list[EvidenceQuote]
 
 
 def normalise(text: str) -> str:
-    """Text with quote characters unified and whitespace collapsed."""
     return _WHITESPACE.sub(" ", text.translate(_QUOTE_CHARS)).strip()
 
 
@@ -55,7 +50,6 @@ def _strip_outer_quotes(text: str) -> str:
 
 
 def strip_prefixes(quote: str) -> str:
-    """A quote without leading turn numbers, node labels, roles or outer quotes."""
     text = _strip_outer_quotes(normalise(quote))
     changed = True
     while changed:
@@ -69,7 +63,6 @@ def strip_prefixes(quote: str) -> str:
 
 
 def split_quote(quote: str) -> list[str]:
-    """The parts of a quote that an ellipsis separates, without empty parts."""
     return [part.strip() for part in _ELLIPSIS.split(quote) if part.strip()]
 
 
@@ -89,10 +82,6 @@ def _find(transcript: list[Message], fragment: str, turn_index: int | None) -> E
 
 
 def verify_quote(transcript: list[Message], quote: EvidenceQuote) -> VerifiedEvidence:
-    """Verify each ellipsis-separated part of a quote against its turn.
-
-    A quote without a turn index is looked for in every turn and takes the first
-    turn that contains it."""
     verified: list[EvidenceQuote] = []
     dropped: list[EvidenceQuote] = []
     for fragment in split_quote(_strip_outer_quotes(normalise(quote.quote))):
@@ -105,7 +94,6 @@ def verify_quote(transcript: list[Message], quote: EvidenceQuote) -> VerifiedEvi
 
 
 def verify_evidence(transcript: list[Message], quotes: list[EvidenceQuote]) -> VerifiedEvidence:
-    """Verify every quote, keeping the parts found verbatim in their turns."""
     verified: list[EvidenceQuote] = []
     dropped: list[EvidenceQuote] = []
     for quote in quotes:

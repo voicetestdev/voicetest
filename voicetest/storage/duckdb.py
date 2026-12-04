@@ -49,7 +49,6 @@ _LOCKED_METHODS = (
 
 
 def wrap_session(session: Session) -> Session:
-    """Patch a Session's mutating methods so they serialize on SESSION_LOCK."""
     for name in _LOCKED_METHODS:
         original = getattr(session, name, None)
         if original is None:

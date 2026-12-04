@@ -72,7 +72,6 @@ def _serialize_datetime(dt: datetime | None) -> str | None:
 
 
 def backfill_node_types(graph_data: dict) -> int:
-    """Infer `node_type` in place on raw graph JSON nodes missing it; return how many."""
     touched = 0
     for node in (graph_data.get("nodes") or {}).values():
         if "node_type" in node:
@@ -294,7 +293,6 @@ class AgentRepository:
         return agent.graph_json if agent else None
 
     def list_stored_graphs(self) -> list[tuple[str, str]]:
-        """Return `(agent_id, graph_json)` for every agent whose graph lives in the database."""
         rows = (
             self.session.query(Agent.id, Agent.graph_json)
             .filter(Agent.graph_json.isnot(None), Agent.source_path.is_(None))
@@ -372,8 +370,6 @@ def _agent_write_lock(session: Session, agent_id: str) -> Generator[None, None, 
 
 
 class AgentVersionRepository:
-    """Stores agent versions and moves each agent's current version."""
-
     def __init__(self, session: Session):
         self.session = session
 
@@ -382,22 +378,12 @@ class AgentVersionRepository:
         return self.session.get_bind().dialect.name == "postgresql"
 
     def locked(self, agent_id: str) -> contextlib.AbstractContextManager:
-        """Serialise version writes for one agent.
-
-        Postgres locks the agent row for one transaction covering the whole block:
-        versions inserted inside it are flushed, and committed together when it
-        exits. DuckDB has one shared connection, so the whole read-modify-write
-        also holds the session lock."""
         return _agent_write_lock(self.session, agent_id)
 
     def read_lock(self, agent_id: str) -> contextlib.AbstractContextManager:
-        """Hold the DuckDB lock across a multi-query read; Postgres reads need none."""
         return contextlib.nullcontext() if self._is_postgres else self.locked(agent_id)
 
     def list_for_agent(self, agent_id: str) -> list[dict]:
-        """List an agent's versions, newest first, without their graphs or file bytes.
-
-        Each carries the finding its fix attempt was for, if any."""
         rows = (
             self.session.query(*_VERSION_COLUMNS, FixAttempt.finding_id)
             .outerjoin(FixAttempt, FixAttempt.id == AgentVersion.fix_attempt_id)
@@ -408,19 +394,16 @@ class AgentVersionRepository:
         return [{**self._row_to_dict(row), "finding_id": row.finding_id} for row in rows]
 
     def get(self, version_id: str) -> dict | None:
-        """Get a version's metadata, without its graph or file bytes."""
         row = self.session.query(*_VERSION_COLUMNS).filter(AgentVersion.id == version_id).first()
         return self._row_to_dict(row) if row else None
 
     def get_current(self, agent_id: str) -> dict | None:
-        """Get the metadata of an agent's current version, or None."""
         current_id = (
             self.session.query(Agent.current_version_id).filter(Agent.id == agent_id).scalar()
         )
         return self.get(current_id) if current_id else None
 
     def find_by_content_hash(self, agent_id: str, content_hash: str) -> dict | None:
-        """Find the agent's newest version with this content hash, if any."""
         row = (
             self.session.query(*_VERSION_COLUMNS)
             .filter(AgentVersion.agent_id == agent_id, AgentVersion.content_hash == content_hash)
@@ -430,14 +413,12 @@ class AgentVersionRepository:
         return self._row_to_dict(row) if row else None
 
     def get_graph_json(self, version_id: str) -> str | None:
-        """Return a version's graph as a JSON string."""
         blob = (
             self.session.query(AgentVersion.graph_z).filter(AgentVersion.id == version_id).scalar()
         )
         return zlib.decompress(blob).decode() if blob is not None else None
 
     def get_source(self, version_id: str) -> bytes | None:
-        """Return the linked-file bytes recorded with a version, or None."""
         blob = (
             self.session.query(AgentVersion.source_z).filter(AgentVersion.id == version_id).scalar()
         )
@@ -458,7 +439,6 @@ class AgentVersionRepository:
         fix_attempt_id: str | None = None,
         make_current: bool = True,
     ) -> dict:
-        """Insert a version and, when make_current, point the agent at it, in one commit."""
         number = (
             self.session.query(func.max(AgentVersion.number))
             .filter(AgentVersion.agent_id == agent_id)
@@ -1091,14 +1071,10 @@ class RunRepository:
         self.session.commit()
 
     def get_result(self, result_id: str) -> dict | None:
-        """Get one result as a dict, or None."""
         db_result = self.session.get(Result, result_id)
         return self._result_to_dict(db_result) if db_result else None
 
     def list_node_visits(self, agent_id: str, agent_version_id: str) -> tuple[int, list[dict]]:
-        """The run count and each result's visited nodes across an agent version's runs.
-
-        Fix-loop runs are left out: they replay calls already counted."""
         rows = (
             self.session.query(Result.run_id, Result.nodes_visited, Result.test_case_id)
             .join(Run, Run.id == Result.run_id)
@@ -1119,12 +1095,10 @@ class RunRepository:
         return len({row.run_id for row in rows}), visits
 
     def list_dynamic_variables(self, run_id: str) -> list[dict]:
-        """The dynamic variables of each result in a run that has any."""
         rows = self.session.query(Result.dynamic_variables).filter(Result.run_id == run_id).all()
         return [row[0] for row in rows if row[0]]
 
     def set_metrics(self, result_id: str, metrics: list, status: str) -> dict | None:
-        """Replace a result's metric results and status; None if the result is missing."""
         db_result = self.session.get(Result, result_id)
         if not db_result:
             return None
@@ -1151,7 +1125,6 @@ class RunRepository:
         self.session.commit()
 
     def complete(self, run_id: str) -> None:
-        """Mark a run as completed, erroring any result still running."""
         run = self.session.get(Run, run_id)
         if run:
             self.session.query(Result).filter(
@@ -1164,7 +1137,6 @@ class RunRepository:
             self.session.commit()
 
     def delete(self, run_id: str) -> None:
-        """Delete a run, its results, and the fix runs replayed from it."""
         if not self.session.get(Run, run_id):
             return
         run_ids = self._with_fix_runs(run_id)
@@ -1193,11 +1165,9 @@ class RunRepository:
             raise
 
     def with_fix_runs(self, run_id: str) -> list[str]:
-        """The run and every fix run replayed from it, directly or through other fix runs."""
         return self._with_fix_runs(run_id)
 
     def has_active_fix_loop(self, run_id: str, statuses: Collection[str]) -> bool:
-        """Whether a fix loop in one of `statuses` uses this run or a fix run replayed from it."""
         run_ids = self._with_fix_runs(run_id)
         result_ids = select(Result.id).where(Result.run_id.in_(run_ids))
         evidence_findings = select(FindingEvidence.finding_id).where(
@@ -1397,7 +1367,6 @@ _LAST_ORDERED_NS = [0]
 
 
 def _ordered_id() -> str:
-    """A UUID-formatted ID that sorts in creation order within this process."""
     with _ORDERED_ID_LOCK:
         stamp = max(time.time_ns(), _LAST_ORDERED_NS[0] + 1)
         _LAST_ORDERED_NS[0] = stamp
@@ -1405,8 +1374,6 @@ def _ordered_id() -> str:
 
 
 class FindingRepository:
-    """Stores findings with their anchors and evidence rows."""
-
     def __init__(self, session: Session):
         self.session = session
 
@@ -1422,10 +1389,6 @@ class FindingRepository:
         judge_model: str | None = None,
         skill_revision_id: str | None = None,
     ) -> dict:
-        """Insert a finding, its anchors and its evidence rows in one commit.
-
-        Each anchor is a dict of anchor fields; each evidence row has result_id,
-        metric_key and quotes."""
         now = datetime.now(UTC)
         finding = Finding(
             id=_ordered_id(),
@@ -1452,7 +1415,6 @@ class FindingRepository:
     def add_anchors(
         self, finding_id: str, anchors: list[dict], agent_version_id: str | None
     ) -> dict | None:
-        """Add anchors to a finding; None if the finding is missing."""
         if not self.session.get(Finding, finding_id):
             return None
         try:
@@ -1465,7 +1427,6 @@ class FindingRepository:
         return self.get(finding_id)
 
     def add_evidence(self, finding_id: str, evidence: list[dict]) -> dict | None:
-        """Add evidence rows to a finding; None if the finding is missing."""
         if not self.session.get(Finding, finding_id):
             return None
         try:
@@ -1478,12 +1439,10 @@ class FindingRepository:
         return self.get(finding_id)
 
     def get(self, finding_id: str) -> dict | None:
-        """Get a finding with its anchors and evidence, or None."""
         finding = self.session.get(Finding, finding_id)
         return self._to_dicts([finding])[0] if finding else None
 
     def get_many(self, finding_ids: list[str]) -> list[dict]:
-        """Get the findings with these IDs, in the order given, skipping missing ones."""
         findings = self.session.query(Finding).filter(Finding.id.in_(finding_ids)).all()
         by_id = {d["id"]: d for d in self._to_dicts(findings)}
         return [by_id[i] for i in finding_ids if i in by_id]
@@ -1498,7 +1457,6 @@ class FindingRepository:
         source_kind: str | None = None,
         anchor_kind: str | None = None,
     ) -> list[dict]:
-        """List an agent's findings, newest first, filtered by status, anchor and evidence."""
         query = self.session.query(Finding).filter(Finding.agent_id == agent_id)
         if statuses:
             query = query.filter(Finding.status.in_(statuses))
@@ -1534,9 +1492,6 @@ class FindingRepository:
         *,
         fixed_by_version_id: str | None | object = _UNSET,
     ) -> list[dict]:
-        """Set the status of these findings in one commit, returning those found.
-
-        fixed_by_version_id, when given, is stored too; None clears it."""
         now = datetime.now(UTC)
         values: dict = {Finding.status: status, Finding.updated_at: now}
         if fixed_by_version_id is not _UNSET:
@@ -1555,9 +1510,6 @@ class FindingRepository:
     def split(
         self, finding_id: str, evidence_ids: list[str], root_cause: str | None = None
     ) -> dict | None:
-        """Move evidence rows to a new open finding with a copy of the finding's anchors.
-
-        Returns the new finding; None if the finding is missing."""
         source = self.session.get(Finding, finding_id)
         if source is None:
             return None
@@ -1727,13 +1679,10 @@ _FIX_ATTEMPT_FIELDS = (
 
 
 class FixLoopRepository:
-    """Stores fix loops: their status, parameters, evaluation set and verdict."""
-
     def __init__(self, session: Session):
         self.session = session
 
     def create(self, loop_id: str, agent_id: str, finding_id: str, **fields) -> dict:
-        """Insert a fix loop with the given columns."""
         loop = FixLoop(
             id=loop_id,
             agent_id=agent_id,
@@ -1750,7 +1699,6 @@ class FixLoopRepository:
         return self.get(loop_id)
 
     def get(self, loop_id: str) -> dict | None:
-        """Get a fix loop, or None."""
         loop = self.session.get(FixLoop, loop_id)
         if loop is None:
             return None
@@ -1758,12 +1706,10 @@ class FixLoopRepository:
         return self._to_dict(loop)
 
     def get_status(self, loop_id: str) -> str | None:
-        """Read a loop's status from the database, bypassing the session's cache."""
         row = self.session.execute(select(FixLoop.status).where(FixLoop.id == loop_id)).first()
         return row[0] if row else None
 
     def list_for_agent(self, agent_id: str, statuses: list[str] | None = None) -> list[dict]:
-        """List an agent's fix loops, newest first, optionally only those with these statuses."""
         query = self.session.query(FixLoop).filter(FixLoop.agent_id == agent_id)
         if statuses:
             query = query.filter(FixLoop.status.in_(statuses))
@@ -1771,13 +1717,9 @@ class FixLoopRepository:
         return [self._to_dict(loop) for loop in loops]
 
     def update(self, loop_id: str, **fields) -> dict | None:
-        """Set columns on a loop; None if it is missing."""
         return self.update_where(loop_id, None, **fields)
 
     def update_where(self, loop_id: str, statuses: list[str] | None, **fields) -> dict | None:
-        """Set columns on a loop if its status is one of statuses (any, when None).
-
-        Returns the updated loop, or None if it is missing or not in those statuses."""
         values = {getattr(FixLoop, k): v for k, v in fields.items() if k in _FIX_LOOP_FIELDS}
         query = self.session.query(FixLoop).filter(FixLoop.id == loop_id)
         if statuses is not None:
@@ -1804,13 +1746,10 @@ class FixLoopRepository:
 
 
 class FixAttemptRepository:
-    """Stores fix attempts: changes, candidate version, patched run and outcomes."""
-
     def __init__(self, session: Session):
         self.session = session
 
     def save(self, attempt_id: str, fix_loop_id: str, **fields) -> dict:
-        """Insert an attempt, or update the columns of an existing one."""
         values = {k: v for k, v in fields.items() if k in _FIX_ATTEMPT_FIELDS}
         try:
             attempt = self.session.get(FixAttempt, attempt_id)
@@ -1832,12 +1771,10 @@ class FixAttemptRepository:
         return self.get(attempt_id)
 
     def get(self, attempt_id: str) -> dict | None:
-        """Get an attempt, or None."""
         attempt = self.session.get(FixAttempt, attempt_id)
         return self._to_dict(attempt) if attempt else None
 
     def list_for_loop(self, fix_loop_id: str) -> list[dict]:
-        """A loop's attempts in iteration order."""
         attempts = (
             self.session.query(FixAttempt)
             .filter(FixAttempt.fix_loop_id == fix_loop_id)
@@ -1847,7 +1784,6 @@ class FixAttemptRepository:
         return [self._to_dict(a) for a in attempts]
 
     def list_for_finding(self, finding_id: str) -> list[dict]:
-        """A finding's attempts across its loops, oldest first."""
         attempts = (
             self.session.query(FixAttempt)
             .filter(FixAttempt.finding_id == finding_id)
@@ -1869,13 +1805,10 @@ _GUIDELINE_FIELDS = ("kind", "scope", "cue", "action", "metric_wording", "status
 
 
 class GuidelineRepository:
-    """Stores guidelines with their evidence rows and the prompts that used them."""
-
     def __init__(self, session: Session):
         self.session = session
 
     def create(self, agent_id: str, *, evidence: list[dict], **fields) -> dict:
-        """Insert a guideline and its evidence rows (finding_id, fix_attempt_id) in one commit."""
         now = datetime.now(UTC)
         guideline = Guideline(
             id=_ordered_id(),
@@ -1895,25 +1828,21 @@ class GuidelineRepository:
         return self.get(guideline.id)
 
     def get(self, guideline_id: str) -> dict | None:
-        """Get a guideline with its evidence, or None."""
         guideline = self.session.get(Guideline, guideline_id)
         return self._to_dicts([guideline])[0] if guideline else None
 
     def get_many(self, guideline_ids: list[str]) -> list[dict]:
-        """Get the guidelines with these IDs, in the order given, skipping missing ones."""
         rows = self.session.query(Guideline).filter(Guideline.id.in_(guideline_ids)).all()
         by_id = {d["id"]: d for d in self._to_dicts(rows)}
         return [by_id[i] for i in guideline_ids if i in by_id]
 
     def list_for_agent(self, agent_id: str, statuses: list[str] | None = None) -> list[dict]:
-        """List an agent's guidelines, oldest first, optionally only those with these statuses."""
         query = self.session.query(Guideline).filter(Guideline.agent_id == agent_id)
         if statuses:
             query = query.filter(Guideline.status.in_(statuses))
         return self._to_dicts(query.order_by(Guideline.created_at, Guideline.id).all())
 
     def update(self, guideline_ids: list[str], **fields) -> list[dict]:
-        """Set columns on these guidelines in one commit, returning those found."""
         values = {getattr(Guideline, k): v for k, v in fields.items() if k in _GUIDELINE_FIELDS}
         values[Guideline.updated_at] = datetime.now(UTC)
         try:
@@ -1928,7 +1857,6 @@ class GuidelineRepository:
         return self.get_many(guideline_ids)
 
     def add_evidence(self, guideline_id: str, evidence: list[dict]) -> dict | None:
-        """Add evidence rows to a guideline; None if it is missing."""
         guideline = self.session.get(Guideline, guideline_id)
         if guideline is None:
             return None
@@ -1942,9 +1870,6 @@ class GuidelineRepository:
         return self.get(guideline_id)
 
     def withdraw_evidence(self, finding_ids: list[str]) -> list[str]:
-        """Mark the live evidence rows from these findings withdrawn.
-
-        Returns the IDs of the guidelines that lost evidence."""
         rows = (
             self.session.query(GuidelineEvidence)
             .filter(
@@ -1966,7 +1891,6 @@ class GuidelineRepository:
         return list(dict.fromkeys(row.guideline_id for row in rows))
 
     def add_uses(self, uses: list[dict]) -> None:
-        """Record guidelines given to (`used`) or matching (`shadow`) a diagnosis or attempt."""
         if not uses:
             return
         try:
@@ -1986,7 +1910,6 @@ class GuidelineRepository:
             raise
 
     def list_uses(self, guideline_ids: list[str]) -> list[dict]:
-        """Uses of these guidelines, with the verdict and iteration of each use's attempt."""
         if not guideline_ids:
             return []
         rows = (
@@ -2052,13 +1975,10 @@ class GuidelineRepository:
 
 
 class SkillRevisionRepository:
-    """Stores each distinct rendering of an agent's improvement skill."""
-
     def __init__(self, session: Session):
         self.session = session
 
     def latest(self, agent_id: str) -> dict | None:
-        """The agent's newest revision, or None."""
         row = (
             self.session.query(SkillRevision)
             .filter(SkillRevision.agent_id == agent_id)
@@ -2068,14 +1988,10 @@ class SkillRevisionRepository:
         return self._to_dict(row) if row else None
 
     def get(self, revision_id: str) -> dict | None:
-        """Get a revision, or None."""
         row = self.session.get(SkillRevision, revision_id)
         return self._to_dict(row) if row else None
 
     def create(self, agent_id: str, *, content_hash: str, files: dict, notes: str) -> dict:
-        """Insert the agent's next revision, or return the latest if it has this content.
-
-        Numbering holds the agent's write lock, so concurrent renders never share a number."""
         with _agent_write_lock(self.session, agent_id):
             latest = self.latest(agent_id)
             if latest is not None and latest["content_hash"] == content_hash:

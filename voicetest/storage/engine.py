@@ -5,6 +5,8 @@ import logging
 from sqlalchemy import Engine
 from sqlalchemy import create_engine
 from sqlalchemy import text
+from sqlalchemy.engine import URL
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
@@ -196,7 +198,6 @@ def _has_table(conn, table_name: str) -> bool:
 
 
 def _verified(engine: Engine, verify_sql: str) -> bool:
-    """Whether a migration's check finds it applied; a check that errors finds it not."""
     try:
         with engine.connect() as conn:
             return conn.execute(text(verify_sql)).fetchone() is not None
@@ -259,13 +260,14 @@ def _migrate_schema(engine: Engine) -> None:
     logger.info("Migrations complete — now at version %d", pending[-1][0])
 
 
-def create_db_engine(url: str | None = None) -> Engine:
-    """Create a SQLAlchemy engine.
+def is_duckdb_url(url: str | URL | None) -> bool:
+    if not url:
+        return True
+    return make_url(url).get_backend_name() == "duckdb"
 
-    If url is None, uses DuckDB at the default path from config.
-    For PostgreSQL (SaaS), pass a connection URL like:
-        postgresql://user:pass@host/db"""
-    if url is None:
+
+def create_db_engine(url: str | None = None) -> Engine:
+    if not url:
         db_path = get_db_path()
         db_path.parent.mkdir(parents=True, exist_ok=True)
         url = f"duckdb:///{db_path}"
@@ -280,7 +282,7 @@ def create_db_engine(url: str | None = None) -> Engine:
     #   threads until the connection is returned.
     # - Other (e.g. Postgres): default QueuePool with pre-ping and recycling.
     use_nullpool = "neon" in url.lower() or "pooler_mode" in url.lower()
-    is_duckdb = url.startswith("duckdb")
+    is_duckdb = is_duckdb_url(url)
 
     pool_kwargs: dict = {"echo": False}
     if use_nullpool:
@@ -301,11 +303,6 @@ def create_db_engine(url: str | None = None) -> Engine:
 
 
 def get_session_factory(engine: Engine) -> sessionmaker[Session]:
-    """Create a session factory bound to the given engine.
-
-    For DuckDB engines, returns a session factory whose sessions are
-    instrumented to serialize concurrent access on a single lock (see
-    voicetest/storage/duckdb.py). Other backends get the plain sessionmaker."""
-    if str(engine.url).startswith("duckdb"):
+    if is_duckdb_url(engine.url):
         return DuckDBSessionMaker(bind=engine)
     return sessionmaker(bind=engine)

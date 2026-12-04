@@ -86,7 +86,6 @@ class AgentService:
         path: str | None = None,
         source: str | None = None,
     ) -> dict:
-        """Create an agent from config dict or file path, with its first version."""
         if not config and not path:
             raise ValueError("Either config or path is required")
 
@@ -108,7 +107,6 @@ class AgentService:
         return self._record_import(agent["id"])
 
     def create_agent_from_graph(self, name: str, graph: AgentGraph) -> dict:
-        """Create a database agent from an already-imported graph, with its first version."""
         agent = self._repo.create(
             name=name,
             source_type=graph.source_type,
@@ -117,7 +115,6 @@ class AgentService:
         return self._record_import(agent["id"])
 
     def register_linked_agent(self, path: Path, tests_paths: list[str] | None = None) -> dict:
-        """Register a linked agent file once, keeping its tests paths current."""
         for agent in self._repo.list_all():
             if agent.get("source_path") == str(path):
                 if tests_paths and agent.get("tests_paths") != tests_paths:
@@ -144,7 +141,6 @@ class AgentService:
         graph_json: str | None = None,
         base_version_id: str | None = None,
     ) -> dict:
-        """Update an agent's name, model, or graph; graph changes become a new version."""
         agent = self._repo.get(agent_id)
         if not agent:
             raise ValueError(f"Agent not found: {agent_id}")
@@ -169,9 +165,6 @@ class AgentService:
         self._repo.delete(agent_id)
 
     def migrate_node_types(self) -> dict:
-        """Backfill `node_type` on stored graphs that predate the required field.
-
-        Each agent that needed it gets an `origin=migration` version."""
         stored = self._repo.list_stored_graphs()
         agents_updated = 0
         nodes_updated = 0
@@ -193,7 +186,6 @@ class AgentService:
         }
 
     def load_graph(self, agent_id: str) -> tuple[dict, AgentGraph]:
-        """Load agent record and its current graph."""
         agent, graph, _version = self._versions.load(agent_id)
         return agent, graph
 
@@ -228,10 +220,6 @@ class AgentService:
     def update_prompt(
         self, agent_id: str, prompt_text: str, anchor: Anchor | None = None
     ) -> AgentGraph:
-        """Replace the text an anchor points at; the general prompt when no anchor is given.
-
-        Edge anchors given a source node and target resolve to the first edge between
-        them. Anchors that point at nothing editable are rejected."""
         anchor = anchor or Anchor(kind=AnchorKind.GENERAL_PROMPT)
 
         def edit(graph: AgentGraph) -> AgentGraph:

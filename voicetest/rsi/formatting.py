@@ -1,5 +1,3 @@
-"""Agent graph text for diagnosis, with an anchor label on every editable piece of text."""
-
 from collections.abc import Mapping
 from typing import Any
 
@@ -33,12 +31,10 @@ MAX_VARIABLE_CHARS = 2000
 
 
 def variable_values(values: Mapping[str, Any] | None) -> dict[str, str]:
-    """Dynamic variable values as strings, as they are rendered into prompts."""
     return {k: str(v) for k, v in (values or {}).items() if v is not None}
 
 
 def classify_dynamic_variables(calls: list[Mapping[str, Any]]) -> dict[str, VariableOrigin]:
-    """Classify each variable across calls: static if present with the same value in every call."""
     names = {name for call in calls for name in call}
     origins: dict[str, VariableOrigin] = {}
     for name in sorted(names):
@@ -49,8 +45,6 @@ def classify_dynamic_variables(calls: list[Mapping[str, Any]]) -> dict[str, Vari
 
 
 class DynamicVariableContext(BaseModel):
-    """A call's dynamic variable values, with each variable's origin across its run."""
-
     values: dict[str, Any]
     origins: dict[str, VariableOrigin] = Field(default_factory=dict)
 
@@ -58,7 +52,6 @@ class DynamicVariableContext(BaseModel):
     def for_call(
         cls, values: Mapping[str, Any], run_calls: list[Mapping[str, Any]] | None = None
     ) -> "DynamicVariableContext":
-        """Context for one call, classifying its variables across run_calls when given."""
         origins = classify_dynamic_variables(run_calls) if run_calls else {}
         return cls(values=dict(values), origins={k: v for k, v in origins.items() if k in values})
 
@@ -148,10 +141,6 @@ def _format_node(graph: AgentGraph, node: AgentNode) -> list[str]:
 def format_graph_for_diagnosis(
     graph: AgentGraph, dynamic_variables: DynamicVariableContext | None = None
 ) -> str:
-    """Format an agent graph for the diagnosis judge, labelling every anchor.
-
-    dynamic_variables holds the target call's variable values, shown in their own
-    section with each one's origin."""
     lines = [TEMPLATE_NOTE, ""]
 
     general_prompt = graph.source_metadata.get("general_prompt")

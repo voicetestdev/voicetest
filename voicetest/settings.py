@@ -98,8 +98,6 @@ class ExportSettings(BaseModel):
 
 
 class DiagnosisSettings(BaseModel):
-    """Diagnosis and fix-loop configuration."""
-
     score_tolerance: float = Field(
         default=0.1,
         ge=0.0,

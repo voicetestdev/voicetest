@@ -1,5 +1,3 @@
-"""Text-level differences between two agent graphs."""
-
 from pydantic import BaseModel
 
 from voicetest.models.agent import AgentGraph
@@ -70,7 +68,6 @@ def _change(key: tuple, before: str | None, after: str | None) -> GraphChange:
 
 
 def graph_diff(before: AgentGraph, after: AgentGraph) -> list[GraphChange]:
-    """List changed prompts, conditions and snippets, and added or removed nodes and edges."""
     changes: list[GraphChange] = []
     for node_id in after.nodes.keys() - before.nodes.keys():
         changes.append(GraphChange(kind=NODE_ADDED, node_id=node_id))

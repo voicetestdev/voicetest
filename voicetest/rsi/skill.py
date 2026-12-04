@@ -1,10 +1,3 @@
-"""Improvement skill: an Agent Skills-format skill for analysing and fixing one agent.
-
-The skill is only for the work of improving the agent; it is never given to the
-agent. `SKILL.md` holds generic guidance and a short summary of the agent,
-`references/guidelines.md` the agent's active guidelines, and `references/notes.md`
-free text written by people."""
-
 from collections.abc import Iterable
 import hashlib
 import io
@@ -109,13 +102,11 @@ they never describe how the agent should behave.
 
 
 def skill_name(agent_name: str) -> str:
-    """The skill's name: lowercase letters, digits and hyphens, at most 64 characters."""
     slug = re.sub(r"[^a-z0-9]+", "-", agent_name.lower()).strip("-")
     return f"improve-{slug or 'agent'}"[:_MAX_NAME].rstrip("-")
 
 
 def agent_summary(graph: AgentGraph, metrics: MetricsConfig | None) -> str:
-    """A short summary of the agent: platform, nodes, global nodes and metrics."""
     types: dict[str, int] = {}
     for node in graph.nodes.values():
         types[node.node_type.value] = types.get(node.node_type.value, 0) + 1
@@ -162,7 +153,6 @@ def _evidence_line(guideline: GuidelineRecord) -> str:
 
 
 def render_guidelines(guidelines: Iterable[GuidelineRecord]) -> str:
-    """`references/guidelines.md`: active guidelines grouped by scope."""
     active = [g for g in guidelines if g.status == GuidelineStatus.ACTIVE]
     lines = ["# Guidelines", ""]
     if not active:
@@ -189,7 +179,6 @@ def render_guidelines(guidelines: Iterable[GuidelineRecord]) -> str:
 
 
 def render_notes(notes: str) -> str:
-    """`references/notes.md`: notes written by people, as given."""
     body = notes.strip()
     return "# Notes\n\n" + (body + "\n" if body else "No notes yet.\n")
 
@@ -201,7 +190,6 @@ def render_skill(
     guidelines: Iterable[GuidelineRecord],
     notes: str,
 ) -> dict[str, str]:
-    """Render the skill's files, keyed by their path inside the skill directory."""
     return {
         SKILL_FILE: _SKILL_TEMPLATE.format(
             name=skill_name(agent_name),
@@ -215,13 +203,11 @@ def render_skill(
 
 
 def skill_hash(files: dict[str, str]) -> str:
-    """Hash of the rendered files, to tell whether a rendering is a new revision."""
     canonical = json.dumps(files, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def skill_zip(name: str, files: dict[str, str]) -> bytes:
-    """The skill as a zip holding one directory named after the skill."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(files):
@@ -230,7 +216,6 @@ def skill_zip(name: str, files: dict[str, str]) -> bytes:
 
 
 def write_skill(directory: Path, files: dict[str, str]) -> None:
-    """Write the skill's files under directory, replacing earlier renderings."""
     for path, content in files.items():
         target = directory / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -250,7 +235,6 @@ def scope_matches(
     node_ids: Iterable[str] = (),
     anchors: Iterable[Anchor] = (),
 ) -> bool:
-    """Whether a guideline's scope matches a failure's metrics, visited nodes or anchors."""
     if scope.type == "agent":
         return True
     if scope.type == "metric":
@@ -263,7 +247,6 @@ def scope_matches(
 
 
 def format_guidelines(guidelines: Iterable[GuidelineRecord]) -> str:
-    """Guidelines as text for a diagnosis or fix prompt."""
     lines = [
         f"- [{g.scope.label}] When: {g.cue} Do: {g.action}"
         for g in sorted(guidelines, key=lambda g: _scope_order(g.scope))

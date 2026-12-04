@@ -1,5 +1,3 @@
-"""Compare metrics between a baseline run and a patched run, and decide an attempt's verdict."""
-
 from collections.abc import Collection
 
 from voicetest.models.agent import MetricsConfig
@@ -18,11 +16,6 @@ _EPSILON = 1e-9
 def compare_metric(
     baseline: MetricResult, patched: MetricResult, tolerance: float = DEFAULT_SCORE_TOLERANCE
 ) -> MetricOutcomeKind:
-    """Compare one metric: regressed, improved or unchanged.
-
-    Crossing the threshold in either direction counts by any amount; otherwise
-    a score change counts only when it exceeds the tolerance. A metric with no
-    score compares pass/fail only."""
     scored = baseline.score is not None and patched.score is not None
     delta = patched.score - baseline.score if scored else 0.0
     if (baseline.passed and not patched.passed) or delta < -tolerance - _EPSILON:
@@ -67,10 +60,6 @@ def compare_call(
     tolerance: float = DEFAULT_SCORE_TOLERANCE,
     snapshot: MetricsConfig | None = None,
 ) -> list[MetricOutcome]:
-    """Compare every baseline metric on one call with the patched run's result for it.
-
-    patched is None when the patched run failed. diverged_keys are the metrics
-    whose call diverged from its baseline before the turn the metric is about."""
     patched_by_key = (
         {m.key: m for m in (with_identity(r) for r in patched)} if patched is not None else None
     )
@@ -94,16 +83,10 @@ def compare_call(
 
 
 def failed_keys(metrics: list[MetricResult]) -> set[str]:
-    """Keys of the failed metrics in a result: the targets a fix must make pass."""
     return {with_identity(m).key for m in metrics if not m.passed}
 
 
 def attempt_verdict(outcomes: list[MetricOutcome]) -> AttemptVerdict:
-    """Decide an attempt's verdict from its outcomes, in order of precedence.
-
-    Any regression on a call that had not diverged before the metric's turn
-    rejects the attempt. Otherwise it is fixed when every target passes now,
-    improved when anything improved, and no_change otherwise."""
     if any(o.outcome == MetricOutcomeKind.REGRESSED and not o.diverged for o in outcomes):
         return AttemptVerdict.REGRESSED
     targets = [o for o in outcomes if o.target]

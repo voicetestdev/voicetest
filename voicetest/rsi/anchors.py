@@ -1,5 +1,3 @@
-"""Resolving, editing and parsing anchors against an agent graph."""
-
 from typing import Literal
 
 from pydantic import BaseModel
@@ -13,10 +11,6 @@ from voicetest.models.anchor import AnchorKind
 
 
 class Resolution(BaseModel):
-    """An anchor resolved against a graph: its current text, or stale.
-
-    A resolution that is not editable can be diagnosed but never changed by a fix."""
-
     status: Literal["resolved", "stale"]
     text: str | None = None
     editable: bool = True
@@ -51,10 +45,6 @@ def _find_go_back(graph: AgentGraph, anchor: Anchor) -> GoBackCondition | None:
 def resolve(
     anchor: Anchor, graph: AgentGraph, dynamic_variables: dict[str, str] | None = None
 ) -> Resolution:
-    """Resolve an anchor to its current text, or stale if what it points at is gone.
-
-    A dynamic variable resolves to its value in dynamic_variables, when given, and is
-    never editable: its content is defined outside voicetest."""
     match anchor.kind:
         case AnchorKind.GENERAL_PROMPT:
             return Resolution(
@@ -93,7 +83,6 @@ def resolve(
 
 
 def set_text(graph: AgentGraph, anchor: Anchor, text: str) -> None:
-    """Replace the text an anchor points at, in place."""
     resolution = resolve(anchor, graph)
     if resolution.status == "stale":
         raise ValueError(f"Stale anchor: {anchor.label}")
@@ -116,7 +105,6 @@ def set_text(graph: AgentGraph, anchor: Anchor, text: str) -> None:
 
 
 def parse_label(label: str, graph: AgentGraph) -> Anchor | None:
-    """Parse an anchor label such as `edge e1` or `[node greeting]` against a graph."""
     text = label.strip().strip("[]").strip()
     head, _, rest = text.partition(" ")
     rest = rest.strip()
@@ -171,10 +159,6 @@ def parse_label(label: str, graph: AgentGraph) -> Anchor | None:
 
 
 def complete_anchor(anchor: Anchor, graph: AgentGraph) -> Anchor | None:
-    """Fill in an anchor's edge or node from the graph, or None if it lacks a required field.
-
-    An edge anchor given only a source node and target resolves to the first edge
-    between them."""
     match anchor.kind:
         case AnchorKind.EDGE_CONDITION:
             return _complete_edge_anchor(anchor, graph)

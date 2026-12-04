@@ -66,11 +66,6 @@ class ToolCall(BaseModel):
 
 
 class MetricResult(BaseModel):
-    """Evaluation result for a single metric criterion.
-
-    kind, key and criterion identify the metric across runs so it can be compared
-    and re-judged; results stored before they existed leave them unset."""
-
     metric: str
     passed: bool
     reasoning: str

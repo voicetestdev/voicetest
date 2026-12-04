@@ -76,7 +76,6 @@ STUB_GUIDELINE = ProposedGuideline(
 
 @pytest.fixture(autouse=True)
 def stub_guideline_writer():
-    """Answer guideline proposals without an LLM; tests can inspect or replace the mock."""
     with patch.object(
         DiagnosisService, "propose_guideline", AsyncMock(return_value=STUB_GUIDELINE)
     ) as mock:
@@ -90,11 +89,6 @@ def _isolate_settings(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _dispose_engines(monkeypatch):
-    """Dispose every SQLAlchemy engine a test creates.
-
-    Each DuckDB database owns a pool of native worker threads that lives until
-    its last connection closes. Undisposed engines leak those threads across
-    tests until the process hits the OS thread limit."""
     engines = []
     sessions = []
     real_create_engine = engine_module.create_engine

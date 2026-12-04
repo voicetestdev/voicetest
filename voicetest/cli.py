@@ -1676,7 +1676,6 @@ def results_set_metrics(ctx, result_id: str, metrics_path: Path):
 
 
 def _resolve_agent_id(agent_ref: str) -> str:
-    """The ID of the agent with this ID or, failing that, this name."""
     svc = _services().agents
     if svc.get_agent(agent_ref):
         return agent_ref
@@ -2686,7 +2685,6 @@ async def _diagnose(
 
 
 def _result_call(index: int, result: TestResult, cases_by_name: dict[str, TestCase]) -> dict:
-    """A result from a results file as the stored-result dict a replay takes."""
     case = cases_by_name.get(result.test_name)
     return {
         "id": result.test_id or f"result-{index}",
@@ -2703,7 +2701,6 @@ def _result_call(index: int, result: TestResult, cases_by_name: dict[str, TestCa
 
 
 def _location_label(location: FaultLocation | PromptChange, graph: AgentGraph) -> str:
-    """Render a fault location or change target by its anchor label, e.g. `[edge e1]`."""
     return f"[{(complete_anchor(location.anchor, graph) or location.anchor).label}]"
 
 

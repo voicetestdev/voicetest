@@ -40,8 +40,6 @@ PURPOSE_REPLAY = "replay"
 
 @dataclass
 class ReplayJob:
-    """A replay run and the source results it replays, one pending result each."""
-
     run_id: str
     agent_id: str
     started_at: datetime | str
@@ -92,7 +90,6 @@ class RunService:
         purpose: str | None = None,
         agent_version_id: str | None = None,
     ) -> dict:
-        """Create a new run, recording why it ran, the agent version and the metrics in force."""
         run = self._runs.create(
             agent_id,
             agent_version_id=agent_version_id,
@@ -105,21 +102,16 @@ class RunService:
         return run
 
     def set_agent_version(self, run_id: str, agent_version_id: str | None) -> None:
-        """Record the agent version a run's graph was loaded from."""
         self._runs.set_agent_version(run_id, agent_version_id)
 
     def list_runs(
         self, agent_id: str, limit: int = 50, offset: int = 0, include_fix_runs: bool = False
     ) -> list[dict]:
-        """List runs for an agent with result summary counts, newest first.
-
-        Fix-loop baseline and attempt runs are left out unless include_fix_runs."""
         return self._runs.list_for_agent_with_summary(
             agent_id, limit, offset=offset, include_fix_runs=include_fix_runs
         )
 
     def count_runs(self, agent_id: str, include_fix_runs: bool = False) -> int:
-        """Count an agent's runs, leaving out fix-loop runs unless include_fix_runs."""
         return self._runs.count_for_agent(agent_id, include_fix_runs=include_fix_runs)
 
     def get_run(self, run_id: str) -> dict | None:
@@ -164,7 +156,6 @@ class RunService:
         return result_id
 
     def run_in_use(self, run_id: str) -> bool:
-        """Whether deleting this run would pull runs out from under an active run or fix loop."""
         if any(self._coordinator.is_active(rid) for rid in self._runs.with_fix_runs(run_id)):
             return True
         return self._runs.has_active_fix_loop(run_id, [s.value for s in ACTIVE_STATUSES])
@@ -369,10 +360,6 @@ class RunService:
         return self.get_run(run["id"])
 
     def set_result_metrics(self, result_id: str, metrics: list[MetricResult]) -> dict:
-        """Store externally judged metric results on a result, replacing its metrics.
-
-        The result becomes `pass` or `fail` from the metrics, or `imported` when
-        given none and it was imported."""
         result = self._runs.get_result(result_id)
         if result is None:
             raise ValueError(f"Result not found: {result_id}")
@@ -427,10 +414,6 @@ class RunService:
         )
 
     async def execute_replay(self, job: ReplayJob) -> None:
-        """Replay and judge every source result of a job, broadcasting progress.
-
-        Each call's failure becomes an error result; the run is always completed and
-        unregistered, even if the job itself fails."""
         try:
 
             async def run_one(index: int) -> None:
@@ -492,11 +475,6 @@ class RunService:
         await self._coordinator.broadcast(job.run_id, event)
 
     async def replay_run(self, source_run_id: str, options: RunOptions | None = None) -> dict:
-        """Replay a source run against the agent's current version and wait for it.
-
-        Each recorded call's user turns are sent to the agent with the call's dynamic
-        variables, and the replay is judged with the call's re-judgeable metrics.
-        Returns the new run with its results."""
         job = self.start_replay(source_run_id, options)
         await self.execute_replay(job)
         return self.get_run(job.run_id)

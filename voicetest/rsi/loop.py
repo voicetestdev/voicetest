@@ -1,12 +1,3 @@
-"""Fix loop: check proposed fixes for a finding against replays of recorded calls.
-
-`FixLoop` replays the evaluation set against the base version for a baseline, then
-for each iteration proposes a fix (the diagnosis's suggestion first, revisions
-after), applies it to the base version as a candidate, replays the evaluation set
-against the candidate, and compares each call with its own baseline. Storage goes
-through a `FixStore`, so the same loop runs on agent files (`MemoryFixStore`) and on
-stored agents."""
-
 from collections.abc import Collection
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -90,16 +81,10 @@ _VERDICT_RANK = {
 
 
 class LoopReplayer(Protocol):
-    """Replays recorded calls against a graph; see `voicetest.services.replay.Replayer`."""
-
-    async def replay(self, graph: AgentGraph, calls: list[dict], params: Any, on_outcome=None):
-        """Replay and judge each call, returning one outcome per call in order."""
-        ...
+    async def replay(self, graph: AgentGraph, calls: list[dict], params: Any, on_outcome=None): ...
 
 
 class Fixer(Protocol):
-    """Proposes fixes; see `voicetest.services.diagnosis.DiagnosisService`."""
-
     async def suggest_fix(
         self,
         graph: AgentGraph,
@@ -108,9 +93,7 @@ class Fixer(Protocol):
         judge_model: str | None = None,
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
-    ) -> FixSuggestion:
-        """Suggest changes for a diagnosis."""
-        ...
+    ) -> FixSuggestion: ...
 
     async def revise_fix(
         self,
@@ -120,69 +103,39 @@ class Fixer(Protocol):
         judge_model: str | None = None,
         dynamic_variables: DynamicVariableContext | None = None,
         guidelines: str | None = None,
-    ) -> FixSuggestion:
-        """Revise a fix given every previous attempt on the same base graph."""
-        ...
+    ) -> FixSuggestion: ...
 
 
 class FixStore(Protocol):
-    """Where a loop records its progress, versions, runs and attempts."""
+    def update_loop(self, **fields: Any) -> None: ...
 
-    def update_loop(self, **fields: Any) -> None:
-        """Record loop fields: status, baseline_run_id, evaluation_set, verdict,
-        stop_reason, error, usage, completed."""
-        ...
+    def heartbeat(self) -> None: ...
 
-    def heartbeat(self) -> None:
-        """Record that the loop is still making progress."""
-        ...
+    def cancel_requested(self) -> bool: ...
 
-    def cancel_requested(self) -> bool:
-        """Whether someone asked the loop to stop."""
-        ...
-
-    def new_attempt_id(self) -> str:
-        """An ID for the next attempt."""
-        ...
+    def new_attempt_id(self) -> str: ...
 
     def create_candidate(
         self, base_version_id: str | None, graph: AgentGraph, attempt_id: str
-    ) -> str | None:
-        """Store a candidate version of the agent; returns its ID."""
-        ...
+    ) -> str | None: ...
 
-    def start_run(self, purpose: str, version_id: str | None, calls: list[dict]) -> str | None:
-        """Start a run holding one replay per call; returns its ID."""
-        ...
+    def start_run(self, purpose: str, version_id: str | None, calls: list[dict]) -> str | None: ...
 
-    def record_outcome(self, run_id: str | None, index: int, outcome: Any) -> str | None:
-        """Store the replay of the call at index; returns the result ID."""
-        ...
+    def record_outcome(self, run_id: str | None, index: int, outcome: Any) -> str | None: ...
 
-    def finish_run(self, run_id: str | None) -> None:
-        """Mark a run complete."""
-        ...
+    def finish_run(self, run_id: str | None) -> None: ...
 
-    def save_attempt(self, attempt: FixAttemptRecord) -> None:
-        """Store or update an attempt."""
-        ...
+    def save_attempt(self, attempt: FixAttemptRecord) -> None: ...
 
-    def advance_finding(self, status: str, fixed_by_version_id: str | None = None) -> None:
-        """Move the finding as the fix loop; may raise InvalidTransitionError."""
-        ...
+    def advance_finding(self, status: str, fixed_by_version_id: str | None = None) -> None: ...
 
     def promote(
         self, base_version_id: str | None, changes: list[PromptChange], attempt_id: str
-    ) -> str | None:
-        """Save changes as the agent's new current version; returns its ID."""
-        ...
+    ) -> str | None: ...
 
 
 @dataclass
 class EvaluationCall:
-    """A recorded call in the evaluation set: the stored result, the target metric keys
-    (empty for other calls) and the reply turn each target metric is about, if known."""
-
     call: dict
     target_keys: frozenset[str] = frozenset()
     judged_turns: dict[str, int] = field(default_factory=dict)
@@ -194,8 +147,6 @@ class EvaluationCall:
 
 @dataclass
 class LoopInput:
-    """Everything a loop needs; `replay` is the `ReplayParams` for every replay."""
-
     loop_id: str
     base_graph: AgentGraph
     base_version_id: str | None
@@ -216,8 +167,6 @@ class LoopInput:
 
 
 class LoopOutcome(BaseModel):
-    """How a loop ended, with its attempts in order."""
-
     status: FixLoopStatus
     verdict: LoopVerdict | None = None
     stop_reason: StopReason | None = None
@@ -230,7 +179,6 @@ class LoopOutcome(BaseModel):
 
 
 def reply_turn(transcript: Sequence[Message | dict], message_index: int) -> int:
-    """The agent reply turn a message is about: the number of replies before it."""
     replies = 0
     for message in transcript[:message_index]:
         role = message.role if isinstance(message, Message) else message.get("role")
@@ -251,7 +199,6 @@ def _metrics(call: dict) -> list[MetricResult]:
 
 
 def check_targets_rejudgeable(calls: list[EvaluationCall], snapshot: MetricsConfig | None) -> None:
-    """Raise NotRejudgeableError if a target metric is missing or can't be re-judged."""
     problems = []
     for call in calls:
         by_key = {m.key: m for m in _metrics(call.call)}
@@ -274,8 +221,6 @@ def build_evaluation_set(
     max_calls: int,
     snapshot: MetricsConfig | None = None,
 ) -> tuple[list[EvaluationCall], EvaluationSet]:
-    """The calls to check: every target, then the other calls with re-judgeable metrics,
-    sampled deterministically (seeded by the loop ID) to fit max_calls."""
     target_ids = {t.result_id for t in targets}
     candidates = [c for c in others if c["id"] not in target_ids]
     judgeable = [c for c in candidates if any(is_rejudgeable(m, snapshot) for m in _metrics(c))]
@@ -302,7 +247,6 @@ def _graph_hash(graph: AgentGraph) -> str:
 
 
 def merge_usage(*reports: UsageReport | None) -> UsageReport:
-    """Sum usage reports phase by phase."""
     phases: dict[str, PhaseUsage] = {}
     for report in reports:
         if report is None:
@@ -323,11 +267,6 @@ def compare_replays(
     tolerance: float,
     snapshot: MetricsConfig | None = None,
 ) -> CallOutcome:
-    """Compare one call's patched replay (None or errored: failed) with its baseline replay.
-
-    A metric counts as diverged when the replay departed from its baseline before the
-    reply turn the metric is about: the evidence's turn for a target metric, else the
-    call's last reply."""
     failed = patched is None or patched.error is not None
     point = None
     if not failed:
@@ -383,7 +322,6 @@ def _scores(metrics: list[MetricResult]) -> dict[str, float]:
 def attempt_result(
     record: FixAttemptRecord, baseline: list[TestResult], patched: list[TestResult | None]
 ) -> FixAttemptResult:
-    """Summarise an attempt for revision prompts and CLI output, from its target calls."""
     targets = [i for i, call in enumerate(record.outcomes) if call.target]
     base_metrics = [m for i in targets for m in baseline[i].metric_results]
     new_metrics = [m for i in targets if patched[i] is not None for m in patched[i].metric_results]
@@ -433,16 +371,12 @@ class _Stop(Exception):
 
 
 class FixLoop:
-    """Runs the fix loop for one finding over a replayer, a fixer and a store."""
-
     def __init__(self, replayer: LoopReplayer, fixer: Fixer, store: FixStore):
         self._replayer = replayer
         self._fixer = fixer
         self._store = store
 
     async def run(self, inp: LoopInput) -> LoopOutcome:
-        """Run the loop to its end: not reproduced, fixed, max iterations, a repeated
-        candidate, or cancellation. Exceptions propagate; the caller records them."""
         store = self._store
         evaluation = inp.evaluation_set.model_copy(deep=True)
         loop_meter = UsageMeter()
@@ -697,10 +631,6 @@ class FixLoop:
 
 
 class MemoryFixStore:
-    """Keeps a loop's progress in memory, for fixing agent files without a database.
-
-    `promote` applies changes to the held graph, which becomes `saved_graph`."""
-
     def __init__(self, graph: AgentGraph, finding_status: str = FindingStatus.OPEN.value):
         self.graph = graph
         self.saved_graph: AgentGraph | None = None
@@ -714,7 +644,6 @@ class MemoryFixStore:
         self.cancelled = False
 
     def cancel(self) -> None:
-        """Ask the loop to stop at its next check."""
         self.cancelled = True
 
     def update_loop(self, **fields: Any) -> None:

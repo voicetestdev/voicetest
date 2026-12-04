@@ -1,5 +1,3 @@
-"""Tests for voicetest.rsi.anchors and edge IDs."""
-
 import pytest
 
 from voicetest.exporters.retell_cf import export_retell_cf

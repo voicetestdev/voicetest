@@ -1,5 +1,3 @@
-"""Tests for voicetest.rsi.apply."""
-
 import pytest
 
 from voicetest.models.agent import AgentGraph

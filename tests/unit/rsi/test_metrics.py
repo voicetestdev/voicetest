@@ -1,5 +1,3 @@
-"""Tests for voicetest.rsi.metrics."""
-
 from voicetest.models.agent import GlobalMetric
 from voicetest.models.agent import MetricsConfig
 from voicetest.models.results import MetricResult

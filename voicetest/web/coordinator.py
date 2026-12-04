@@ -73,11 +73,9 @@ class RunCoordinator:
         return result_id in run["cancelled_tests"]
 
     def start_fix_loop(self, loop_id: str) -> None:
-        """Register a fix loop as running in this process."""
         self._fix_loops[loop_id] = False
 
     def end_fix_loop(self, loop_id: str) -> None:
-        """Drop a fix loop's coordination state once its job ends."""
         self._fix_loops.pop(loop_id, None)
 
     def is_fix_loop_active(self, loop_id: str) -> bool:

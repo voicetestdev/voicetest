@@ -1,9 +1,3 @@
-"""LLM usage metering by phase (diagnose, revise, replay, judge).
-
-Each LLM call made through `call_llm` while a meter phase is active is counted from
-the LM's history: cache hits count as cached calls with no tokens, and LMs that keep
-no history (Claude Code) count as calls with unknown usage."""
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -19,8 +13,6 @@ PHASE_JUDGE = "judge"
 
 
 class PhaseUsage(BaseModel):
-    """LLM calls and billed tokens for one phase."""
-
     calls: int = 0
     cached_calls: int = 0
     unknown_calls: int = 0
@@ -29,15 +21,12 @@ class PhaseUsage(BaseModel):
     total_tokens: int = 0
 
     def add(self, other: "PhaseUsage") -> "PhaseUsage":
-        """Return the sum of this usage and another."""
         return PhaseUsage(
             **{k: getattr(self, k) + getattr(other, k) for k in PhaseUsage.model_fields}
         )
 
 
 class UsageReport(BaseModel):
-    """Usage per phase and in total."""
-
     phases: dict[str, PhaseUsage]
     total: PhaseUsage
 
@@ -51,17 +40,11 @@ def _token_count(usage: dict[str, Any], key: str) -> int:
 
 
 class UsageMeter:
-    """Collects LLM usage per phase across the calls made inside `phase` blocks.
-
-    The active phase is held in a context variable, so tasks and threads started
-    inside a phase are counted in it."""
-
     def __init__(self) -> None:
         self._phases: dict[str, PhaseUsage] = {}
 
     @contextmanager
     def phase(self, name: str) -> Generator["UsageMeter", None, None]:
-        """Count the LLM calls made inside this block under the phase name."""
         self._phases.setdefault(name, PhaseUsage())
         token = _ACTIVE.set((self, name))
         try:
@@ -70,7 +53,6 @@ class UsageMeter:
             _ACTIVE.reset(token)
 
     def record(self, phase: str, entries: list[dict[str, Any]] | None) -> None:
-        """Record one LM's history entries for a call; None means usage is unknown."""
         current = self._phases.setdefault(phase, PhaseUsage())
         if entries is None:
             current.calls += 1
@@ -89,7 +71,6 @@ class UsageMeter:
             current.total_tokens += _token_count(usage, "total_tokens") or prompt + completion
 
     def report(self) -> UsageReport:
-        """Usage so far, per phase and in total."""
         total = PhaseUsage()
         for usage in self._phases.values():
             total = total.add(usage)
@@ -100,7 +81,6 @@ class UsageMeter:
 
 
 def history_mark(lm: Any) -> set[str] | None:
-    """The IDs of the entries already in an LM's history, or None if it keeps none."""
     if _ACTIVE.get() is None:
         return None
     history = getattr(lm, "history", None)
@@ -110,7 +90,6 @@ def history_mark(lm: Any) -> set[str] | None:
 
 
 def record_lm_call(lm: Any, mark: set[str] | None) -> None:
-    """Record the history entries an LM gained since `mark` in the active phase, if any."""
     active = _ACTIVE.get()
     if active is None:
         return

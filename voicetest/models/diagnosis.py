@@ -12,12 +12,6 @@ from voicetest.models.anchor import convert_legacy_location
 
 
 class FaultLocation(BaseModel):
-    """Where in the agent graph, or in which dynamic variable, a failure originates.
-
-    The deprecated flat location fields (location_type, node_id,
-    transition_target_id, edge_id, go_back_id, snippet_name) are accepted as input
-    and converted to an anchor."""
-
     anchor: Anchor
     relevant_text: str
     explanation: str
@@ -29,8 +23,6 @@ class FaultLocation(BaseModel):
 
 
 class EvidenceQuote(BaseModel):
-    """A quote from a transcript turn that demonstrates a failure."""
-
     turn_index: int | None = None
     quote: str
 
@@ -44,11 +36,6 @@ class Diagnosis(BaseModel):
 
 
 class PromptChange(BaseModel):
-    """A proposed replacement of original_text with proposed_text at one anchor.
-
-    The deprecated flat location fields are accepted as input and converted to an
-    anchor."""
-
     anchor: Anchor
     original_text: str
     proposed_text: str
@@ -76,23 +63,17 @@ class DiagnosisResult(BaseModel):
 
 
 class AppliedChange(BaseModel):
-    """A change that was applied, and whether it matched only after normalising whitespace."""
-
     change: PromptChange
     normalised: bool = False
 
 
 class SkippedChange(BaseModel):
-    """A change that was not applied, with the reason."""
-
     change: PromptChange
     reason: str
     detail: str | None = None
 
 
 class MetricOutcomeKind(StrEnum):
-    """How one metric on one call compares between baseline and patched runs."""
-
     REGRESSED = "regressed"
     IMPROVED = "improved"
     UNCHANGED = "unchanged"
@@ -101,8 +82,6 @@ class MetricOutcomeKind(StrEnum):
 
 
 class AttemptVerdict(StrEnum):
-    """Overall verdict of a fix attempt."""
-
     REGRESSED = "regressed"
     FIXED = "fixed"
     IMPROVED = "improved"
@@ -110,8 +89,6 @@ class AttemptVerdict(StrEnum):
 
 
 class MetricOutcome(BaseModel):
-    """Comparison of one metric on one call between baseline and patched runs."""
-
     source_result_id: str | None = None
     key: str
     metric: str
@@ -141,32 +118,24 @@ class FixAttemptResult(BaseModel):
 
 
 class GroupedFailure(BaseModel):
-    """A diagnosed failure as the grouping judge sees it."""
-
     root_cause: str
     anchors: list[str] = Field(default_factory=list)
     metrics: list[str] = Field(default_factory=list)
 
 
 class GroupedFinding(BaseModel):
-    """An open finding the grouping judge can match failures to, by its label."""
-
     label: str
     root_cause: str
     anchors: list[str] = Field(default_factory=list)
 
 
 class FailureGroup(BaseModel):
-    """Failures (by index) with one root cause, and the open finding they match, if any."""
-
     failures: list[int]
     finding: str | None = None
     root_cause: str
 
 
 class ProposedGuideline(BaseModel):
-    """A guideline's wording as written by the judge model."""
-
     cue: str
     action: str
     metric_wording: str | None = None
