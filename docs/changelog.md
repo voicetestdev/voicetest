@@ -6,7 +6,7 @@ description: What shipped in each voicetest release. User-facing changes, in rev
 
 User-facing changes by release. For the full commit log, see the [GitHub releases](https://github.com/voicetestdev/voicetest/releases).
 
-## v0.59 — Diagnose and fix
+## Unreleased
 
 - **The storage database URL is now read from `VOICETEST_DATABASE_URL` instead of `DATABASE_URL`.** voicetest no longer picks up a `DATABASE_URL` set by another app in the same environment and runs its migrations against that database. If you store data in PostgreSQL, rename the variable before upgrading, or voicetest will fall back to the local DuckDB file. See [Configuration](configuration.md#environment-variables).
 - **PostgreSQL URLs with a driver, such as `postgresql+psycopg://`, are now recognised as PostgreSQL.** Previously they were treated like the local DuckDB file and every request shared one database session, so concurrent writes could fail.
