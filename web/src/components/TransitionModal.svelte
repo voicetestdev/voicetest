@@ -17,14 +17,16 @@
   let editing = $state(false);
   let sourceId = $state("");
   let targetId = $state("");
+  let edgeId = $state("");
   let editedCondition = $state("");
   let saving = $state(false);
   let saved = $state(false);
   let transitionTextarea: HTMLTextAreaElement;
 
-  export function open(src: string, tgt: string, condition: string) {
+  export function open(src: string, tgt: string, condition: string, edge = "") {
     sourceId = src;
     targetId = tgt;
+    edgeId = edge;
     editedCondition = condition;
     editing = true;
     saved = false;
@@ -51,9 +53,13 @@
     try {
       const result = await api.updatePrompt(
         agentId,
-        sourceId,
+        {
+          kind: "edge_condition",
+          node_id: sourceId,
+          target_node_id: targetId,
+          edge_id: edgeId || null,
+        },
         editedCondition,
-        targetId,
       );
       agentGraph.set(result);
       saved = true;

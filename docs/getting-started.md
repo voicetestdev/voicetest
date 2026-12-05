@@ -107,7 +107,7 @@ No PII leakage                 ✓    1.00   6
 
 ### Iterate in the Web UI
 
-For richer iteration — graph view, side-by-side run comparison, diagnose-and-auto-fix — load the same files in the browser:
+For richer iteration — graph view, run history, findings and fix loops — load the same files in the browser:
 
 ```bash
 voicetest serve

@@ -1,0 +1,18 @@
+{
+  "call_flow_judged_001": [
+    {
+      "metric": "Agent tells the caller when the refund will arrive",
+      "passed": false,
+      "score": 0.2,
+      "threshold": 0.7,
+      "reasoning": "The agent confirmed the refund but never gave a timeline."
+    },
+    {
+      "metric": "Agent resolves the internet outage",
+      "passed": true,
+      "score": 0.9,
+      "threshold": 0.7,
+      "reasoning": "The agent had the caller restart the router and the service came back."
+    }
+  ]
+}

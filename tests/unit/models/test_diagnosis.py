@@ -1,7 +1,10 @@
 """Tests for diagnosis data models."""
 
+from voicetest.models.anchor import Anchor
+from voicetest.models.anchor import AnchorKind
 from voicetest.models.diagnosis import Diagnosis
 from voicetest.models.diagnosis import DiagnosisResult
+from voicetest.models.diagnosis import EvidenceQuote
 from voicetest.models.diagnosis import FaultLocation
 from voicetest.models.diagnosis import FixAttemptResult
 from voicetest.models.diagnosis import FixSuggestion
@@ -11,49 +14,73 @@ from voicetest.models.diagnosis import PromptChange
 class TestFaultLocation:
     def test_general_prompt_location(self):
         loc = FaultLocation(
-            location_type="general_prompt",
+            anchor=Anchor(kind=AnchorKind.GENERAL_PROMPT),
             relevant_text="You are a helpful assistant",
             explanation="The general prompt lacks specificity",
         )
-        assert loc.location_type == "general_prompt"
-        assert loc.node_id is None
-        assert loc.transition_target_id is None
+        assert loc.anchor.kind == AnchorKind.GENERAL_PROMPT
+        assert loc.anchor.node_id is None
 
     def test_node_prompt_location(self):
         loc = FaultLocation(
-            location_type="node_prompt",
-            node_id="greeting",
+            anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
             relevant_text="Greet the user warmly",
             explanation="Greeting is too generic",
         )
-        assert loc.location_type == "node_prompt"
-        assert loc.node_id == "greeting"
+        assert loc.anchor.kind == AnchorKind.NODE_PROMPT
+        assert loc.anchor.node_id == "greeting"
 
-    def test_transition_location(self):
+    def test_edge_condition_location(self):
         loc = FaultLocation(
-            location_type="transition",
-            node_id="greeting",
-            transition_target_id="farewell",
+            anchor=Anchor(
+                kind=AnchorKind.EDGE_CONDITION, node_id="greeting", target_node_id="farewell"
+            ),
             relevant_text="User wants to leave",
-            explanation="Transition triggers too early",
+            explanation="Edge triggers too early",
         )
-        assert loc.location_type == "transition"
-        assert loc.node_id == "greeting"
-        assert loc.transition_target_id == "farewell"
+        assert loc.anchor.kind == AnchorKind.EDGE_CONDITION
+        assert loc.anchor.node_id == "greeting"
+        assert loc.anchor.target_node_id == "farewell"
 
-    def test_missing_transition_location(self):
+    def test_missing_edge_location(self):
         loc = FaultLocation(
-            location_type="missing_transition",
-            node_id="billing",
-            relevant_text="No transition for escalation",
+            anchor=Anchor(kind=AnchorKind.MISSING_EDGE, node_id="billing"),
+            relevant_text="No edge for escalation",
             explanation="Missing path to escalation node",
         )
-        assert loc.location_type == "missing_transition"
+        assert loc.anchor.label == "missing_edge billing"
+
+    def test_dynamic_variable_location(self):
+        loc = FaultLocation(
+            anchor=Anchor(
+                kind=AnchorKind.DYNAMIC_VARIABLE,
+                variable_name="policy",
+                variable_origin="generated",
+            ),
+            relevant_text="Refunds are never allowed.",
+            explanation="The injected policy contradicts the agent prompt",
+        )
+        assert loc.anchor.label == "dynamic_variable policy"
+        assert loc.anchor.editable is False
+
+    def test_legacy_flat_fields_convert_to_anchor(self):
+        loc = FaultLocation.model_validate(
+            {
+                "location_type": "transition",
+                "node_id": "greeting",
+                "transition_target_id": "farewell",
+                "relevant_text": "User wants to leave",
+                "explanation": "e",
+            }
+        )
+        assert loc.anchor == Anchor(
+            kind=AnchorKind.EDGE_CONDITION, node_id="greeting", target_node_id="farewell"
+        )
+        assert set(loc.model_dump()) == {"anchor", "relevant_text", "explanation"}
 
     def test_serialization_roundtrip(self):
         loc = FaultLocation(
-            location_type="node_prompt",
-            node_id="support",
+            anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="support"),
             relevant_text="Provide technical support",
             explanation="Too vague for billing questions",
         )
@@ -67,19 +94,20 @@ class TestDiagnosis:
         diagnosis = Diagnosis(
             fault_locations=[
                 FaultLocation(
-                    location_type="general_prompt",
+                    anchor=Anchor(kind=AnchorKind.GENERAL_PROMPT),
                     relevant_text="Be helpful",
                     explanation="Too vague",
                 ),
                 FaultLocation(
-                    location_type="node_prompt",
-                    node_id="billing",
+                    anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="billing"),
                     relevant_text="Handle billing",
                     explanation="Missing refund instructions",
                 ),
             ],
             root_cause="Agent lacks specific billing refund guidance",
-            transcript_evidence="USER: I want a refund\nASSISTANT: I can help with that",
+            transcript_evidence=[
+                EvidenceQuote(quote="USER: I want a refund\nASSISTANT: I can help with that")
+            ],
         )
         data = diagnosis.model_dump()
         restored = Diagnosis.model_validate(data)
@@ -90,39 +118,37 @@ class TestDiagnosis:
 class TestPromptChange:
     def test_general_prompt_change(self):
         change = PromptChange(
-            location_type="general_prompt",
+            anchor=Anchor(kind=AnchorKind.GENERAL_PROMPT),
             original_text="Be helpful",
             proposed_text="Be helpful and always offer refund options when asked",
             rationale="Agent needs explicit refund guidance",
         )
-        assert change.location_type == "general_prompt"
-        assert change.node_id is None
+        assert change.anchor.kind == AnchorKind.GENERAL_PROMPT
+        assert change.anchor.node_id is None
 
     def test_node_prompt_change(self):
         change = PromptChange(
-            location_type="node_prompt",
-            node_id="billing",
+            anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="billing"),
             original_text="Handle billing",
             proposed_text="Handle billing inquiries including refunds",
             rationale="Add refund handling",
         )
-        assert change.node_id == "billing"
+        assert change.anchor.node_id == "billing"
 
-    def test_transition_change(self):
+    def test_edge_condition_change(self):
         change = PromptChange(
-            location_type="transition",
-            node_id="greeting",
-            transition_target_id="billing",
+            anchor=Anchor(
+                kind=AnchorKind.EDGE_CONDITION, node_id="greeting", target_node_id="billing"
+            ),
             original_text="User has billing question",
             proposed_text="User mentions billing, payments, or refunds",
-            rationale="Broaden transition trigger",
+            rationale="Broaden edge trigger",
         )
-        assert change.transition_target_id == "billing"
+        assert change.anchor.target_node_id == "billing"
 
     def test_serialization_roundtrip(self):
         change = PromptChange(
-            location_type="node_prompt",
-            node_id="support",
+            anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="support"),
             original_text="old text",
             proposed_text="better text",
             rationale="clarity",
@@ -137,7 +163,7 @@ class TestFixSuggestion:
         fix = FixSuggestion(
             changes=[
                 PromptChange(
-                    location_type="general_prompt",
+                    anchor=Anchor(kind=AnchorKind.GENERAL_PROMPT),
                     original_text="old",
                     proposed_text="better",
                     rationale="improvement",
@@ -173,20 +199,18 @@ class TestDiagnosisResult:
             diagnosis=Diagnosis(
                 fault_locations=[
                     FaultLocation(
-                        location_type="node_prompt",
-                        node_id="greeting",
+                        anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
                         relevant_text="Greet user",
                         explanation="Too brief",
                     )
                 ],
                 root_cause="Greeting too brief",
-                transcript_evidence="ASSISTANT: Hi",
+                transcript_evidence=[EvidenceQuote(quote="ASSISTANT: Hi")],
             ),
             fix=FixSuggestion(
                 changes=[
                     PromptChange(
-                        location_type="node_prompt",
-                        node_id="greeting",
+                        anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
                         original_text="Greet user",
                         proposed_text="Greet user warmly and ask how you can help",
                         rationale="More welcoming",
@@ -207,7 +231,7 @@ class TestFixAttemptResult:
             iteration=1,
             changes_applied=[
                 PromptChange(
-                    location_type="general_prompt",
+                    anchor=Anchor(kind=AnchorKind.GENERAL_PROMPT),
                     original_text="old",
                     proposed_text="better",
                     rationale="fix",

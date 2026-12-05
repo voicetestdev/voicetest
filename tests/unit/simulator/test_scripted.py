@@ -105,3 +105,23 @@ class TestScriptedUserSimulator:
         response = await sim.generate([])
 
         assert response is not None
+
+
+class TestScriptedSkipsTransferTarget:
+    @pytest.mark.asyncio
+    async def test_transfer_target_turns_are_not_replayed(self):
+        sim = ScriptedUserSimulator(
+            [
+                Message(role="user", content="Transfer me please."),
+                Message(
+                    role="user",
+                    content="Billing desk, this is Pat.",
+                    metadata={"speaker": "transfer_target"},
+                ),
+                Message(role="user", content="Hi Pat."),
+            ]
+        )
+
+        assert (await sim.generate([])).message == "Transfer me please."
+        assert (await sim.generate([])).message == "Hi Pat."
+        assert await sim.generate([]) is None

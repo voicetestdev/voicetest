@@ -19,6 +19,7 @@ from voicetest.services.agents import AgentService
 from voicetest.services.runs import RunService
 from voicetest.services.testing.cases import TestCaseService
 from voicetest.services.testing.execution import TestExecutionService
+from voicetest.services.versions import AgentVersionService
 from voicetest.util.concurrency import run_bounded
 from voicetest.util.retry import RetryError
 from voicetest.web.coordinator import RunCoordinator
@@ -45,19 +46,23 @@ class RunRunner:
         run_service: RunService,
         test_execution_service: TestExecutionService,
         coordinator: RunCoordinator,
+        version_service: AgentVersionService,
     ):
         self._agents = agent_service
         self._tests = test_case_service
         self._runs = run_service
         self._exec = test_execution_service
         self._coordinator = coordinator
+        self._versions = version_service
 
     async def execute(self, job: RunJob) -> None:
         """Execute the tests in `job`. Caller has already called `coordinator.start(run_id)`."""
         try:
-            _agent, graph = self._agents.load_graph(job.agent_id)
-        except (FileNotFoundError, ValueError):
+            _agent, graph, version = self._versions.load(job.agent_id)
+        except (FileNotFoundError, ValueError) as e:
+            await self._fail_run(job, f"Could not load agent: {e}")
             return
+        self._runs.set_agent_version(job.run_id, version["id"])
 
         metrics_config = self._agents.get_metrics_config(job.agent_id)
         options = job.options.model_copy(
@@ -86,6 +91,19 @@ class RunRunner:
             # connecting WS hits the endpoint's early-exit path (sees
             # `completed_at` in the DB + inactive coordinator, sends
             # `run_completed`, closes).
+            self._coordinator.end(job.run_id)
+
+    async def _fail_run(self, job: RunJob, message: str) -> None:
+        try:
+            for result_id in job.result_ids.values():
+                self._runs.mark_result_error(result_id, message)
+                await self._coordinator.broadcast(
+                    job.run_id,
+                    {"type": "test_error", "result_id": result_id, "error": message},
+                )
+            self._runs.complete(job.run_id)
+            await self._coordinator.broadcast(job.run_id, {"type": "run_completed"})
+        finally:
             self._coordinator.end(job.run_id)
 
     async def _run_one(

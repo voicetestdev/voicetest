@@ -5,15 +5,14 @@ import asyncio
 import pytest
 
 from voicetest.engine.session import ConversationState
-from voicetest.models.agent import AgentGraph
 from voicetest.models.events import JUDGE_INPUT_EVENTS
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
 from voicetest.services.agents import AgentService
+from voicetest.services.replay import _recorded_start_speaker
 from voicetest.services.runs import RunService
-from voicetest.services.runs import _recorded_start_speaker
 from voicetest.services.settings import SettingsService
 from voicetest.services.testing.cases import TestCaseService
 
@@ -99,6 +98,27 @@ class TestCountRuns:
         svc.create_run(other["id"])
 
         assert svc.count_runs(agent_id) == 1
+
+
+class TestFixRunsHidden:
+    @pytest.fixture
+    def run_ids(self, agent_id, svc):
+        return {
+            purpose: svc.create_run(agent_id, purpose=purpose)["id"]
+            for purpose in (None, "test", "import", "fix_baseline", "fix_attempt")
+        }
+
+    def test_list_and_count_leave_out_fix_runs_by_default(self, agent_id, svc, run_ids):
+        listed = {r["id"] for r in svc.list_runs(agent_id)}
+
+        assert listed == {run_ids[None], run_ids["test"], run_ids["import"]}
+        assert svc.count_runs(agent_id) == 3
+
+    def test_include_fix_runs_lists_every_run(self, agent_id, svc, run_ids):
+        listed = {r["id"] for r in svc.list_runs(agent_id, include_fix_runs=True)}
+
+        assert listed == set(run_ids.values())
+        assert svc.count_runs(agent_id, include_fix_runs=True) == 5
 
 
 class TestGetRun:
@@ -366,15 +386,11 @@ class TestSaveCallAsRun:
         assert len(svc.list_runs(agent_id)) == 1
 
 
-def _empty_graph():
-    return AgentGraph(entry_node_id="x", nodes={}, source_type="test", source_metadata={})
-
-
 class TestReplayRun:
     @pytest.mark.asyncio
     async def test_raises_when_source_not_found(self, agent_id, svc):
         with pytest.raises(ValueError, match="Source run not found"):
-            await svc.replay_run("nonexistent", _empty_graph(), RunOptions())
+            await svc.replay_run("nonexistent", RunOptions())
 
     @pytest.mark.asyncio
     async def test_raises_when_source_has_no_results(self, agent_id, svc):
@@ -383,7 +399,7 @@ class TestReplayRun:
         svc.complete(empty_source["id"])
 
         with pytest.raises(ValueError, match="no results to replay"):
-            await svc.replay_run(empty_source["id"], _empty_graph(), RunOptions())
+            await svc.replay_run(empty_source["id"], RunOptions())
 
     @pytest.mark.asyncio
     async def test_replay_drives_scripted_simulator(
@@ -402,7 +418,7 @@ class TestReplayRun:
         )
         assert len(source["results"]) == 2
 
-        replay = await svc.replay_run(source["id"], _empty_graph(), RunOptions())
+        replay = await svc.replay_run(source["id"], RunOptions())
 
         # Two source Results → two replay Results
         assert len(replay["results"]) == 2
@@ -441,7 +457,7 @@ class TestReplayRun:
 
         monkeypatch.setattr("voicetest.engine.session.ConversationRunner.run", fake_run)
 
-        replay = await svc.replay_run(source["id"], _empty_graph(), RunOptions(concurrency=2))
+        replay = await svc.replay_run(source["id"], RunOptions(concurrency=2))
 
         assert peak == 2
         assert [r["test_name"] for r in replay["results"]] == [

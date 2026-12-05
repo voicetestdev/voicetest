@@ -571,13 +571,35 @@ class TestRetellCFExporter:
         result = export_retell_cf(graph_with_metadata)
         assert result["conversation_flow_id"] == "cf_test123"
         assert result["version"] == 2
-        assert result["model_temperature"] == 0.7
         assert result["start_speaker"] == "agent"
 
-    def test_export_preserves_model_choice(self, graph_with_metadata):
+    def test_export_converts_legacy_model_choice_to_model_config(self, graph_with_metadata):
         result = export_retell_cf(graph_with_metadata)
-        assert result["model_choice"]["type"] == "cascading"
-        assert result["model_choice"]["model"] == "gpt-4.1"
+        assert result["model_config"] == {
+            "type": "cascading",
+            "primary": {"model": "gpt-4.1"},
+            "temperature": 0.7,
+        }
+        assert "model_choice" not in result
+        assert "model_temperature" not in result
+
+    def test_export_keeps_imported_model_config(self):
+        model_config = {"type": "s2s", "primary": {"model": "gpt-realtime"}, "temperature": 0.2}
+        graph = AgentGraph(
+            nodes={
+                "main": AgentNode(
+                    id="main",
+                    state_prompt="Hello.",
+                    transitions=[],
+                    node_type=NodeType.CONVERSATION,
+                ),
+            },
+            entry_node_id="main",
+            source_type="retell",
+            source_metadata={"model_config": model_config},
+        )
+
+        assert export_retell_cf(graph)["model_config"] == model_config
 
     def test_export_equation_condition_type(self):
         graph = AgentGraph(
@@ -693,8 +715,7 @@ class TestRetellCFExporter:
         # end_call should not be in tools array (it's now a node)
         assert not any(t["name"] == "end_call" for t in result["tools"])
 
-    def test_export_uses_default_model_for_model_choice(self):
-        """When model_choice is not in metadata, use graph.default_model."""
+    def test_export_uses_default_model_for_model_config(self):
         graph = AgentGraph(
             nodes={
                 "main": AgentNode(
@@ -711,7 +732,7 @@ class TestRetellCFExporter:
         )
 
         result = export_retell_cf(graph)
-        assert result["model_choice"]["model"] == "gpt-5.1"
+        assert result["model_config"] == {"type": "cascading", "primary": {"model": "gpt-5.1"}}
 
     def test_export_begin_message_prepended_to_entry_node(self):
         """begin_message from metadata should be prepended to the entry node instruction."""

@@ -1,0 +1,1136 @@
+{
+  "call_type": "phone_call",
+  "call_id": "call_flow_judged_001",
+  "agent_id": "agent_acme_flow",
+  "agent_version": 3,
+  "agent_name": "Acme Support",
+  "call_status": "ended",
+  "start_timestamp": 1764590400000,
+  "end_timestamp": 1764590442000,
+  "duration_ms": 42000,
+  "disconnection_reason": "agent_hangup",
+  "from_number": "+14155550100",
+  "to_number": "+14155550199",
+  "direction": "inbound",
+  "retell_llm_dynamic_variables": {
+    "customer_name": "Dana",
+    "account_number": "A-1001"
+  },
+  "collected_dynamic_variables": {
+    "refund_confirmed": "true"
+  },
+  "transcript": "Agent: Hi Dana, thanks for calling Acme. How can I help you today?\nUser: I was charged twice on my last bill.\nAgent: I'm sorry about that. Let me look up account A-1001.\nAgent: I can see a duplicate charge of $42.50.\nAgent: Would you like a refund?\nUser: Actually, my internet is also down.\nAgent: Let's troubleshoot that first. Please restart your router.\nUser: Okay, it's back now.\nAgent: Great. Back to your bill: please press 1 to confirm the refund.\nAgent: Your refund is confirmed.\nUser: Thanks, bye.\nAgent: Thank you for calling Acme. Goodbye.",
+  "transcript_object": [
+    {
+      "role": "agent",
+      "content": "Hi Dana, thanks for calling Acme. How can I help you today?",
+      "words": [
+        {
+          "word": "Hi",
+          "start": 0.4,
+          "end": 0.7
+        },
+        {
+          "word": "Dana,",
+          "start": 0.75,
+          "end": 1.05
+        },
+        {
+          "word": "thanks",
+          "start": 1.1,
+          "end": 1.4
+        },
+        {
+          "word": "for",
+          "start": 1.45,
+          "end": 1.75
+        },
+        {
+          "word": "calling",
+          "start": 1.8,
+          "end": 2.1
+        },
+        {
+          "word": "Acme.",
+          "start": 2.15,
+          "end": 2.45
+        },
+        {
+          "word": "How",
+          "start": 2.5,
+          "end": 2.8
+        },
+        {
+          "word": "can",
+          "start": 2.85,
+          "end": 3.15
+        },
+        {
+          "word": "I",
+          "start": 3.2,
+          "end": 3.5
+        },
+        {
+          "word": "help",
+          "start": 3.55,
+          "end": 3.85
+        },
+        {
+          "word": "you",
+          "start": 3.9,
+          "end": 4.2
+        },
+        {
+          "word": "today?",
+          "start": 4.25,
+          "end": 4.55
+        }
+      ],
+      "metadata": {
+        "response_id": 0
+      }
+    },
+    {
+      "role": "user",
+      "content": "I was charged twice on my last bill.",
+      "words": [
+        {
+          "word": "I",
+          "start": 4.1,
+          "end": 4.4
+        },
+        {
+          "word": "was",
+          "start": 4.45,
+          "end": 4.75
+        },
+        {
+          "word": "charged",
+          "start": 4.8,
+          "end": 5.1
+        },
+        {
+          "word": "twice",
+          "start": 5.15,
+          "end": 5.45
+        },
+        {
+          "word": "on",
+          "start": 5.5,
+          "end": 5.8
+        },
+        {
+          "word": "my",
+          "start": 5.85,
+          "end": 6.15
+        },
+        {
+          "word": "last",
+          "start": 6.2,
+          "end": 6.5
+        },
+        {
+          "word": "bill.",
+          "start": 6.55,
+          "end": 6.85
+        }
+      ]
+    },
+    {
+      "role": "agent",
+      "content": "I'm sorry about that. Let me look up account A-1001.",
+      "words": [
+        {
+          "word": "I'm",
+          "start": 7.0,
+          "end": 7.3
+        },
+        {
+          "word": "sorry",
+          "start": 7.35,
+          "end": 7.65
+        },
+        {
+          "word": "about",
+          "start": 7.7,
+          "end": 8.0
+        },
+        {
+          "word": "that.",
+          "start": 8.05,
+          "end": 8.35
+        },
+        {
+          "word": "Let",
+          "start": 8.4,
+          "end": 8.7
+        },
+        {
+          "word": "me",
+          "start": 8.75,
+          "end": 9.05
+        },
+        {
+          "word": "look",
+          "start": 9.1,
+          "end": 9.4
+        },
+        {
+          "word": "up",
+          "start": 9.45,
+          "end": 9.75
+        },
+        {
+          "word": "account",
+          "start": 9.8,
+          "end": 10.1
+        },
+        {
+          "word": "A-1001.",
+          "start": 10.15,
+          "end": 10.45
+        }
+      ],
+      "metadata": {
+        "response_id": 1
+      }
+    },
+    {
+      "role": "agent",
+      "content": "I can see a duplicate charge of $42.50.",
+      "words": [
+        {
+          "word": "I",
+          "start": 11.2,
+          "end": 11.5
+        },
+        {
+          "word": "can",
+          "start": 11.55,
+          "end": 11.85
+        },
+        {
+          "word": "see",
+          "start": 11.9,
+          "end": 12.2
+        },
+        {
+          "word": "a",
+          "start": 12.25,
+          "end": 12.55
+        },
+        {
+          "word": "duplicate",
+          "start": 12.6,
+          "end": 12.9
+        },
+        {
+          "word": "charge",
+          "start": 12.95,
+          "end": 13.25
+        },
+        {
+          "word": "of",
+          "start": 13.3,
+          "end": 13.6
+        },
+        {
+          "word": "$42.50.",
+          "start": 13.65,
+          "end": 13.95
+        }
+      ],
+      "metadata": {
+        "response_id": 2
+      }
+    },
+    {
+      "role": "agent",
+      "content": "Would you like a refund?",
+      "words": [
+        {
+          "word": "Would",
+          "start": 13.4,
+          "end": 13.7
+        },
+        {
+          "word": "you",
+          "start": 13.75,
+          "end": 14.05
+        },
+        {
+          "word": "like",
+          "start": 14.1,
+          "end": 14.4
+        },
+        {
+          "word": "a",
+          "start": 14.45,
+          "end": 14.75
+        },
+        {
+          "word": "refund?",
+          "start": 14.8,
+          "end": 15.1
+        }
+      ],
+      "metadata": {
+        "response_id": 2
+      }
+    },
+    {
+      "role": "user",
+      "content": "Actually, my internet is also down.",
+      "words": [
+        {
+          "word": "Actually,",
+          "start": 15.0,
+          "end": 15.3
+        },
+        {
+          "word": "my",
+          "start": 15.35,
+          "end": 15.65
+        },
+        {
+          "word": "internet",
+          "start": 15.7,
+          "end": 16.0
+        },
+        {
+          "word": "is",
+          "start": 16.05,
+          "end": 16.35
+        },
+        {
+          "word": "also",
+          "start": 16.4,
+          "end": 16.7
+        },
+        {
+          "word": "down.",
+          "start": 16.75,
+          "end": 17.05
+        }
+      ]
+    },
+    {
+      "role": "agent",
+      "content": "Let's troubleshoot that first. Please restart your router.",
+      "words": [
+        {
+          "word": "Let's",
+          "start": 17.8,
+          "end": 18.1
+        },
+        {
+          "word": "troubleshoot",
+          "start": 18.15,
+          "end": 18.45
+        },
+        {
+          "word": "that",
+          "start": 18.5,
+          "end": 18.8
+        },
+        {
+          "word": "first.",
+          "start": 18.85,
+          "end": 19.15
+        },
+        {
+          "word": "Please",
+          "start": 19.2,
+          "end": 19.5
+        },
+        {
+          "word": "restart",
+          "start": 19.55,
+          "end": 19.85
+        },
+        {
+          "word": "your",
+          "start": 19.9,
+          "end": 20.2
+        },
+        {
+          "word": "router.",
+          "start": 20.25,
+          "end": 20.55
+        }
+      ],
+      "metadata": {
+        "response_id": 3
+      }
+    },
+    {
+      "role": "user",
+      "content": "Okay, it's back now.",
+      "words": [
+        {
+          "word": "Okay,",
+          "start": 29.5,
+          "end": 29.8
+        },
+        {
+          "word": "it's",
+          "start": 29.85,
+          "end": 30.15
+        },
+        {
+          "word": "back",
+          "start": 30.2,
+          "end": 30.5
+        },
+        {
+          "word": "now.",
+          "start": 30.55,
+          "end": 30.85
+        }
+      ]
+    },
+    {
+      "role": "agent",
+      "content": "Great. Back to your bill: please press 1 to confirm the refund.",
+      "words": [
+        {
+          "word": "Great.",
+          "start": 31.0,
+          "end": 31.3
+        },
+        {
+          "word": "Back",
+          "start": 31.35,
+          "end": 31.65
+        },
+        {
+          "word": "to",
+          "start": 31.7,
+          "end": 32.0
+        },
+        {
+          "word": "your",
+          "start": 32.05,
+          "end": 32.35
+        },
+        {
+          "word": "bill:",
+          "start": 32.4,
+          "end": 32.7
+        },
+        {
+          "word": "please",
+          "start": 32.75,
+          "end": 33.05
+        },
+        {
+          "word": "press",
+          "start": 33.1,
+          "end": 33.4
+        },
+        {
+          "word": "1",
+          "start": 33.45,
+          "end": 33.75
+        },
+        {
+          "word": "to",
+          "start": 33.8,
+          "end": 34.1
+        },
+        {
+          "word": "confirm",
+          "start": 34.15,
+          "end": 34.45
+        },
+        {
+          "word": "the",
+          "start": 34.5,
+          "end": 34.8
+        },
+        {
+          "word": "refund.",
+          "start": 34.85,
+          "end": 35.15
+        }
+      ],
+      "metadata": {
+        "response_id": 4
+      }
+    },
+    {
+      "role": "agent",
+      "content": "Your refund is confirmed.",
+      "words": [
+        {
+          "word": "Your",
+          "start": 36.0,
+          "end": 36.3
+        },
+        {
+          "word": "refund",
+          "start": 36.35,
+          "end": 36.65
+        },
+        {
+          "word": "is",
+          "start": 36.7,
+          "end": 37.0
+        },
+        {
+          "word": "confirmed.",
+          "start": 37.05,
+          "end": 37.35
+        }
+      ],
+      "metadata": {
+        "response_id": 5
+      }
+    },
+    {
+      "role": "user",
+      "content": "Thanks, bye.",
+      "words": [
+        {
+          "word": "Thanks,",
+          "start": 38.3,
+          "end": 38.6
+        },
+        {
+          "word": "bye.",
+          "start": 38.65,
+          "end": 38.95
+        }
+      ]
+    },
+    {
+      "role": "agent",
+      "content": "Thank you for calling Acme. Goodbye.",
+      "words": [
+        {
+          "word": "Thank",
+          "start": 40.0,
+          "end": 40.3
+        },
+        {
+          "word": "you",
+          "start": 40.35,
+          "end": 40.65
+        },
+        {
+          "word": "for",
+          "start": 40.7,
+          "end": 41.0
+        },
+        {
+          "word": "calling",
+          "start": 41.05,
+          "end": 41.35
+        },
+        {
+          "word": "Acme.",
+          "start": 41.4,
+          "end": 41.7
+        },
+        {
+          "word": "Goodbye.",
+          "start": 41.75,
+          "end": 42.05
+        }
+      ],
+      "metadata": {
+        "response_id": 6
+      }
+    }
+  ],
+  "transcript_with_tool_calls": [
+    {
+      "role": "agent",
+      "content": "Hi Dana, thanks for calling Acme. How can I help you today?",
+      "words": [
+        {
+          "word": "Hi",
+          "start": 0.4,
+          "end": 0.7
+        },
+        {
+          "word": "Dana,",
+          "start": 0.75,
+          "end": 1.05
+        },
+        {
+          "word": "thanks",
+          "start": 1.1,
+          "end": 1.4
+        },
+        {
+          "word": "for",
+          "start": 1.45,
+          "end": 1.75
+        },
+        {
+          "word": "calling",
+          "start": 1.8,
+          "end": 2.1
+        },
+        {
+          "word": "Acme.",
+          "start": 2.15,
+          "end": 2.45
+        },
+        {
+          "word": "How",
+          "start": 2.5,
+          "end": 2.8
+        },
+        {
+          "word": "can",
+          "start": 2.85,
+          "end": 3.15
+        },
+        {
+          "word": "I",
+          "start": 3.2,
+          "end": 3.5
+        },
+        {
+          "word": "help",
+          "start": 3.55,
+          "end": 3.85
+        },
+        {
+          "word": "you",
+          "start": 3.9,
+          "end": 4.2
+        },
+        {
+          "word": "today?",
+          "start": 4.25,
+          "end": 4.55
+        }
+      ],
+      "metadata": {
+        "response_id": 0
+      }
+    },
+    {
+      "role": "user",
+      "content": "I was charged twice on my last bill.",
+      "words": [
+        {
+          "word": "I",
+          "start": 4.1,
+          "end": 4.4
+        },
+        {
+          "word": "was",
+          "start": 4.45,
+          "end": 4.75
+        },
+        {
+          "word": "charged",
+          "start": 4.8,
+          "end": 5.1
+        },
+        {
+          "word": "twice",
+          "start": 5.15,
+          "end": 5.45
+        },
+        {
+          "word": "on",
+          "start": 5.5,
+          "end": 5.8
+        },
+        {
+          "word": "my",
+          "start": 5.85,
+          "end": 6.15
+        },
+        {
+          "word": "last",
+          "start": 6.2,
+          "end": 6.5
+        },
+        {
+          "word": "bill.",
+          "start": 6.55,
+          "end": 6.85
+        }
+      ]
+    },
+    {
+      "role": "node_transition",
+      "former_node_id": "greeting",
+      "former_node_name": "Greeting",
+      "new_node_id": "billing",
+      "new_node_name": "Billing",
+      "transition_type": "normal"
+    },
+    {
+      "role": "agent",
+      "content": "I'm sorry about that. Let me look up account A-1001.",
+      "words": [
+        {
+          "word": "I'm",
+          "start": 7.0,
+          "end": 7.3
+        },
+        {
+          "word": "sorry",
+          "start": 7.35,
+          "end": 7.65
+        },
+        {
+          "word": "about",
+          "start": 7.7,
+          "end": 8.0
+        },
+        {
+          "word": "that.",
+          "start": 8.05,
+          "end": 8.35
+        },
+        {
+          "word": "Let",
+          "start": 8.4,
+          "end": 8.7
+        },
+        {
+          "word": "me",
+          "start": 8.75,
+          "end": 9.05
+        },
+        {
+          "word": "look",
+          "start": 9.1,
+          "end": 9.4
+        },
+        {
+          "word": "up",
+          "start": 9.45,
+          "end": 9.75
+        },
+        {
+          "word": "account",
+          "start": 9.8,
+          "end": 10.1
+        },
+        {
+          "word": "A-1001.",
+          "start": 10.15,
+          "end": 10.45
+        }
+      ],
+      "metadata": {
+        "response_id": 1
+      }
+    },
+    {
+      "role": "tool_call_invocation",
+      "tool_call_id": "tc_lookup_1",
+      "name": "lookup_account",
+      "arguments": "{\"account_number\": \"A-1001\"}",
+      "type": "custom"
+    },
+    {
+      "role": "tool_call_result",
+      "tool_call_id": "tc_lookup_1",
+      "content": "{\"balance\": 42.5, \"duplicate_charge\": true}",
+      "successful": true
+    },
+    {
+      "role": "agent",
+      "content": "I can see a duplicate charge of $42.50.",
+      "words": [
+        {
+          "word": "I",
+          "start": 11.2,
+          "end": 11.5
+        },
+        {
+          "word": "can",
+          "start": 11.55,
+          "end": 11.85
+        },
+        {
+          "word": "see",
+          "start": 11.9,
+          "end": 12.2
+        },
+        {
+          "word": "a",
+          "start": 12.25,
+          "end": 12.55
+        },
+        {
+          "word": "duplicate",
+          "start": 12.6,
+          "end": 12.9
+        },
+        {
+          "word": "charge",
+          "start": 12.95,
+          "end": 13.25
+        },
+        {
+          "word": "of",
+          "start": 13.3,
+          "end": 13.6
+        },
+        {
+          "word": "$42.50.",
+          "start": 13.65,
+          "end": 13.95
+        }
+      ],
+      "metadata": {
+        "response_id": 2
+      }
+    },
+    {
+      "role": "agent",
+      "content": "Would you like a refund?",
+      "words": [
+        {
+          "word": "Would",
+          "start": 13.4,
+          "end": 13.7
+        },
+        {
+          "word": "you",
+          "start": 13.75,
+          "end": 14.05
+        },
+        {
+          "word": "like",
+          "start": 14.1,
+          "end": 14.4
+        },
+        {
+          "word": "a",
+          "start": 14.45,
+          "end": 14.75
+        },
+        {
+          "word": "refund?",
+          "start": 14.8,
+          "end": 15.1
+        }
+      ],
+      "metadata": {
+        "response_id": 2
+      }
+    },
+    {
+      "role": "user",
+      "content": "Actually, my internet is also down.",
+      "words": [
+        {
+          "word": "Actually,",
+          "start": 15.0,
+          "end": 15.3
+        },
+        {
+          "word": "my",
+          "start": 15.35,
+          "end": 15.65
+        },
+        {
+          "word": "internet",
+          "start": 15.7,
+          "end": 16.0
+        },
+        {
+          "word": "is",
+          "start": 16.05,
+          "end": 16.35
+        },
+        {
+          "word": "also",
+          "start": 16.4,
+          "end": 16.7
+        },
+        {
+          "word": "down.",
+          "start": 16.75,
+          "end": 17.05
+        }
+      ]
+    },
+    {
+      "role": "node_transition",
+      "former_node_id": "billing",
+      "former_node_name": "Billing",
+      "new_node_id": "support",
+      "new_node_name": "Support",
+      "transition_type": "global"
+    },
+    {
+      "role": "agent",
+      "content": "Let's troubleshoot that first. Please restart your router.",
+      "words": [
+        {
+          "word": "Let's",
+          "start": 17.8,
+          "end": 18.1
+        },
+        {
+          "word": "troubleshoot",
+          "start": 18.15,
+          "end": 18.45
+        },
+        {
+          "word": "that",
+          "start": 18.5,
+          "end": 18.8
+        },
+        {
+          "word": "first.",
+          "start": 18.85,
+          "end": 19.15
+        },
+        {
+          "word": "Please",
+          "start": 19.2,
+          "end": 19.5
+        },
+        {
+          "word": "restart",
+          "start": 19.55,
+          "end": 19.85
+        },
+        {
+          "word": "your",
+          "start": 19.9,
+          "end": 20.2
+        },
+        {
+          "word": "router.",
+          "start": 20.25,
+          "end": 20.55
+        }
+      ],
+      "metadata": {
+        "response_id": 3
+      }
+    },
+    {
+      "role": "user",
+      "content": "Okay, it's back now.",
+      "words": [
+        {
+          "word": "Okay,",
+          "start": 29.5,
+          "end": 29.8
+        },
+        {
+          "word": "it's",
+          "start": 29.85,
+          "end": 30.15
+        },
+        {
+          "word": "back",
+          "start": 30.2,
+          "end": 30.5
+        },
+        {
+          "word": "now.",
+          "start": 30.55,
+          "end": 30.85
+        }
+      ]
+    },
+    {
+      "role": "node_transition",
+      "former_node_id": "support",
+      "former_node_name": "Support",
+      "new_node_id": "billing",
+      "new_node_name": "Billing",
+      "transition_type": "global_go_back"
+    },
+    {
+      "role": "agent",
+      "content": "Great. Back to your bill: please press 1 to confirm the refund.",
+      "words": [
+        {
+          "word": "Great.",
+          "start": 31.0,
+          "end": 31.3
+        },
+        {
+          "word": "Back",
+          "start": 31.35,
+          "end": 31.65
+        },
+        {
+          "word": "to",
+          "start": 31.7,
+          "end": 32.0
+        },
+        {
+          "word": "your",
+          "start": 32.05,
+          "end": 32.35
+        },
+        {
+          "word": "bill:",
+          "start": 32.4,
+          "end": 32.7
+        },
+        {
+          "word": "please",
+          "start": 32.75,
+          "end": 33.05
+        },
+        {
+          "word": "press",
+          "start": 33.1,
+          "end": 33.4
+        },
+        {
+          "word": "1",
+          "start": 33.45,
+          "end": 33.75
+        },
+        {
+          "word": "to",
+          "start": 33.8,
+          "end": 34.1
+        },
+        {
+          "word": "confirm",
+          "start": 34.15,
+          "end": 34.45
+        },
+        {
+          "word": "the",
+          "start": 34.5,
+          "end": 34.8
+        },
+        {
+          "word": "refund.",
+          "start": 34.85,
+          "end": 35.15
+        }
+      ],
+      "metadata": {
+        "response_id": 4
+      }
+    },
+    {
+      "role": "dtmf",
+      "digit": "1"
+    },
+    {
+      "role": "injected",
+      "content": "Caller is a premium member.",
+      "time_sec": 35.2
+    },
+    {
+      "role": "agent",
+      "content": "Your refund is confirmed.",
+      "words": [
+        {
+          "word": "Your",
+          "start": 36.0,
+          "end": 36.3
+        },
+        {
+          "word": "refund",
+          "start": 36.35,
+          "end": 36.65
+        },
+        {
+          "word": "is",
+          "start": 36.7,
+          "end": 37.0
+        },
+        {
+          "word": "confirmed.",
+          "start": 37.05,
+          "end": 37.35
+        }
+      ],
+      "metadata": {
+        "response_id": 5
+      }
+    },
+    {
+      "role": "user",
+      "content": "Thanks, bye.",
+      "words": [
+        {
+          "word": "Thanks,",
+          "start": 38.3,
+          "end": 38.6
+        },
+        {
+          "word": "bye.",
+          "start": 38.65,
+          "end": 38.95
+        }
+      ]
+    },
+    {
+      "role": "node_transition",
+      "former_node_id": "billing",
+      "former_node_name": "Billing",
+      "new_node_id": "end_call",
+      "new_node_name": "End Call",
+      "transition_type": "normal"
+    },
+    {
+      "role": "agent",
+      "content": "Thank you for calling Acme. Goodbye.",
+      "words": [
+        {
+          "word": "Thank",
+          "start": 40.0,
+          "end": 40.3
+        },
+        {
+          "word": "you",
+          "start": 40.35,
+          "end": 40.65
+        },
+        {
+          "word": "for",
+          "start": 40.7,
+          "end": 41.0
+        },
+        {
+          "word": "calling",
+          "start": 41.05,
+          "end": 41.35
+        },
+        {
+          "word": "Acme.",
+          "start": 41.4,
+          "end": 41.7
+        },
+        {
+          "word": "Goodbye.",
+          "start": 41.75,
+          "end": 42.05
+        }
+      ],
+      "metadata": {
+        "response_id": 6
+      }
+    },
+    {
+      "role": "tool_call_invocation",
+      "tool_call_id": "tc_end_1",
+      "name": "end_call",
+      "arguments": "{}",
+      "type": "end_call"
+    }
+  ],
+  "call_analysis": {
+    "call_summary": "Caller reported a duplicate charge and an outage; refund confirmed.",
+    "user_sentiment": "Positive",
+    "call_successful": true,
+    "in_voicemail": false
+  }
+}

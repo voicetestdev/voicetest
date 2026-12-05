@@ -5,6 +5,7 @@ import re
 from voicetest.judges.pattern import compile_pattern
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.rsi.metrics import tag_rule
 
 
 class RuleJudge:
@@ -82,7 +83,7 @@ class RuleJudge:
                     )
                 )
 
-        return results
+        return [tag_rule(r) for r in results]
 
     def _format_transcript(self, transcript: list[Message], use_heard: bool = False) -> str:
         """Format transcript for text matching."""

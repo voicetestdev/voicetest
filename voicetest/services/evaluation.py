@@ -10,6 +10,7 @@ from voicetest.models.events import JudgeInput
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.metrics import tag_external
 from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.settings import resolve_model
@@ -46,7 +47,8 @@ class EvaluationService:
                 for m in metrics
             ]
 
-        return await judge.evaluate_all(transcript, metrics)
+        results = await judge.evaluate_all(transcript, metrics)
+        return [tag_external(r, r.metric, r.metric) for r in results]
 
     async def audio_eval_result(
         self,

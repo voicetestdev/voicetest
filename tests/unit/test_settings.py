@@ -2,6 +2,7 @@
 
 import os
 
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
@@ -13,6 +14,7 @@ from voicetest.settings import load_settings
 from voicetest.settings import resolve_model
 from voicetest.settings import resolve_model_with_source
 from voicetest.settings import save_settings
+from voicetest.web.rest import app
 
 
 class TestSettings:
@@ -218,6 +220,51 @@ class TestExportSettings:
 
         loaded = load_settings(settings_file)
         assert loaded.export.layout is True
+
+
+class TestDiagnosisSettings:
+    def test_defaults(self):
+        diagnosis = Settings().diagnosis
+
+        assert diagnosis.score_tolerance == 0.1
+        assert diagnosis.max_calls == 50
+        assert diagnosis.write_skill_to_disk is False
+
+    def test_roundtrip_toml(self, tmp_path):
+        settings_file = tmp_path / ".voicetest.toml"
+        settings = Settings(
+            diagnosis={"score_tolerance": 0.25, "max_calls": 7, "write_skill_to_disk": True}
+        )
+
+        save_settings(settings, settings_file)
+
+        assert "[diagnosis]" in settings_file.read_text()
+        assert load_settings(settings_file).diagnosis == settings.diagnosis
+
+    def test_partial_section_uses_defaults(self, tmp_path):
+        settings_file = tmp_path / ".voicetest.toml"
+        settings_file.write_text("[diagnosis]\nmax_calls = 3\n")
+
+        diagnosis = load_settings(settings_file).diagnosis
+
+        assert diagnosis.max_calls == 3
+        assert diagnosis.score_tolerance == 0.1
+
+    @pytest.mark.parametrize(
+        "values",
+        [{"score_tolerance": -0.1}, {"score_tolerance": 1.5}, {"max_calls": 0}],
+    )
+    def test_rejects_out_of_range(self, values):
+        with pytest.raises(ValidationError):
+            Settings(diagnosis=values)
+
+    def test_rest_rejects_invalid_values(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        client = TestClient(app)
+        body = client.get("/api/settings").json()
+        body["diagnosis"]["max_calls"] = 0
+
+        assert client.put("/api/settings", json=body).status_code == 422
 
 
 class TestResolveModel:

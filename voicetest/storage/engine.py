@@ -5,6 +5,9 @@ import logging
 from sqlalchemy import Engine
 from sqlalchemy import create_engine
 from sqlalchemy import text
+from sqlalchemy.engine import URL
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
@@ -81,6 +84,77 @@ _MIGRATIONS: list[tuple[int, str, str | list[str], str]] = [
         "SELECT 1 FROM information_schema.columns "
         "WHERE table_name = 'agents' AND column_name = 'start_speaker'",
     ),
+    (
+        8,
+        "Add current_version_id to agents",
+        "ALTER TABLE agents ADD COLUMN current_version_id VARCHAR",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'agents' AND column_name = 'current_version_id'",
+    ),
+    (
+        9,
+        "Add agent_version_id, metrics_config_hash and purpose to runs",
+        [
+            "ALTER TABLE runs ADD COLUMN agent_version_id VARCHAR",
+            "ALTER TABLE runs ADD COLUMN metrics_config_hash VARCHAR",
+            "ALTER TABLE runs ADD COLUMN purpose VARCHAR",
+        ],
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'runs' AND column_name = 'purpose'",
+    ),
+    (
+        10,
+        "Backfill runs.purpose from their results",
+        [
+            "UPDATE runs SET purpose = 'test' WHERE purpose IS NULL AND EXISTS ("
+            "SELECT 1 FROM results WHERE results.run_id = runs.id "
+            "AND results.test_case_id IS NOT NULL)",
+            "UPDATE runs SET purpose = 'live' WHERE purpose IS NULL AND EXISTS ("
+            "SELECT 1 FROM results WHERE results.run_id = runs.id AND results.call_id IS NOT NULL)",
+            "UPDATE runs SET purpose = 'import' WHERE purpose IS NULL "
+            "AND EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id) "
+            "AND NOT EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id "
+            "AND (results.source_kind IS NULL OR results.source_kind <> 'imported'))",
+        ],
+        "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE purpose IS NULL AND ("
+        "EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id "
+        "AND (results.test_case_id IS NOT NULL OR results.call_id IS NOT NULL)) "
+        "OR (EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id) "
+        "AND NOT EXISTS (SELECT 1 FROM results WHERE results.run_id = runs.id "
+        "AND (results.source_kind IS NULL OR results.source_kind <> 'imported')))))",
+    ),
+    (
+        11,
+        "Add dynamic_variables, source_result_id and call_ref to results",
+        [
+            "ALTER TABLE results ADD COLUMN dynamic_variables JSON",
+            "ALTER TABLE results ADD COLUMN source_result_id VARCHAR",
+            "ALTER TABLE results ADD COLUMN call_ref VARCHAR",
+        ],
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'results' AND column_name = 'call_ref'",
+    ),
+    (
+        12,
+        "Add agent_version_id to calls",
+        "ALTER TABLE calls ADD COLUMN agent_version_id VARCHAR",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'calls' AND column_name = 'agent_version_id'",
+    ),
+    (
+        13,
+        "Add dynamic_variables_hash to results",
+        "ALTER TABLE results ADD COLUMN dynamic_variables_hash VARCHAR",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'results' AND column_name = 'dynamic_variables_hash'",
+    ),
+    (
+        14,
+        "Add source_metadata to results",
+        "ALTER TABLE results ADD COLUMN source_metadata JSON",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'results' AND column_name = 'source_metadata'",
+    ),
 ]
 
 
@@ -123,6 +197,14 @@ def _has_table(conn, table_name: str) -> bool:
     return result.fetchone() is not None
 
 
+def _verified(engine: Engine, verify_sql: str) -> bool:
+    try:
+        with engine.connect() as conn:
+            return conn.execute(text(verify_sql)).fetchone() is not None
+    except SQLAlchemyError:
+        return False
+
+
 def _migrate_schema(engine: Engine) -> None:
     """Run pending schema migrations.
 
@@ -140,25 +222,23 @@ def _migrate_schema(engine: Engine) -> None:
 
         current = _get_current_version(conn)
 
-        # Detect phantom stamps where the version row exists but the migration
-        # was never actually applied (rare DB-corruption recovery path)
-        for version, description, _sql, verify_sql in _MIGRATIONS:
-            if version > current:
-                break
-            result = conn.execute(text(verify_sql))
-            if result.fetchone() is None:
-                logger.warning(
-                    "Phantom migration %d detected (%s) — re-running",
-                    version,
-                    description,
-                )
-                conn.execute(
-                    text("DELETE FROM schema_version WHERE version = :v"),
-                    {"v": version},
-                )
-                current = _get_current_version(conn)
+    phantoms = {
+        version
+        for version, _description, _sql, verify_sql in _MIGRATIONS
+        if version <= current and not _verified(engine, verify_sql)
+    }
+    if phantoms:
+        with engine.begin() as conn:
+            for version, description, _sql, _verify in _MIGRATIONS:
+                if version in phantoms:
+                    logger.warning(
+                        "Phantom migration %d detected (%s) — re-running", version, description
+                    )
+                    conn.execute(
+                        text("DELETE FROM schema_version WHERE version = :v"), {"v": version}
+                    )
 
-        pending = [m for m in _MIGRATIONS if m[0] > current]
+    pending = [m for m in _MIGRATIONS if m[0] > current or m[0] in phantoms]
 
     if not pending:
         logger.info("Schema up to date at version %d", current)
@@ -180,13 +260,14 @@ def _migrate_schema(engine: Engine) -> None:
     logger.info("Migrations complete — now at version %d", pending[-1][0])
 
 
-def create_db_engine(url: str | None = None) -> Engine:
-    """Create a SQLAlchemy engine.
+def is_duckdb_url(url: str | URL | None) -> bool:
+    if not url:
+        return True
+    return make_url(url).get_backend_name() == "duckdb"
 
-    If url is None, uses DuckDB at the default path from config.
-    For PostgreSQL (SaaS), pass a connection URL like:
-        postgresql://user:pass@host/db"""
-    if url is None:
+
+def create_db_engine(url: str | None = None) -> Engine:
+    if not url:
         db_path = get_db_path()
         db_path.parent.mkdir(parents=True, exist_ok=True)
         url = f"duckdb:///{db_path}"
@@ -201,7 +282,7 @@ def create_db_engine(url: str | None = None) -> Engine:
     #   threads until the connection is returned.
     # - Other (e.g. Postgres): default QueuePool with pre-ping and recycling.
     use_nullpool = "neon" in url.lower() or "pooler_mode" in url.lower()
-    is_duckdb = url.startswith("duckdb")
+    is_duckdb = is_duckdb_url(url)
 
     pool_kwargs: dict = {"echo": False}
     if use_nullpool:
@@ -222,11 +303,6 @@ def create_db_engine(url: str | None = None) -> Engine:
 
 
 def get_session_factory(engine: Engine) -> sessionmaker[Session]:
-    """Create a session factory bound to the given engine.
-
-    For DuckDB engines, returns a session factory whose sessions are
-    instrumented to serialize concurrent access on a single lock (see
-    voicetest/storage/duckdb.py). Other backends get the plain sessionmaker."""
-    if str(engine.url).startswith("duckdb"):
+    if is_duckdb_url(engine.url):
         return DuckDBSessionMaker(bind=engine)
     return sessionmaker(bind=engine)

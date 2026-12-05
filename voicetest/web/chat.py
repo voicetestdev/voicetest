@@ -52,6 +52,7 @@ class ChatManager:
         call_repo: Any,
         agent_model: str | None = None,
         dynamic_variables: dict | None = None,
+        agent_version_id: str | None = None,
     ) -> dict:
         """Start a text chat session.
 
@@ -69,7 +70,7 @@ class ChatManager:
         engine = ConversationEngine(graph, model, RunOptions(), dynamic_variables=dynamic_variables)
 
         # Persist using the Call table
-        call_record = call_repo.create(agent_id, room_name)
+        call_record = call_repo.create(agent_id, room_name, agent_version_id=agent_version_id)
         call_repo.update_status(call_record["id"], "active")
 
         active_chat = ActiveChat(

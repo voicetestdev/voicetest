@@ -152,7 +152,7 @@ class TestAgentsCRUD:
         response = db_client.get("/api/agents/nonexistent-id")
         assert response.status_code == 404
 
-    def test_get_agent_graph_with_stale_schema_returns_400(self, db_client):
+    def test_get_agent_graph_with_stale_schema_migrates_it(self, db_client):
         repo = db_client.app.state.container.resolve(AgentRepository)
         record = repo.create(
             name="Legacy",
@@ -175,8 +175,10 @@ class TestAgentsCRUD:
 
         response = db_client.get(f"/api/agents/{record['id']}/graph")
 
-        assert response.status_code == 400
-        assert "migrate-node-types" in response.json()["detail"]
+        assert response.status_code == 200
+        assert response.json()["nodes"]["greeting"]["node_type"] == "conversation"
+        versions = db_client.get(f"/api/agents/{record['id']}/versions").json()
+        assert [v["origin"] for v in versions] == ["migration"]
 
     def test_update_agent(self, db_client, sample_retell_config):
         create_response = db_client.post(

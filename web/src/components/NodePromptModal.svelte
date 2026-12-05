@@ -74,7 +74,7 @@
     saving = true;
     try {
       // Save the prompt
-      let result = await api.updatePrompt(agentId, nodeId, editedNodePrompt);
+      let result = await api.updatePrompt(agentId, { kind: "node_prompt", node_id: nodeId }, editedNodePrompt);
 
       // Save global node setting if applicable
       if (isGlobal && editedCondition.trim()) {

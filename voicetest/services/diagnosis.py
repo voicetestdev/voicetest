@@ -3,14 +3,26 @@
 from voicetest.judges.diagnosis import DiagnosisJudge
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import MetricsConfig
+from voicetest.models.diagnosis import AttemptVerdict
 from voicetest.models.diagnosis import Diagnosis
 from voicetest.models.diagnosis import DiagnosisResult
+from voicetest.models.diagnosis import FailureGroup
 from voicetest.models.diagnosis import FixAttemptResult
 from voicetest.models.diagnosis import FixSuggestion
+from voicetest.models.diagnosis import GroupedFailure
+from voicetest.models.diagnosis import GroupedFinding
 from voicetest.models.diagnosis import PromptChange
+from voicetest.models.diagnosis import ProposedGuideline
 from voicetest.models.results import MetricResult
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.apply import apply_changes
+from voicetest.rsi.compare import DEFAULT_SCORE_TOLERANCE
+from voicetest.rsi.compare import attempt_verdict
+from voicetest.rsi.compare import compare_call
+from voicetest.rsi.compare import failed_keys
+from voicetest.rsi.formatting import DynamicVariableContext
+from voicetest.rsi.formatting import variable_values
 from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.settings import resolve_model
@@ -40,14 +52,89 @@ class DiagnosisService:
         failed_metrics: list[MetricResult],
         test_scenario: str,
         judge_model: str | None = None,
+        dynamic_variables: DynamicVariableContext | None = None,
+        guidelines: str | None = None,
     ) -> DiagnosisResult:
-        """Diagnose a test failure and suggest a fix."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
         diagnosis = await judge.diagnose(
-            graph, transcript, nodes_visited, failed_metrics, test_scenario
+            graph,
+            transcript,
+            nodes_visited,
+            failed_metrics,
+            test_scenario,
+            dynamic_variables=dynamic_variables,
+            guidelines=guidelines,
         )
-        fix = await judge.suggest_fix(graph, diagnosis, failed_metrics)
+        fix = await judge.suggest_fix(
+            graph,
+            diagnosis,
+            failed_metrics,
+            dynamic_variables=dynamic_variables,
+            guidelines=guidelines,
+        )
         return DiagnosisResult(diagnosis=diagnosis, fix=fix)
+
+    async def diagnose(
+        self,
+        graph: AgentGraph,
+        transcript: list,
+        nodes_visited: list[str],
+        failed_metrics: list[MetricResult],
+        test_scenario: str,
+        judge_model: str | None = None,
+        dynamic_variables: DynamicVariableContext | None = None,
+        guidelines: str | None = None,
+    ) -> Diagnosis:
+        judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
+        return await judge.diagnose(
+            graph,
+            transcript,
+            nodes_visited,
+            failed_metrics,
+            test_scenario,
+            dynamic_variables=dynamic_variables,
+            guidelines=guidelines,
+        )
+
+    async def group_failures(
+        self,
+        place: str,
+        failures: list[GroupedFailure],
+        open_findings: list[GroupedFinding],
+        judge_model: str | None = None,
+    ) -> list[FailureGroup]:
+        judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
+        return await judge.group_failures(place, failures, open_findings)
+
+    async def propose_guideline(
+        self,
+        kind: str,
+        finding: str,
+        anchors: list[str],
+        evidence: str,
+        attempts: str,
+        judge_model: str | None = None,
+    ) -> ProposedGuideline:
+        judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
+        return await judge.propose_guideline(kind, finding, anchors, evidence, attempts)
+
+    async def suggest_fix(
+        self,
+        graph: AgentGraph,
+        diagnosis: Diagnosis,
+        failed_metrics: list[MetricResult],
+        judge_model: str | None = None,
+        dynamic_variables: DynamicVariableContext | None = None,
+        guidelines: str | None = None,
+    ) -> FixSuggestion:
+        judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
+        return await judge.suggest_fix(
+            graph,
+            diagnosis,
+            failed_metrics,
+            dynamic_variables=dynamic_variables,
+            guidelines=guidelines,
+        )
 
     async def apply_and_rerun(
         self,
@@ -58,79 +145,64 @@ class DiagnosisService:
         iteration: int,
         options: RunOptions | None = None,
         metrics_config: MetricsConfig | None = None,
+        score_tolerance: float = DEFAULT_SCORE_TOLERANCE,
     ) -> FixAttemptResult:
-        """Apply changes to graph, rerun test, and compare results."""
-        modified_graph = self.apply_fix_to_graph(graph, changes)
+        modified_graph, applied, skipped = apply_changes(
+            graph, changes, variable_values(test_case.dynamic_variables)
+        )
         result = await self._execution.run_test(modified_graph, test_case, options, metrics_config)
 
-        original_scores = {
-            m.metric: (m.score if m.score is not None else (1.0 if m.passed else 0.0))
-            for m in original_metrics
-        }
-        new_scores = {
-            m.metric: (m.score if m.score is not None else (1.0 if m.passed else 0.0))
-            for m in result.metric_results
-        }
+        outcomes = compare_call(
+            original_metrics,
+            result.metric_results,
+            target_keys=failed_keys(original_metrics),
+            tolerance=score_tolerance,
+        )
+        verdict = attempt_verdict(outcomes)
 
         return FixAttemptResult(
             iteration=iteration,
-            changes_applied=changes,
+            changes_applied=[a.change for a in applied],
+            changes_skipped=skipped,
             test_passed=result.status == "pass",
             metric_results=[m.model_dump() for m in result.metric_results],
-            improved=self.scores_improved(original_scores, new_scores),
-            original_scores=original_scores,
-            new_scores=new_scores,
+            verdict=verdict,
+            outcomes=outcomes,
+            improved=verdict in (AttemptVerdict.FIXED, AttemptVerdict.IMPROVED),
+            original_scores=_scores(original_metrics),
+            new_scores=_scores(result.metric_results),
         )
 
     async def revise_fix(
         self,
         graph: AgentGraph,
         diagnosis: Diagnosis,
-        prev_changes: list[PromptChange],
-        new_metrics: list[MetricResult],
+        attempts: list[FixAttemptResult],
         judge_model: str | None = None,
+        dynamic_variables: DynamicVariableContext | None = None,
+        guidelines: str | None = None,
     ) -> FixSuggestion:
-        """Revise a previous fix suggestion based on new metric results."""
         judge = DiagnosisJudge(self._resolve_judge_model(judge_model))
-        return await judge.revise_fix(graph, diagnosis, prev_changes, new_metrics)
+        return await judge.revise_fix(
+            graph, diagnosis, attempts, dynamic_variables=dynamic_variables, guidelines=guidelines
+        )
 
-    def apply_fix_to_graph(self, graph: AgentGraph, changes: list[PromptChange]) -> AgentGraph:
+    def apply_fix_to_graph(
+        self,
+        graph: AgentGraph,
+        changes: list[PromptChange],
+        dynamic_variables: dict[str, str] | None = None,
+    ) -> AgentGraph:
         """Apply proposed text changes to a deep copy of the agent graph.
 
-        Handles three location types:
-        - general_prompt: replaces source_metadata["general_prompt"]
-        - node_prompt: replaces node.state_prompt
-        - transition: replaces transition.condition.value
-
-        Skips changes that reference nonexistent nodes or transitions.
-        Does NOT persist anything."""
-        modified = graph.model_copy(deep=True)
-
-        for change in changes:
-            if change.location_type == "general_prompt":
-                if "general_prompt" in modified.source_metadata:
-                    modified.source_metadata["general_prompt"] = change.proposed_text
-
-            elif change.location_type == "node_prompt":
-                node = modified.nodes.get(change.node_id) if change.node_id else None
-                if node:
-                    node.state_prompt = change.proposed_text
-
-            elif change.location_type == "transition":
-                node = modified.nodes.get(change.node_id) if change.node_id else None
-                if node and change.transition_target_id:
-                    for t in node.transitions:
-                        if t.target_node_id == change.transition_target_id:
-                            t.condition.value = change.proposed_text
-                            break
-
+        Each change replaces its original_text within the anchored text; changes
+        that can't be applied unambiguously, or that target text supplied by
+        dynamic_variables, are skipped. Does NOT persist anything."""
+        modified, _applied, _skipped = apply_changes(graph, changes, dynamic_variables)
         return modified
 
-    def scores_improved(self, original: dict[str, float], new: dict[str, float]) -> bool:
-        """Check if average scores improved."""
-        if not original or not new:
-            return False
 
-        orig_avg = sum(original.values()) / len(original)
-        new_avg = sum(new.values()) / len(new)
-        return new_avg > orig_avg
+def _scores(metrics: list[MetricResult]) -> dict[str, float]:
+    return {
+        m.metric: (m.score if m.score is not None else (1.0 if m.passed else 0.0)) for m in metrics
+    }

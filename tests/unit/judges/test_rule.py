@@ -186,3 +186,18 @@ class TestRuleJudge:
         )
         assert len(results) == 1
         assert results[0].passed
+
+
+class TestRuleIdentity:
+    @pytest.mark.asyncio
+    async def test_rule_results_keyed_by_rule_text_without_criterion(
+        self, judge, sample_transcript
+    ):
+        results = await judge.evaluate(
+            sample_transcript, includes=["help"], excludes=["bye"], patterns=["*help*"]
+        )
+        assert [(r.kind, r.key, r.criterion) for r in results] == [
+            ("rule", "includes: help", None),
+            ("rule", "excludes: bye", None),
+            ("rule", "pattern: *help*", None),
+        ]

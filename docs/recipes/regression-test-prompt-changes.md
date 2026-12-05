@@ -75,4 +75,4 @@ Once you've manually validated the loop a few times, automate it. The [GitHub Ac
 
 - [Diagnose a failing test](diagnose-failing-test.md) — when a regression appears, voicetest can propose the fix
 - [Run in GitHub Actions](ci-github-actions.md) — make this loop automatic
-- [Features: Diagnosis & auto-fix](../features.md#diagnosis-auto-fix) — full reference
+- [Features: Diagnosis & findings](../features.md#diagnosis-findings) — full reference

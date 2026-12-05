@@ -1,31 +1,52 @@
 """Run service: persisted test run management."""
 
+from dataclasses import dataclass
 from datetime import datetime
 import logging
 
-from voicetest.engine.session import ConversationRunner
 from voicetest.judges.metric import conversation_for_judge
 from voicetest.models.agent import AgentGraph
 from voicetest.models.events import JUDGE_INPUT_EVENTS
+from voicetest.models.fix_loop import ACTIVE_STATUSES
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
 from voicetest.models.test_case import RunOptions
-from voicetest.models.test_case import StartSpeaker
 from voicetest.models.test_case import TestCase
+from voicetest.rsi.metrics import judged_status
+from voicetest.rsi.metrics import metrics_config_hash
 from voicetest.services.agents import AgentService
+from voicetest.services.replay import Replayer
+from voicetest.services.replay import ReplayParams
 from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.services.testing.execution import resolve_run_options
-from voicetest.simulator.scripted import ScriptedUserSimulator
+from voicetest.services.versions import AgentVersionService
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import RunRepository
 from voicetest.storage.repositories import TestCaseRepository
 from voicetest.util.concurrency import run_bounded
+from voicetest.web.coordinator import RunCoordinator
 from voicetest.web.run_feed import RunFeed
 
 
 _logger = logging.getLogger(__name__)
+
+PURPOSE_TEST = "test"
+PURPOSE_IMPORT = "import"
+PURPOSE_LIVE = "live"
+PURPOSE_REPLAY = "replay"
+
+
+@dataclass
+class ReplayJob:
+    run_id: str
+    agent_id: str
+    started_at: datetime | str
+    graph: AgentGraph
+    sources: list[dict]
+    result_ids: list[str]
+    params: ReplayParams
 
 
 class RunService:
@@ -40,6 +61,9 @@ class RunService:
         test_execution_service: TestExecutionService,
         settings_service: SettingsService,
         run_feed: RunFeed,
+        version_service: AgentVersionService,
+        coordinator: RunCoordinator,
+        replayer: Replayer,
     ):
         self._runs = run_repo
         self._agents = agent_repo
@@ -48,6 +72,9 @@ class RunService:
         self._test_execution = test_execution_service
         self._settings = settings_service
         self._feed = run_feed
+        self._versions = version_service
+        self._coordinator = coordinator
+        self._replayer = replayer
 
     def _publish(self, *, run_id: str | None = None, result_id: str | None = None) -> None:
         if not self._feed.watched:
@@ -56,18 +83,36 @@ class RunService:
         if ref:
             self._feed.publish(ref[0], {"type": "run_updated", "run_id": ref[1]})
 
-    def create_run(self, agent_id: str) -> dict:
-        """Create a new run."""
-        run = self._runs.create(agent_id)
+    def create_run(
+        self,
+        agent_id: str,
+        *,
+        purpose: str | None = None,
+        agent_version_id: str | None = None,
+    ) -> dict:
+        run = self._runs.create(
+            agent_id,
+            agent_version_id=agent_version_id,
+            metrics_config_hash=metrics_config_hash(
+                self._agent_service.get_metrics_config(agent_id)
+            ),
+            purpose=purpose,
+        )
         self._feed.publish(agent_id, {"type": "run_updated", "run_id": run["id"]})
         return run
 
-    def list_runs(self, agent_id: str, limit: int = 50, offset: int = 0) -> list[dict]:
-        """List runs for an agent with result summary counts, newest first."""
-        return self._runs.list_for_agent_with_summary(agent_id, limit, offset=offset)
+    def set_agent_version(self, run_id: str, agent_version_id: str | None) -> None:
+        self._runs.set_agent_version(run_id, agent_version_id)
 
-    def count_runs(self, agent_id: str) -> int:
-        return self._runs.count_for_agent(agent_id)
+    def list_runs(
+        self, agent_id: str, limit: int = 50, offset: int = 0, include_fix_runs: bool = False
+    ) -> list[dict]:
+        return self._runs.list_for_agent_with_summary(
+            agent_id, limit, offset=offset, include_fix_runs=include_fix_runs
+        )
+
+    def count_runs(self, agent_id: str, include_fix_runs: bool = False) -> int:
+        return self._runs.count_for_agent(agent_id, include_fix_runs=include_fix_runs)
 
     def get_run(self, run_id: str) -> dict | None:
         """Get a run with all results, enriched with dynamic variables."""
@@ -87,7 +132,7 @@ class RunService:
                     dv_map[tc["id"]] = tc["dynamic_variables"]
             for r in run["results"]:
                 dv = dv_map.get(r.get("test_case_id"))
-                if dv:
+                if dv and not r.get("dynamic_variables"):
                     r["dynamic_variables"] = dv
 
         return run
@@ -109,6 +154,11 @@ class RunService:
         )
         self._publish(run_id=run_id)
         return result_id
+
+    def run_in_use(self, run_id: str) -> bool:
+        if any(self._coordinator.is_active(rid) for rid in self._runs.with_fix_runs(run_id)):
+            return True
+        return self._runs.has_active_fix_loop(run_id, [s.value for s in ACTIVE_STATUSES])
 
     def delete_run(self, run_id: str) -> None:
         """Delete a run and all its results."""
@@ -254,7 +304,9 @@ class RunService:
             events=conversation if judge_input == JUDGE_INPUT_EVENTS else [],
         )
 
-        run = self.create_run(agent_id)
+        run = self.create_run(
+            agent_id, purpose=PURPOSE_LIVE, agent_version_id=call.get("agent_version_id")
+        )
         self.add_result(run["id"], test_result, call_id=call_id)
         self.complete(run["id"])
         return run["id"]
@@ -263,90 +315,166 @@ class RunService:
         """Back-compat alias — prefer add_result(run_id, result, call_id=...)."""
         return self.add_result(run_id, test_result, call_id=call_id)
 
-    def import_calls(self, agent_id: str, results: list[TestResult]) -> dict:
+    def import_calls(
+        self,
+        agent_id: str,
+        results: list[TestResult],
+        metrics: dict[str, list[MetricResult]] | None = None,
+    ) -> dict:
         """Persist a batch of imported call transcripts as a single Run.
 
         Creates one Run with N Results — each Result holds one call's transcript
-        with status="imported" and no test_case_id/call_id linkage. The Run is
-        marked complete immediately since imports are historical, not running.
+        with no test_case_id/call_id linkage. `metrics` holds externally judged
+        metric results keyed by call ID; a call with metrics is `pass` or `fail`,
+        one without stays `imported`. The Run is marked complete immediately since
+        imports are historical, not running.
 
         Returns the created Run record."""
-        run = self.create_run(agent_id)
+        metrics = metrics or {}
+        unknown = set(metrics) - {r.call_ref for r in results if r.call_ref}
+        if unknown:
+            raise ValueError(f"Metrics given for unknown call IDs: {sorted(unknown)}")
+        results = [
+            r.model_copy(
+                update={
+                    "metric_results": metrics[r.call_ref],
+                    "status": judged_status(metrics[r.call_ref]),
+                }
+            )
+            if r.call_ref in metrics and metrics[r.call_ref]
+            else r
+            for r in results
+        ]
+        try:
+            _agent, _graph, version = self._versions.load(agent_id)
+        except FileNotFoundError:
+            version = None
+        run = self.create_run(
+            agent_id,
+            purpose=PURPOSE_IMPORT,
+            agent_version_id=version["id"] if version else None,
+        )
         for result in results:
             self.add_result(run["id"], result)
         self.complete(run["id"])
         return self.get_run(run["id"])
 
-    async def replay_run(
-        self,
-        source_run_id: str,
-        graph: AgentGraph,
-        options: RunOptions | None = None,
-    ) -> dict:
-        """Replay a source Run against the agent's current graph.
+    def set_result_metrics(self, result_id: str, metrics: list[MetricResult]) -> dict:
+        result = self._runs.get_result(result_id)
+        if result is None:
+            raise ValueError(f"Result not found: {result_id}")
+        if metrics:
+            status = judged_status(metrics)
+        elif result.get("source_kind") == "imported":
+            status = "imported"
+        else:
+            status = result["status"]
+        updated = self._runs.set_metrics(result_id, metrics, status)
+        self._publish(result_id=result_id)
+        return updated
 
-        For each Result in the source Run, drives a fresh conversation against
-        `graph` using a ScriptedUserSimulator that yields the source's recorded
-        user turns in order. The live agent's responses replace the recorded
-        ones. Each replay produces a new Result inside a new Run.
+    def start_replay(self, source_run_id: str, options: RunOptions | None = None) -> ReplayJob:
+        """Create a replay run for a source run and register it as active.
 
-        Status is "pass" by default — replay results are passive captures of
-        live behavior; judging happens later when metrics are configured."""
+        The new run has one pending result per source result; `execute_replay`
+        fills them in. Raises ValueError when the source is missing or empty."""
         source = self.get_run(source_run_id)
         if not source:
             raise ValueError(f"Source run not found: {source_run_id}")
         if not source["results"]:
             raise ValueError(f"Source run has no results to replay: {source_run_id}")
 
-        options = resolve_run_options(options, self._settings)
-        new_run = self.create_run(source["agent_id"])
+        agent_id = source["agent_id"]
+        _agent, graph, version = self._versions.load(agent_id)
+        options = resolve_run_options(options, self._settings).model_copy(
+            update={"audio_eval": False}
+        )
+        run = self.create_run(agent_id, purpose=PURPOSE_REPLAY, agent_version_id=version["id"])
+        result_ids = [
+            self._runs.create_pending_result(
+                run["id"],
+                source_result.get("test_case_id"),
+                f"Replay of {source_result.get('test_name') or 'call'}",
+            )
+            for source_result in source["results"]
+        ]
+        self._coordinator.start(run["id"])
+        return ReplayJob(
+            run_id=run["id"],
+            agent_id=agent_id,
+            started_at=run["started_at"],
+            graph=graph,
+            sources=source["results"],
+            result_ids=result_ids,
+            params=ReplayParams(
+                options=options,
+                metrics_snapshot=self._agent_service.get_metrics_config(agent_id),
+                start_speaker=self._agent_service.get_start_speaker(agent_id),
+            ),
+        )
 
-        async for _, replay_result in run_bounded(
-            source["results"],
-            lambda source_result: _replay_result(source_result, graph, options),
-            options.concurrency,
-            ordered=True,
+    async def execute_replay(self, job: ReplayJob) -> None:
+        try:
+
+            async def run_one(index: int) -> None:
+                await self._replay_one(job, index)
+
+            async for _ in run_bounded(
+                list(range(len(job.sources))), run_one, job.params.options.concurrency
+            ):
+                pass
+        finally:
+            self.complete(job.run_id)
+            try:
+                await self._coordinator.broadcast(job.run_id, {"type": "run_completed"})
+            finally:
+                self._coordinator.end(job.run_id)
+
+    async def _replay_one(self, job: ReplayJob, index: int) -> None:
+        source = job.sources[index]
+        result_id = job.result_ids[index]
+        if self._coordinator.is_run_cancelled(job.run_id) or self._coordinator.is_test_cancelled(
+            job.run_id, result_id
         ):
-            self.add_result(new_run["id"], replay_result)
+            self.mark_result_cancelled(result_id)
+            await self._coordinator.broadcast(
+                job.run_id, {"type": "test_cancelled", "result_id": result_id}
+            )
+            return
+        await self._coordinator.broadcast(
+            job.run_id,
+            {
+                "type": "test_started",
+                "result_id": result_id,
+                "test_case_id": source.get("test_case_id"),
+                "test_name": f"Replay of {source.get('test_name') or 'call'}",
+            },
+        )
 
-        self.complete(new_run["id"])
-        return self.get_run(new_run["id"])
+        async def on_turn(transcript: list[Message]) -> None:
+            self.update_transcript(result_id, transcript)
+            await self._coordinator.broadcast(
+                job.run_id,
+                {
+                    "type": "transcript_update",
+                    "result_id": result_id,
+                    "transcript": [m.model_dump(mode="json") for m in transcript],
+                },
+            )
 
+        outcome = await self._replayer.replay_call(job.graph, source, job.params, on_turn=on_turn)
+        self.complete_result(result_id, outcome.result)
+        if outcome.error is not None:
+            event = {"type": "test_error", "result_id": result_id, "error": outcome.error}
+        else:
+            event = {
+                "type": "test_completed",
+                "result_id": result_id,
+                "status": outcome.result.status,
+            }
+        await self._coordinator.broadcast(job.run_id, event)
 
-async def _replay_result(source_result: dict, graph: AgentGraph, options: RunOptions) -> TestResult:
-    transcript_data = source_result.get("transcript_json") or []
-    messages = [Message(**m) for m in transcript_data]
-
-    simulator = ScriptedUserSimulator(messages)
-    replay_options = options.model_copy(update={"start_speaker": _recorded_start_speaker(messages)})
-    runner = ConversationRunner(graph, replay_options)
-
-    # Runner takes a TestCase but only uses it in mock mode (which we
-    # aren't using). A minimal placeholder satisfies the type.
-    placeholder = TestCase(
-        name=f"Replay of {source_result.get('test_name', 'call')}",
-        user_prompt="",
-    )
-
-    state = await runner.run(placeholder, simulator)
-
-    return TestResult(
-        test_id=source_result.get("id"),
-        test_name=f"Replay of {source_result.get('test_name', 'call')}",
-        status="pass",
-        transcript=state.transcript,
-        turn_count=state.turn_count,
-        duration_ms=0,
-        end_reason=state.end_reason,
-        nodes_visited=state.nodes_visited,
-        tools_called=state.tools_called,
-    )
-
-
-def _recorded_start_speaker(messages: list[Message]) -> StartSpeaker | None:
-    for message in messages:
-        if message.role == "user":
-            return "user"
-        if message.role == "assistant":
-            return "agent"
-    return None
+    async def replay_run(self, source_run_id: str, options: RunOptions | None = None) -> dict:
+        job = self.start_replay(source_run_id, options)
+        await self.execute_replay(job)
+        return self.get_run(job.run_id)

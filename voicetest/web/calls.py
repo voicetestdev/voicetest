@@ -226,6 +226,7 @@ class CallManager:
         max_turns: int | None = None,
         test_id: str | None = None,
         on_caller_done: OnCallerDone | None = None,
+        agent_version_id: str | None = None,
     ) -> dict:
         """Start a new live call.
 
@@ -248,7 +249,9 @@ class CallManager:
 
         user_token = self.generate_token(room_name, "user", is_agent=False)
 
-        call_record = call_repo.create(agent_id, room_name, test_id=test_id)
+        call_record = call_repo.create(
+            agent_id, room_name, test_id=test_id, agent_version_id=agent_version_id
+        )
         call_repo.update_status(call_record["id"], "connecting")
 
         active_call = ActiveCall(

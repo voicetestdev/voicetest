@@ -49,3 +49,27 @@ describe("runConcurrency", () => {
     expect(concurrencyFor("agent-1", { "agent-1": 4 })).toBe(4);
   });
 });
+
+describe("findingsFilter", () => {
+  it("restores saved filter values and drops unknown ones", async () => {
+    const { findingsFilter } = await loadStoresWith(
+      JSON.stringify({ grouping: "node", status: "open", text: 3, bogus: "x" }),
+    );
+
+    expect(get(findingsFilter)).toEqual({
+      grouping: "node",
+      text: "",
+      status: "open",
+      anchorKind: "",
+      nodeId: "",
+      runId: "",
+      source: "",
+    });
+  });
+
+  it("falls back to all findings for an invalid grouping", async () => {
+    const { findingsFilter } = await loadStoresWith(JSON.stringify({ grouping: "weird" }));
+
+    expect(get(findingsFilter).grouping).toBe("all");
+  });
+});

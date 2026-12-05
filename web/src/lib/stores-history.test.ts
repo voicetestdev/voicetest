@@ -36,10 +36,14 @@ import {
   currentRunWithResults,
   currentView,
   forgetRun,
+  historySelection,
   initStores,
+  openHistory,
   now,
+  selectFinding,
   selectResult,
   selectRun,
+  selectedFindingId,
   selectedResultId,
   startRun,
 } from "./stores";
@@ -236,6 +240,95 @@ describe("browser history", () => {
     expect(get(currentRunId)).toBeNull();
     expect(window.location.hash).toBe("#/agent/a1/runs");
     expect(window.history.length).toBe(start);
+  });
+
+  it("Back from a finding detail returns to the findings list", async () => {
+    currentView.set("findings");
+    selectedFindingId.set(null);
+    await flush();
+    const start = window.history.length;
+
+    selectFinding("f1");
+    await flush();
+    expect(window.location.hash).toBe("#/agent/a1/findings/f1");
+    selectFinding("f2");
+    await flush();
+    expect(window.history.length).toBe(start + 2);
+
+    await goBack();
+    expect(get(selectedFindingId)).toBe("f1");
+    await goBack();
+    expect(get(selectedFindingId)).toBeNull();
+    expect(get(currentView)).toBe("findings");
+    expect(window.location.hash).toBe("#/agent/a1/findings");
+  });
+
+  it("restores a finding deep link without adding an entry", async () => {
+    const start = window.history.length;
+    window.history.replaceState(null, "", "#/agent/a1/findings/f9");
+
+    await applyHash();
+    await flush();
+
+    expect(get(currentView)).toBe("findings");
+    expect(get(selectedFindingId)).toBe("f9");
+    expect(window.history.length).toBe(start);
+    expect(window.location.hash).toBe("#/agent/a1/findings/f9");
+  });
+
+  it("the finding is only in the hash on the findings view", async () => {
+    selectFinding("f3");
+    await flush();
+
+    currentView.set("tests");
+    await flush();
+
+    expect(window.location.hash).toBe("#/agent/a1/tests");
+    expect(get(selectedFindingId)).toBe("f3");
+  });
+
+  it("opening history pushes, a first pick replaces and a pair pushes", async () => {
+    historySelection.set(null);
+    await flush();
+    const start = window.history.length;
+
+    openHistory();
+    await flush();
+    expect(window.location.hash).toBe("#/agent/a1/config/history");
+    expect(window.history.length).toBe(start + 1);
+
+    openHistory({ from: "v1", to: null });
+    await flush();
+    expect(window.location.hash).toBe("#/agent/a1/config/history/v1");
+    expect(window.history.length).toBe(start + 1);
+
+    openHistory({ from: "v1", to: "v3" });
+    await flush();
+    expect(window.location.hash).toBe("#/agent/a1/config/history/v1..v3");
+    expect(window.history.length).toBe(start + 2);
+
+    openHistory({ from: "v2", to: "v3" });
+    await flush();
+    expect(window.history.length).toBe(start + 3);
+
+    await goBack();
+    expect(get(historySelection)).toEqual({ from: "v1", to: "v3" });
+    await goBack();
+    expect(get(historySelection)).toEqual({ from: "v1", to: null });
+    await goBack();
+    expect(get(historySelection)).toBeNull();
+    expect(window.location.hash).toBe("#/agent/a1/config");
+  });
+
+  it("restores a history diff deep link", async () => {
+    window.history.replaceState(null, "", "#/agent/a1/config/history/va..vb");
+
+    await applyHash();
+    await flush();
+
+    expect(get(currentView)).toBe("config");
+    expect(get(historySelection)).toEqual({ from: "va", to: "vb" });
+    expect(window.location.hash).toBe("#/agent/a1/config/history/va..vb");
   });
 
   it("the clock reads the current time when a view subscribes", () => {

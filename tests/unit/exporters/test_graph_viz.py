@@ -2,6 +2,7 @@
 
 import pytest
 
+from voicetest.exporters.graph_viz import build_plot
 from voicetest.exporters.graph_viz import export_mermaid
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
@@ -418,3 +419,131 @@ class TestMermaidGlobalNode:
         """Graph without global nodes has no stroke styles."""
         result = export_mermaid(simple_graph)
         assert "stroke:#7c3aed" not in result
+
+
+def _global_graph() -> AgentGraph:
+    return AgentGraph(
+        nodes={
+            "greeting": AgentNode(
+                id="greeting",
+                state_prompt="Greet the caller.",
+                transitions=[
+                    Transition(
+                        id="to-router",
+                        target_node_id="router",
+                        condition=TransitionCondition(type="llm_prompt", value="Caller speaks"),
+                    )
+                ],
+                tools=[ToolDefinition(name="end_call", description="Hang up", parameters={})],
+                node_type=NodeType.CONVERSATION,
+            ),
+            "router": AgentNode(
+                id="router",
+                state_prompt="",
+                transitions=[
+                    Transition(
+                        id="eq",
+                        target_node_id="greeting",
+                        condition=TransitionCondition(
+                            type="equation",
+                            value="x == 1",
+                            equations=[EquationClause(left="x", operator="==", right="1")],
+                        ),
+                    ),
+                    Transition(
+                        id="else",
+                        target_node_id="done",
+                        condition=TransitionCondition(type="always", value=""),
+                    ),
+                ],
+                node_type=NodeType.LOGIC,
+            ),
+            "done": AgentNode(id="done", state_prompt="Bye.", node_type=NodeType.END),
+            "cancel": AgentNode(
+                id="cancel",
+                state_prompt="Ask about cancelling.",
+                global_node_setting=GlobalNodeSetting(
+                    condition="Caller wants to cancel",
+                    go_back_conditions=[
+                        GoBackCondition(
+                            id="gb-1",
+                            condition=TransitionCondition(type="llm_prompt", value="Changes mind"),
+                        )
+                    ],
+                ),
+                node_type=NodeType.CONVERSATION,
+            ),
+        },
+        entry_node_id="greeting",
+        source_type="retell",
+    )
+
+
+class TestBuildPlot:
+    def test_nodes_get_safe_ids_mapped_to_graph_ids(self):
+        plot = build_plot(_global_graph())
+
+        real = {n.id: n for n in plot.nodes if n.id}
+        assert [real[i].mid for i in ("greeting", "router", "done", "cancel")] == [
+            "n0",
+            "n1",
+            "n2",
+            "n3",
+        ]
+        assert real["greeting"].is_entry
+        assert real["cancel"].is_global
+        assert real["router"].type == "logic"
+        assert real["done"].type == "end"
+
+    def test_transitions_use_user_defined_edge_ids(self):
+        plot = build_plot(_global_graph())
+
+        edges = {e.id: e for e in plot.edges if e.id}
+        assert edges["to-router"].kind == "prompt"
+        assert edges["eq"].kind == "equation"
+        assert edges["else"].kind == "always"
+        assert (edges["to-router"].source, edges["to-router"].target) == ("greeting", "router")
+        mid = edges["to-router"].mid
+        assert f'n0 {mid}@-->|"Caller speaks"| n1' in plot.mermaid
+        assert f"n1 {edges['else'].mid}@--> n2" in plot.mermaid
+
+    def test_global_entry_and_go_back_are_dashed_markers(self):
+        plot = build_plot(_global_graph())
+
+        markers = {n.type: n.mid for n in plot.nodes if n.id is None}
+        assert set(markers) == {"global_entry", "go_back", "end_call"}
+        go_back = next(e for e in plot.edges if e.kind == "go_back")
+        assert (go_back.id, go_back.source, go_back.target) == ("gb-1", "cancel", None)
+        assert f'n3 {go_back.mid}@-.->|"Changes mind"| {markers["go_back"]}' in plot.mermaid
+        entry = next(e for e in plot.edges if e.kind == "global_entry")
+        assert (entry.id, entry.target) == (None, "cancel")
+        assert f"{markers['global_entry']} {entry.mid}@-.->" in plot.mermaid
+
+    def test_classes_per_node_type_and_edge_kind(self):
+        plot = build_plot(_global_graph())
+
+        lines = plot.mermaid.splitlines()
+        assert "    class n0,n3 nt_conversation" in lines
+        assert "    class n3 nt_global" in lines
+        assert "    class n0 nt_entry" in lines
+        assert any(line.startswith("    class ") and "ek_go_back" in line for line in lines)
+
+    def test_unknown_edge_target_is_skipped(self):
+        graph = _global_graph()
+        graph.nodes["done"].transitions.append(
+            Transition(
+                id="dangling",
+                target_node_id="missing",
+                condition=TransitionCondition(type="llm_prompt", value="x"),
+            )
+        )
+
+        plot = build_plot(graph)
+
+        assert all(e.id != "dangling" for e in plot.edges)
+
+    def test_export_keeps_its_format(self):
+        result = export_mermaid(_global_graph())
+
+        assert "@-->" not in result
+        assert "greeting -->" in result
