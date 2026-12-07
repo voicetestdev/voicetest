@@ -24,6 +24,9 @@ vi.mock("../lib/api", () => ({
     listImporters: () => Promise.resolve([]),
     listExporters: () => Promise.resolve([]),
     listPlatforms: () => Promise.resolve([]),
+    listAgentVersions: () => Promise.resolve([]),
+    listFindings: () => Promise.resolve([]),
+    listFixLoops: () => Promise.resolve([]),
   },
 }));
 
@@ -278,6 +281,7 @@ describe("App - View switching reactivity", () => {
         tts_url: "http://localhost:8002/v1",
         stt_url: "http://localhost:8001/v1",
       },
+      diagnosis: { score_tolerance: 0.1, max_calls: 50, write_skill_to_disk: false },
       env: {},
     });
     runHistory.set([]);

@@ -13,6 +13,8 @@ import litellm
 import openai
 
 from voicetest.llm.claudecode import ClaudeCodeLM
+from voicetest.llm.usage import history_mark
+from voicetest.llm.usage import record_lm_call
 from voicetest.util.cache import try_evict_last_call
 from voicetest.util.retry import OnErrorCallback
 from voicetest.util.retry import with_retry
@@ -138,6 +140,7 @@ async def _call_llm_sync(
     """Non-streaming LLM call with structured output adapter."""
     lm = _create_lm(model, cache_salt=cache_salt, no_cache=no_cache)
     adapter = getattr(lm, "preferred_adapter", BAMLAdapter())
+    mark = history_mark(lm)
 
     async def run_predictor():
         with dspy.context(lm=lm, adapter=adapter):
@@ -148,11 +151,14 @@ async def _call_llm_sync(
                 try_evict_last_call(lm)
                 raise
 
-    result = await with_retry(
-        run_predictor,
-        on_error=on_error,
-        max_attempts_by_exception=_MAX_ATTEMPTS_BY_EXCEPTION,
-    )
+    try:
+        result = await with_retry(
+            run_predictor,
+            on_error=on_error,
+            max_attempts_by_exception=_MAX_ATTEMPTS_BY_EXCEPTION,
+        )
+    finally:
+        record_lm_call(lm, mark)
     result._voicetest_lm = lm
     return result
 
@@ -173,6 +179,7 @@ async def _call_llm_streaming(
 
     async def stream():
         lm = _create_lm(model, cache_salt=cache_salt, no_cache=no_cache)
+        mark = history_mark(lm)
         predictor = predictor_class(signature_class)
         stream_listeners = [StreamListener(signature_field_name=stream_field)]
 
@@ -183,16 +190,19 @@ async def _call_llm_streaming(
         )
 
         result = None
-        with dspy.context(lm=lm, adapter=None):
-            async for chunk in streaming_predictor(**kwargs):
-                if isinstance(chunk, dspy.Prediction):
-                    result = chunk
-                elif (
-                    hasattr(chunk, "chunk")
-                    and hasattr(chunk, "signature_field_name")
-                    and chunk.signature_field_name == stream_field
-                ):
-                    await _invoke_callback(on_token, chunk.chunk)
+        try:
+            with dspy.context(lm=lm, adapter=None):
+                async for chunk in streaming_predictor(**kwargs):
+                    if isinstance(chunk, dspy.Prediction):
+                        result = chunk
+                    elif (
+                        hasattr(chunk, "chunk")
+                        and hasattr(chunk, "signature_field_name")
+                        and chunk.signature_field_name == stream_field
+                    ):
+                        await _invoke_callback(on_token, chunk.chunk)
+        finally:
+            record_lm_call(lm, mark)
 
         if result is None:
             raise RuntimeError("Streaming predictor did not return a Prediction")

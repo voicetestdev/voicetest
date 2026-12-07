@@ -13,6 +13,7 @@ from voicetest.models.events import EventKind
 from voicetest.models.events import JudgeEvent
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.rsi.metrics import llm_key
 
 
 class TestMetricJudge:
@@ -266,3 +267,15 @@ class TestBuildJudgeCall:
         assert "null" not in prompt
         assert "end_offset_ms" not in prompt
         assert "[[ ## transcript ## ]]" not in prompt
+
+
+class TestMetricIdentity:
+    @pytest.mark.asyncio
+    async def test_llm_judgment_records_kind_key_and_criterion(self, scripted_lm):
+        judge = MetricJudge("openai/gpt-4o-mini")
+        result = await judge.evaluate(
+            [Message(role="assistant", content="Hello!")], "Agent greeted the customer"
+        )
+        assert result.kind == "llm"
+        assert result.key == llm_key("Agent greeted the customer")
+        assert result.criterion == "Agent greeted the customer"

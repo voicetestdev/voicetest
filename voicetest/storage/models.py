@@ -4,9 +4,12 @@ from datetime import UTC
 from datetime import datetime
 from importlib.metadata import version as package_version
 
+from sqlalchemy import Boolean
 from sqlalchemy import DateTime
+from sqlalchemy import Float
 from sqlalchemy import ForeignKey
 from sqlalchemy import Integer
+from sqlalchemy import LargeBinary
 from sqlalchemy import String
 from sqlalchemy import Text
 from sqlalchemy import TypeDecorator
@@ -54,6 +57,7 @@ class Agent(Base):
     graph_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     metrics_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     start_speaker: Mapped[str | None] = mapped_column(String, nullable=True)
+    current_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
 
@@ -75,6 +79,7 @@ class Agent(Base):
             "graph_json": self.graph_json,
             "metrics_config": self.metrics_config,
             "start_speaker": self.start_speaker,
+            "current_version_id": self.current_version_id,
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -130,6 +135,9 @@ class Run(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     user_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False)
+    agent_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    metrics_config_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    purpose: Mapped[str | None] = mapped_column(String, nullable=True)
     started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
@@ -144,6 +152,9 @@ class Run(Base):
             "id": self.id,
             "user_id": self.user_id,
             "agent_id": self.agent_id,
+            "agent_version_id": self.agent_version_id,
+            "metrics_config_hash": self.metrics_config_hash,
+            "purpose": self.purpose,
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
         }
@@ -160,6 +171,7 @@ class Call(Base):
     status: Mapped[str] = mapped_column(String, default="pending")
     transcript_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     test_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
     ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
@@ -174,6 +186,7 @@ class Call(Base):
             "status": self.status,
             "transcript_json": self.transcript_json,
             "test_id": self.test_id,
+            "agent_version_id": self.agent_version_id,
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "ended_at": self.ended_at.isoformat() if self.ended_at else None,
         }
@@ -203,6 +216,11 @@ class Result(Base):
     models_used: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     judge_input: Mapped[str] = mapped_column(String, default=JUDGE_INPUT_TRANSCRIPT, nullable=True)
     events_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    dynamic_variables: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    dynamic_variables_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_result_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    call_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    source_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     voicetest_version: Mapped[str | None] = mapped_column(
         String, default=lambda: package_version("voicetest"), nullable=True
     )
@@ -232,6 +250,173 @@ class Result(Base):
             "models_used": self.models_used,
             "judge_input": self.judge_input,
             "events_json": self.events_json,
+            "dynamic_variables": self.dynamic_variables,
+            "dynamic_variables_hash": self.dynamic_variables_hash,
+            "source_result_id": self.source_result_id,
+            "call_ref": self.call_ref,
+            "source_metadata": self.source_metadata,
             "voicetest_version": self.voicetest_version,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class AgentVersion(Base):
+    __tablename__ = "agent_versions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    parent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    graph_z: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String, nullable=False)
+    source_z: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    source_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    origin: Mapped[str] = mapped_column(String, nullable=False)
+    fix_attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_by: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class Finding(Base):
+    __tablename__ = "findings"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
+    agent_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    root_cause: Mapped[str | None] = mapped_column(Text, nullable=True)
+    judge_model: Mapped[str | None] = mapped_column(String, nullable=True)
+    skill_revision_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    fixed_by_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class FindingAnchor(Base):
+    __tablename__ = "finding_anchors"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    node_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    edge_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    target_node_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    go_back_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    snippet_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    variable_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    variable_origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class FindingEvidence(Base):
+    __tablename__ = "finding_evidence"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False, index=True)
+    result_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    metric_key: Mapped[str | None] = mapped_column(String, nullable=True)
+    quotes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class FixLoop(Base):
+    __tablename__ = "fix_loops"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    params: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    base_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    baseline_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    metrics_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    cache_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    evaluation_set: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    diagnosis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    verdict: Mapped[str | None] = mapped_column(String, nullable=True)
+    stop_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class FixAttempt(Base):
+    __tablename__ = "fix_attempts"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    fix_loop_id: Mapped[str] = mapped_column(ForeignKey("fix_loops.id"), nullable=False, index=True)
+    finding_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    iteration: Mapped[int] = mapped_column(Integer, nullable=False)
+    base_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    candidate_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    run_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    changes_proposed: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    changes_applied: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    changes_skipped: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    outcomes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    verdict: Mapped[str | None] = mapped_column(String, nullable=True)
+    tolerance: Mapped[float | None] = mapped_column(Float, nullable=True)
+    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    skill_revision_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    saved_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    needs_recheck: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class Guideline(Base):
+    __tablename__ = "guidelines"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    cue: Mapped[str | None] = mapped_column(Text, nullable=True)
+    action: Mapped[str | None] = mapped_column(Text, nullable=True)
+    metric_wording: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)
+
+
+class GuidelineEvidence(Base):
+    __tablename__ = "guideline_evidence"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    guideline_id: Mapped[str] = mapped_column(
+        ForeignKey("guidelines.id"), nullable=False, index=True
+    )
+    finding_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    fix_attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class GuidelineUse(Base):
+    __tablename__ = "guideline_uses"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    guideline_id: Mapped[str] = mapped_column(
+        ForeignKey("guidelines.id"), nullable=False, index=True
+    )
+    finding_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    fix_attempt_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    mode: Mapped[str] = mapped_column(String, nullable=False)
+
+
+class SkillRevision(Base):
+    __tablename__ = "skill_revisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String, nullable=False)
+    files: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock
 from unittest.mock import patch
 
 from dspy.adapters.baml_adapter import BAMLAdapter
@@ -19,10 +20,14 @@ from voicetest.models.agent import NodeType
 from voicetest.models.agent import ToolDefinition
 from voicetest.models.agent import Transition
 from voicetest.models.agent import TransitionCondition
+from voicetest.models.diagnosis import ProposedGuideline
 from voicetest.models.results import Message
 from voicetest.models.results import TestResult
 from voicetest.services import SettingsService
 from voicetest.services import build_app_services
+from voicetest.services.diagnosis import DiagnosisService
+from voicetest.storage import duckdb as duckdb_module
+from voicetest.storage import engine as engine_module
 from voicetest.storage.repositories import AgentRepository
 from voicetest.util.cache import setup_cache_from_settings
 from voicetest.web.rest import app
@@ -62,13 +67,53 @@ def judge_prompts(scripted_lm):
     return collect
 
 
+STUB_GUIDELINE = ProposedGuideline(
+    cue="Stub cue for a closed finding",
+    action="Check the stub anchor before changing the prompt.",
+    metric_wording="Stub metric wording",
+)
+
+
+@pytest.fixture(autouse=True)
+def stub_guideline_writer():
+    with patch.object(
+        DiagnosisService, "propose_guideline", AsyncMock(return_value=STUB_GUIDELINE)
+    ) as mock:
+        yield mock
+
+
 @pytest.fixture(autouse=True)
 def _isolate_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("VOICETEST_SETTINGS_PATH", str(tmp_path / "settings.toml"))
 
 
 @pytest.fixture(autouse=True)
-def fresh_container(_isolate_settings):
+def _dispose_engines(monkeypatch):
+    engines = []
+    sessions = []
+    real_create_engine = engine_module.create_engine
+    real_wrap_session = duckdb_module.wrap_session
+
+    def tracking_create_engine(*args, **kwargs):
+        engine = real_create_engine(*args, **kwargs)
+        engines.append(engine)
+        return engine
+
+    def tracking_wrap_session(session):
+        sessions.append(session)
+        return real_wrap_session(session)
+
+    monkeypatch.setattr(engine_module, "create_engine", tracking_create_engine)
+    monkeypatch.setattr(duckdb_module, "wrap_session", tracking_wrap_session)
+    yield
+    for session in sessions:
+        session.close()
+    for engine in engines:
+        engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def fresh_container(_isolate_settings, _dispose_engines):
     """Give each test its own DI container on the FastAPI app.state.
 
     Mirrors the work the FastAPI lifespan handler does (container + storage init

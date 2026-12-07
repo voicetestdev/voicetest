@@ -64,6 +64,14 @@ class TestRunTest:
         assert result.status == "pass"
 
     @pytest.mark.asyncio
+    async def test_records_dynamic_variables(self, svc, graph, test_case):
+        case = test_case.model_copy(update={"dynamic_variables": {"caller": "Ann"}})
+
+        result = await svc.run_test(graph, case, _mock_mode=True)
+
+        assert result.dynamic_variables == {"caller": "Ann"}
+
+    @pytest.mark.asyncio
     async def test_has_transcript(self, svc, graph, test_case):
         result = await svc.run_test(graph, test_case, _mock_mode=True)
         assert len(result.transcript) > 0
@@ -226,3 +234,20 @@ class TestEvaluateGlobalMetrics:
         config = MetricsConfig(threshold=0.7, global_metrics=[])
         results = await svc.evaluate_global_metrics(transcript, config, judge_model="mock/model")
         assert results == []
+
+
+class TestGlobalMetricIdentity:
+    @pytest.mark.asyncio
+    async def test_global_results_record_kind_key_and_criterion(self, svc, scripted_lm):
+        config = MetricsConfig(
+            threshold=0.7, global_metrics=[GlobalMetric(name="Politeness", criteria="Be polite")]
+        )
+        (result,) = await svc.evaluate_global_metrics(
+            [Message(role="assistant", content="Hi there!")], config, judge_model="mock/model"
+        )
+        assert (result.metric, result.kind, result.key, result.criterion) == (
+            "[Politeness]",
+            "global",
+            "global:Politeness",
+            "Be polite",
+        )

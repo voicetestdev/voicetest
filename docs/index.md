@@ -46,7 +46,7 @@ When something fails, voicetest can [diagnose](recipes/diagnose-failing-test.md)
 
 - **Test any platform.** Retell, VAPI, LiveKit, Bland, Telnyx, or custom — voicetest's [unified AgentGraph IR](architecture.md#the-agentgraph-ir) means one test suite runs against agents from any of them.
 - **[Convert between platforms](features.md#format-conversion)** without manual rewrites — import a Retell Conversation Flow, export to VAPI; import VAPI, export to LiveKit.
-- **[LLM-powered diagnosis](features.md#diagnosis-auto-fix)** identifies the root cause of a failed test and proposes a prompt fix, with a one-click "apply and re-run" loop.
+- **[LLM-powered diagnosis](features.md#diagnosis-findings)** identifies the root cause of a failed test or call and checks proposed prompt fixes by replaying recorded calls.
 - **[Replay production calls](features.md#transcript-import-replay)** against the agent's current graph to detect drift before users notice.
 - **[Audio evaluation](features.md#audio-evaluation)** catches what text-only judges miss — TTS/STT round-trip checks for digit-reading and pronunciation issues.
 - **[Run anywhere](recipes/ci-github-actions.md)** — CLI, Web UI, REST API, GitHub Actions, or as a Claude Code plugin.
@@ -65,7 +65,7 @@ When something fails, voicetest can [diagnose](recipes/diagnose-failing-test.md)
 
 | Interface         | Command           | Best for                                                                          |
 | ----------------- | ----------------- | --------------------------------------------------------------------------------- |
-| Web UI            | `voicetest serve` | Visual iteration, side-by-side run comparison, diagnosis                          |
+| Web UI            | `voicetest serve` | Visual iteration, run history, findings and fix loops                             |
 | CLI               | `voicetest run`   | Scripting, CI/CD, fast iteration                                                  |
 | Interactive shell | `voicetest`       | Exploratory testing                                                               |
 | REST API          | `voicetest serve` | Integrate with any toolchain at `localhost:8000/api`                              |

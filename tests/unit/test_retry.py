@@ -2,6 +2,7 @@
 
 import dspy
 from dspy.utils.exceptions import AdapterParseError
+import httpx
 import litellm
 import openai
 import pytest
@@ -235,7 +236,9 @@ class TestRetryableExceptions:
             nonlocal call_count
             call_count += 1
             if call_count < 3:
-                raise openai.APITimeoutError(request=None)
+                raise openai.APITimeoutError(
+                    request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+                )
             return "success"
 
         result = await with_retry(fail_with_openai_timeout, base_delay=0.01)

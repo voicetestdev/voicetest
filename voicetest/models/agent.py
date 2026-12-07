@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 from pydantic import Field
+from pydantic import model_validator
 
 
 class NodeType(StrEnum):
@@ -53,6 +54,16 @@ class TransitionCondition(BaseModel):
     equations: list[EquationClause] = Field(default_factory=list)
     logical_operator: Literal["and", "or"] = "and"
 
+    def equations_text(self) -> str:
+        clauses = []
+        for eq in self.equations:
+            if eq.operator in ("exists", "not_exist"):
+                clauses.append(f"{eq.left} {eq.operator}")
+            else:
+                clauses.append(f"{eq.left} {eq.operator} {eq.right}")
+        joiner = " OR " if self.logical_operator == "or" else " AND "
+        return joiner.join(clauses)
+
 
 class Transition(BaseModel):
     """Edge from one node to another in the agent graph."""
@@ -60,6 +71,7 @@ class Transition(BaseModel):
     target_node_id: str
     condition: TransitionCondition
     description: str | None = None
+    id: str | None = None
 
 
 class TransitionOption(BaseModel):
@@ -139,6 +151,22 @@ class AgentNode(BaseModel):
         return self.node_type == NodeType.FUNCTION
 
 
+def assign_transition_ids(node: AgentNode) -> None:
+    used = {t.id for t in node.transitions if t.id}
+    ordinals: dict[str, int] = {}
+    for transition in node.transitions:
+        k = ordinals.get(transition.target_node_id, 0)
+        ordinals[transition.target_node_id] = k + 1
+        if transition.id:
+            continue
+        candidate = f"{node.id}__{transition.target_node_id}__{k}"
+        while candidate in used:
+            k += 1
+            candidate = f"{node.id}__{transition.target_node_id}__{k}"
+        transition.id = candidate
+        used.add(candidate)
+
+
 class GlobalMetric(BaseModel):
     """A metric that runs on all tests for an agent."""
 
@@ -169,6 +197,19 @@ class AgentGraph(BaseModel):
     default_model: str | None = Field(
         default=None, description="Default LLM model for this agent (from import)"
     )
+
+    @model_validator(mode="after")
+    def _fill_transition_ids(self) -> "AgentGraph":
+        for node in self.nodes.values():
+            assign_transition_ids(node)
+        return self
+
+    def find_transition(self, edge_id: str) -> tuple[AgentNode, Transition] | None:
+        for node in self.nodes.values():
+            for transition in node.transitions:
+                if transition.id == edge_id:
+                    return node, transition
+        return None
 
     @property
     def global_nodes(self) -> list[AgentNode]:
@@ -206,13 +247,7 @@ class AgentGraph(BaseModel):
                     if t.condition.type == "always":
                         lines.append(f"  -> {t.target_node_id}: [else/fallback]")
                     elif t.condition.equations:
-                        clauses = []
-                        for eq in t.condition.equations:
-                            if eq.operator in ("exists", "not_exist"):
-                                clauses.append(f"{eq.left} {eq.operator}")
-                            else:
-                                clauses.append(f"{eq.left} {eq.operator} {eq.right}")
-                        lines.append(f"  -> {t.target_node_id}: {' AND '.join(clauses)}")
+                        lines.append(f"  -> {t.target_node_id}: {t.condition.equations_text()}")
                     else:
                         lines.append(f"  -> {t.target_node_id}: {t.condition.value}")
             else:

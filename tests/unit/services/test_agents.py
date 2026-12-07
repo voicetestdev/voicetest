@@ -11,6 +11,8 @@ from voicetest.models.agent import NodeType
 from voicetest.models.agent import Transition
 from voicetest.models.agent import TransitionCondition
 from voicetest.models.agent import VariableExtraction
+from voicetest.models.anchor import Anchor
+from voicetest.models.anchor import AnchorKind
 from voicetest.services.agents import AgentService
 
 
@@ -164,9 +166,9 @@ class TestLoadAndSaveGraph:
             "source_metadata": {},
         }
         created = svc.create_agent(name="Save Agent", config=config)
-        agent, graph = svc.load_graph(created["id"])
+        _agent, graph = svc.load_graph(created["id"])
         graph.nodes["main"].state_prompt = "Updated prompt."
-        svc.save_graph(created["id"], agent, graph)
+        svc.update_agent(created["id"], graph_json=graph.model_dump_json())
 
         _, reloaded = svc.load_graph(created["id"])
         assert reloaded.nodes["main"].state_prompt == "Updated prompt."
@@ -191,7 +193,11 @@ class TestSaveGraphLinkedRetellCF:
         path.write_text(json.dumps(retell_cf))
 
         created = svc.create_agent(name="Retell CF Agent", path=str(path))
-        graph = svc.update_prompt(created["id"], node_id="greeting", prompt_text="Updated hello.")
+        graph = svc.update_prompt(
+            created["id"],
+            anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
+            prompt_text="Updated hello.",
+        )
 
         assert graph.nodes["greeting"].state_prompt == "Updated hello."
 

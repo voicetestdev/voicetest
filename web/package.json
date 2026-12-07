@@ -37,7 +37,8 @@
     "vitest": "^4.0.17"
   },
   "dependencies": {
+    "@lucide/svelte": "^1.74.0",
     "livekit-client": "^2.9.0",
-    "mermaid": "^11.4.1"
+    "mermaid": "^11.17.0"
   }
 }

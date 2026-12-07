@@ -116,14 +116,20 @@ voice = "af_heart"
 
 [cache]
 cache_backend = "disk"
+
+[diagnosis]
+score_tolerance = 0.1
+max_calls = 50
+write_skill_to_disk = false
 ```
 
-| Section    | Keys                                                    | Notes                                                              |
-| ---------- | ------------------------------------------------------- | ------------------------------------------------------------------ |
-| `[models]` | `agent`, `simulator`, `judge`                           | LiteLLM strings; required for any non-local model                  |
-| `[run]`    | `max_turns`, `audio_eval`, `streaming`, etc.            | Defaults for new runs; per-run overrides win                       |
-| `[audio]`  | `tts_url`, `stt_url`, `tts_model`, `stt_model`, `voice` | Used by audio eval and live calls (local backend)                  |
-| `[cache]`  | `cache_backend`, `s3_bucket`, `s3_prefix`, `s3_region`  | See [Features: LLM response cache](features.md#llm-response-cache) |
+| Section       | Keys                                                                                       | Notes                                                                                                                                                                           |
+| ------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[models]`    | `agent`, `simulator`, `judge`                                                              | LiteLLM strings; required for any non-local model                                                                                                                               |
+| `[run]`       | `max_turns`, `audio_eval`, `streaming`, etc.                                               | Defaults for new runs; per-run overrides win                                                                                                                                    |
+| `[audio]`     | `tts_url`, `stt_url`, `tts_model`, `stt_model`, `voice`                                    | Used by audio eval and live calls (local backend)                                                                                                                               |
+| `[cache]`     | `cache_backend`, `s3_bucket`, `s3_prefix`, `s3_region`                                     | See [Features: LLM response cache](features.md#llm-response-cache)                                                                                                              |
+| `[diagnosis]` | `score_tolerance` (0–1, default 0.1), `max_calls` (≥ 1, default 50), `write_skill_to_disk` | Largest score change counted as unchanged; most calls a fix loop or run diagnosis uses; write linked agents' improvement skills to disk. See [Fix loops](features.md#fix-loops) |
 
 `voicetest settings` prints the active configuration; `voicetest settings --set <key>=<value>` updates it.
 

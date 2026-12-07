@@ -12,6 +12,9 @@ from voicetest.models.events import JudgeEvent
 from voicetest.models.events import JudgeInput
 
 
+TRANSFER_TARGET_SPEAKER = "transfer_target"
+
+
 class AudioMetadata(BaseModel):
     """Audio/observer fields carried alongside a transcript message.
 
@@ -63,14 +66,15 @@ class ToolCall(BaseModel):
 
 
 class MetricResult(BaseModel):
-    """Evaluation result for a single metric criterion."""
-
     metric: str
     passed: bool
     reasoning: str
     score: float | None = None
     threshold: float | None = None
     confidence: float | None = None
+    kind: Literal["llm", "global", "rule", "external"] | None = None
+    key: str | None = None
+    criterion: str | None = None
 
 
 class ModelsUsed(BaseModel):
@@ -96,7 +100,7 @@ class TestResult(BaseModel):
     test_id: str | None = None
     test_name: str
     status: Literal["pass", "fail", "error", "imported", "cancelled"]
-    source_kind: Literal["simulated", "live", "imported"] = "simulated"
+    source_kind: Literal["simulated", "live", "imported", "replay"] = "simulated"
     transcript: list[Message] = Field(default_factory=list)
     metric_results: list[MetricResult] = Field(default_factory=list)
     audio_metric_results: list[MetricResult] = Field(default_factory=list)
@@ -111,6 +115,10 @@ class TestResult(BaseModel):
     model_overrides: list[ModelOverride] = Field(default_factory=list)
     judge_input: JudgeInput = JUDGE_INPUT_TRANSCRIPT
     events: list[JudgeEvent] = Field(default_factory=list)
+    dynamic_variables: dict[str, Any] = Field(default_factory=dict)
+    source_result_id: str | None = None
+    call_ref: str | None = None
+    source_metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class TestRun(BaseModel):

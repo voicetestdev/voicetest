@@ -30,6 +30,8 @@ This works for ~1000 production calls in about a minute end-to-end after the ini
 
     Voicetest accepts the single-call shape, the post-call webhook envelope, and the v3 `{items, pagination_key, has_more}` list envelope — as a single object or an array.
 
+    List Calls (v3) leaves out transcripts, so use it to collect call IDs and fetch each call with `GET /v2/get-call/{call_id}`, or save the `call_ended`/`call_analyzed` webhook payloads. Calls that include `transcript_with_tool_calls` keep their node transitions, tool calls and dynamic variables.
+
 Other platforms (VAPI, LiveKit, Telnyx, Bland) are not yet supported in v1 of the transcript importer. See [Features: Transcript import & replay](../features.md#transcript-import-replay) for the format reference.
 
 ## 2. Import as a Run
@@ -42,6 +44,8 @@ voicetest import-call \
 ```
 
 Each call becomes a `Result` inside one `Run`, with `status="imported"`. The run renders in the UI alongside your simulated runs and is fully searchable.
+
+If you judged the calls elsewhere, add `--metrics metrics.json` to import the judgements too: those calls become `pass` or `fail` and can be diagnosed. See [Diagnose and fix imported calls](diagnose-imported-calls.md).
 
 !!! warning "Redact PII before ingest"
 
@@ -102,3 +106,4 @@ voicetest replay $(latest_weekly_run_id)
 - [Replay Production Call Transcripts (blog post)](https://voicetest.dev/blog/replay-production-call-transcripts-voice-agent-regression/) — narrative walkthrough
 - [Features: Transcript import & replay](../features.md#transcript-import-replay) — full reference for the import + replay APIs
 - [Regression-test prompt changes](regression-test-prompt-changes.md) — the synthetic-suite version of the same loop
+- [Diagnose and fix imported calls](diagnose-imported-calls.md) — import calls with their judgements, then diagnose and fix the failures

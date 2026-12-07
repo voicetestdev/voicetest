@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from voicetest.services import RunService
 
 
@@ -145,12 +147,158 @@ class TestReplayEndpoint:
         response = db_client.post(f"/api/runs/{source_run_id}/replay")
 
         assert response.status_code == 200, response.text
-        replay = response.json()
-        assert replay["agent_id"] == agent_id
+        started = response.json()
+        assert started["agent_id"] == agent_id
+        assert started["test_count"] == 1
+        replay = db_client.get(f"/api/runs/{started['id']}").json()
         assert replay["completed_at"] is not None
         assert len(replay["results"]) == 1
         result = replay["results"][0]
         assert result["test_name"].startswith("Replay of ")
-        assert result["status"] == "pass"
+        assert result["status"] == "imported"
+        assert result["error_message"] is None
         assert len(result["transcript_json"]) > 0
         assert len(stub_conversation_runner) == 1
+
+
+class TestImportJudgedRetellCalls:
+    def _import(self, db_client, agent_id, retell_fixtures_dir, metrics=None):
+        files = {
+            "file": (
+                "call.json",
+                (retell_fixtures_dir / "calls" / "call_flow_judged.json").read_text(),
+                "application/json",
+            )
+        }
+        if metrics is not None:
+            files["metrics"] = ("metrics.json", metrics, "application/json")
+        return db_client.post(f"/api/agents/{agent_id}/import-call", files=files)
+
+    def test_stores_nodes_variables_and_call_ref(
+        self, db_client, make_agent, sample_retell_config, retell_fixtures_dir
+    ):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+
+        response = self._import(db_client, agent_id, retell_fixtures_dir)
+
+        assert response.status_code == 200, response.text
+        result = response.json()["results"][0]
+        assert result["status"] == "imported"
+        assert result["call_ref"] == "call_flow_judged_001"
+        assert result["nodes_visited"][0] == "greeting"
+        assert result["dynamic_variables"]["customer_name"] == "Dana"
+        assert result["source_metadata"]["agent_version"] == 3
+        assert result["transcript_json"][0]["metadata"]["node_id"] == "greeting"
+
+    def test_metrics_keyed_by_call_id_make_results_judged(
+        self, db_client, make_agent, sample_retell_config, retell_fixtures_dir
+    ):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+        metrics = (retell_fixtures_dir / "calls" / "call_flow_judged_metrics.json").read_text()
+
+        response = self._import(db_client, agent_id, retell_fixtures_dir, metrics)
+
+        assert response.status_code == 200, response.text
+        result = response.json()["results"][0]
+        assert result["status"] == "fail"
+        failed = next(m for m in result["metrics_json"] if not m["passed"])
+        assert failed["kind"] == "external"
+        assert failed["criterion"] == "Agent tells the caller when the refund will arrive"
+        assert failed["key"] == failed["metric"]
+
+    def test_metrics_for_unknown_call_is_400(
+        self, db_client, make_agent, sample_retell_config, retell_fixtures_dir
+    ):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+        metrics = json.dumps({"no_such_call": [{"metric": "x", "passed": True}]})
+
+        response = self._import(db_client, agent_id, retell_fixtures_dir, metrics)
+
+        assert response.status_code == 400
+        assert "no_such_call" in response.json()["detail"]
+
+
+class TestSetResultMetrics:
+    def _imported_result_id(self, db_client, agent_id, retell_call):
+        response = db_client.post(
+            f"/api/agents/{agent_id}/import-call",
+            files={"file": ("call.json", json.dumps(retell_call()), "application/json")},
+        )
+        return response.json()["results"][0]["id"]
+
+    def test_stores_external_metrics_and_status(
+        self, db_client, make_agent, sample_retell_config, retell_call
+    ):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+        result_id = self._imported_result_id(db_client, agent_id, retell_call)
+
+        response = db_client.post(
+            f"/api/results/{result_id}/metrics",
+            json={
+                "metrics": [
+                    {"metric": "Greets the caller", "passed": True},
+                    {
+                        "metric": "Confirms the cancellation",
+                        "score": 0.3,
+                        "threshold": 0.7,
+                        "criterion": "Agent confirms the appointment is cancelled",
+                    },
+                ]
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "fail"
+        assert [m["kind"] for m in body["metrics_json"]] == ["external", "external"]
+        assert body["metrics_json"][1]["passed"] is False
+        assert body["metrics_json"][1]["criterion"] == "Agent confirms the appointment is cancelled"
+
+    def test_clearing_metrics_returns_import_to_imported(
+        self, db_client, make_agent, sample_retell_config, retell_call
+    ):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+        result_id = self._imported_result_id(db_client, agent_id, retell_call)
+        db_client.post(
+            f"/api/results/{result_id}/metrics", json={"metrics": [{"metric": "x", "passed": True}]}
+        )
+
+        response = db_client.post(f"/api/results/{result_id}/metrics", json={"metrics": []})
+
+        assert response.json()["status"] == "imported"
+        assert response.json()["metrics_json"] is None
+
+    def test_invalid_metric_is_400(self, db_client, make_agent, sample_retell_config, retell_call):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+        result_id = self._imported_result_id(db_client, agent_id, retell_call)
+
+        response = db_client.post(
+            f"/api/results/{result_id}/metrics", json={"metrics": [{"metric": "no verdict"}]}
+        )
+
+        assert response.status_code == 400
+
+    @pytest.mark.parametrize(
+        "metric",
+        [
+            {"metric": "m", "score": "0.8", "threshold": 0.7},
+            {"metric": "m", "score": 0.8, "threshold": None, "passed": "yes"},
+            {"metric": "m", "score": True, "threshold": 0.7},
+        ],
+    )
+    def test_non_numeric_score_is_400(
+        self, db_client, make_agent, sample_retell_config, retell_call, metric
+    ):
+        agent_id = make_agent(config=sample_retell_config)["id"]
+        result_id = self._imported_result_id(db_client, agent_id, retell_call)
+
+        response = db_client.post(f"/api/results/{result_id}/metrics", json={"metrics": [metric]})
+
+        assert response.status_code == 400
+
+    def test_unknown_result_is_404(self, db_client):
+        response = db_client.post(
+            "/api/results/missing/metrics", json={"metrics": [{"metric": "x", "passed": True}]}
+        )
+
+        assert response.status_code == 404

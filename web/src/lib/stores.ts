@@ -2,6 +2,12 @@ import { writable, derived, readable, get } from "svelte/store";
 import type {
   AgentGraph,
   AgentRecord,
+  AnchorKind,
+  Finding,
+  FindingAnchor,
+  FindingStatus,
+  FixLoop,
+  FixLoopUpdatedEvent,
   RetryInfo,
   RunOptions,
   RunRecord,
@@ -148,8 +154,114 @@ export function concurrencyFor(agentId: string | null, prefs: Record<string, num
 
 export const concurrencyByRunId = writable<Record<string, number>>({});
 
-export type NavView = "config" | "tests" | "runs" | "metrics" | "optimize" | "settings" | "import";
+export type NavView =
+  | "config"
+  | "tests"
+  | "runs"
+  | "findings"
+  | "metrics"
+  | "optimize"
+  | "settings"
+  | "import";
 export const currentView = writable<NavView>("import");
+
+export interface HistorySelection {
+  from: string | null;
+  to: string | null;
+}
+
+export const selectedFindingId = writable<string | null>(null);
+export const historySelection = writable<HistorySelection | null>(null);
+export const plotDiffSelection = writable<{ from: string; to: string } | null>(null);
+
+export interface PlotFocus {
+  findingId: string;
+  label: string;
+  anchors: FindingAnchor[];
+}
+
+export const plotFocus = writable<PlotFocus | null>(null);
+
+export type FindingsGrouping = "all" | "run" | "node";
+export type FindingSource = "simulated" | "imported" | "live" | "replay";
+
+export interface FindingsFilter {
+  grouping: FindingsGrouping;
+  text: string;
+  status: FindingStatus | "";
+  anchorKind: AnchorKind | "";
+  nodeId: string;
+  runId: string;
+  source: FindingSource | "";
+}
+
+export const DEFAULT_FINDINGS_FILTER: FindingsFilter = {
+  grouping: "all",
+  text: "",
+  status: "",
+  anchorKind: "",
+  nodeId: "",
+  runId: "",
+  source: "",
+};
+
+const FINDINGS_FILTER_KEY = "findingsFilter";
+
+function loadFindingsFilter(): FindingsFilter {
+  if (typeof window === "undefined") return { ...DEFAULT_FINDINGS_FILTER };
+  try {
+    const parsed = JSON.parse(localStorage.getItem(FINDINGS_FILTER_KEY) ?? "null");
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_FINDINGS_FILTER };
+    const filter = { ...DEFAULT_FINDINGS_FILTER };
+    for (const key of Object.keys(filter) as (keyof FindingsFilter)[]) {
+      if (typeof parsed[key] === "string") (filter as Record<string, string>)[key] = parsed[key];
+    }
+    if (!["all", "run", "node"].includes(filter.grouping)) filter.grouping = "all";
+    return filter;
+  } catch {
+    return { ...DEFAULT_FINDINGS_FILTER };
+  }
+}
+
+export const findingsFilter = writable<FindingsFilter>(loadFindingsFilter());
+if (typeof window !== "undefined") {
+  findingsFilter.subscribe((v) => {
+    try {
+      localStorage.setItem(FINDINGS_FILTER_KEY, JSON.stringify(v));
+    } catch {
+      return;
+    }
+  });
+}
+
+function loadIncludeFixRuns(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem("includeFixRuns") === "true";
+  } catch {
+    return false;
+  }
+}
+
+export const includeFixRuns = writable(loadIncludeFixRuns());
+let includeFixRunsValue = false;
+includeFixRuns.subscribe((v) => {
+  includeFixRunsValue = v;
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem("includeFixRuns", String(v));
+  } catch {
+    return;
+  }
+});
+
+export interface FindingCounts {
+  total: number;
+  open: number;
+}
+
+export const findingCounts = writable<FindingCounts>({ total: 0, open: 0 });
+export const versionRevision = writable(0);
 
 // Persist expandedAgents to localStorage
 function loadExpandedAgents(): string[] {
@@ -167,31 +279,55 @@ if (typeof window !== "undefined") {
   expandedAgents.subscribe((v) => localStorage.setItem("expandedAgents", JSON.stringify(v)));
 }
 
-function parseHash(): { agentId: string | null; view: NavView; runId: string | null; resultId: string | null } {
-  if (typeof window === "undefined") return { agentId: null, view: "import", runId: null, resultId: null };
+interface ParsedHash {
+  agentId: string | null;
+  view: NavView;
+  runId: string | null;
+  resultId: string | null;
+  findingId: string | null;
+  history: HistorySelection | null;
+}
+
+const EMPTY_ROUTE = { runId: null, resultId: null, findingId: null, history: null };
+
+function parseHistory(segment: string | undefined): HistorySelection {
+  if (!segment) return { from: null, to: null };
+  const [from, to] = segment.split("..");
+  return { from: from || null, to: to || null };
+}
+
+function parseHash(): ParsedHash {
+  if (typeof window === "undefined") return { agentId: null, view: "import", ...EMPTY_ROUTE };
   const hash = window.location.hash.slice(1);
-  if (!hash) return { agentId: null, view: "import", runId: null, resultId: null };
+  if (!hash) return { agentId: null, view: "import", ...EMPTY_ROUTE };
 
   const parts = hash.split("/").filter(Boolean);
   if (parts[0] === "settings") {
-    return { agentId: null, view: "settings", runId: null, resultId: null };
+    return { agentId: null, view: "settings", ...EMPTY_ROUTE };
   }
   if (parts[0] === "import") {
-    return { agentId: null, view: "import", runId: null, resultId: null };
+    return { agentId: null, view: "import", ...EMPTY_ROUTE };
   }
   if (parts[0] === "agent" && parts[1]) {
     const view = (parts[2] as NavView) || "config";
-    const runId = view === "runs" && parts[3] ? parts[3] : null;
-    const resultId = view === "runs" && parts[4] ? parts[4] : null;
-    return { agentId: parts[1], view, runId, resultId };
+    return {
+      agentId: parts[1],
+      view,
+      runId: view === "runs" && parts[3] ? parts[3] : null,
+      resultId: view === "runs" && parts[4] ? parts[4] : null,
+      findingId: view === "findings" && parts[3] ? parts[3] : null,
+      history: view === "config" && parts[3] === "history" ? parseHistory(parts[4]) : null,
+    };
   }
-  return { agentId: null, view: "import", runId: null, resultId: null };
+  return { agentId: null, view: "import", ...EMPTY_ROUTE };
 }
 
 let currentAgentIdValue: string | null = null;
 let currentViewValue: NavView = "import";
 let currentRunIdValue: string | null = null;
 let selectedResultIdValue: string | null = null;
+let selectedFindingIdValue: string | null = null;
+let historySelectionValue: HistorySelection | null = null;
 // Disabled initially - subscriptions fire immediately with default values which would corrupt the hash
 let hashUpdateEnabled = false;
 let initializing = false;
@@ -216,11 +352,21 @@ function buildHash(): string {
       hash += `/${selectedResultIdValue}`;
     }
   }
+  if (currentViewValue === "findings" && selectedFindingIdValue) {
+    hash += `/${selectedFindingIdValue}`;
+  }
+  if (currentViewValue === "config" && historySelectionValue) {
+    hash += "/history";
+    const { from, to } = historySelectionValue;
+    if (from || to) hash += `/${from ?? ""}${to ? `..${to}` : ""}`;
+  }
   return hash;
 }
 
 function routeOf(hash: string): string {
-  return hash.split("/").slice(0, 5).join("/");
+  const parts = hash.split("/");
+  const depth = parts[3] === "config" && parts[4] === "history" ? 6 : 5;
+  return parts.slice(0, depth).join("/");
 }
 
 function leadsTo(target: string, hash: string): boolean {
@@ -289,9 +435,58 @@ selectedResultId.subscribe((v) => {
   if (hashUpdateEnabled) updateHash();
 });
 
+selectedFindingId.subscribe((v) => {
+  selectedFindingIdValue = v;
+  if (hashUpdateEnabled) updateHash();
+});
+
+historySelection.subscribe((v) => {
+  historySelectionValue = v;
+  if (hashUpdateEnabled) updateHash();
+});
+
+export function selectFinding(findingId: string | null): void {
+  if (findingId === selectedFindingIdValue && currentViewValue === "findings") return;
+  pendingPush = true;
+  currentView.set("findings");
+  selectedFindingId.set(findingId);
+}
+
+export function openHistory(selection: HistorySelection = { from: null, to: null }): void {
+  const entering = historySelectionValue === null || currentViewValue !== "config";
+  if (entering || (selection.from && selection.to)) pendingPush = true;
+  else pendingReplace = true;
+  currentView.set("config");
+  historySelection.set(selection);
+}
+
+export function closeHistory(): void {
+  historySelection.set(null);
+}
+
+export function openFindingOnPlot(finding: Finding): void {
+  plotFocus.set({
+    findingId: finding.id,
+    label: finding.root_cause ?? finding.id,
+    anchors: finding.anchors,
+  });
+  pendingPush = true;
+  historySelection.set(null);
+  currentView.set("config");
+}
+
+function applyAgentRoute(
+  view: NavView,
+  findingId: string | null,
+  history: HistorySelection | null,
+): void {
+  if (view === "findings") selectedFindingId.set(findingId);
+  if (view === "config") historySelection.set(history);
+}
+
 export async function applyHash(): Promise<void> {
   const seq = ++navSeq;
-  const { agentId, view, runId, resultId } = parseHash();
+  const { agentId, view, runId, resultId, findingId, history } = parseHash();
   restoreTarget = window.location.hash;
   try {
     if (view === "settings") {
@@ -330,6 +525,7 @@ export async function applyHash(): Promise<void> {
     if (seq !== navSeq) return;
     if (view === "runs" && !runId) clearCurrentRun();
     else if (runId && resultId) selectedResultId.set(resultId);
+    applyAgentRoute(view, findingId, history);
   } finally {
     if (seq === navSeq) restoreTarget = null;
   }
@@ -442,6 +638,11 @@ export async function selectAgent(agentId: string, view: NavView = "config", run
   hashUpdateEnabled = false;
   currentAgentId.set(agentId);
   currentView.set(view);
+  selectedFindingId.set(null);
+  historySelection.set(null);
+  plotDiffSelection.set(null);
+  plotFocus.set(null);
+  findingCounts.set({ total: 0, open: 0 });
   if (runId) {
     currentRunId.set(runId);
   }
@@ -465,6 +666,7 @@ export async function selectAgent(agentId: string, view: NavView = "config", run
 
   testCaseRecords.set(records);
   testCases.set(records.map(parseTestCaseRecord));
+  void refreshFindingCounts(agentId);
 
   // Load specific run if deep-linked, otherwise show the runs list
   if (view === "runs" && runId) {
@@ -527,7 +729,7 @@ async function restoreInitialLocation(): Promise<void> {
 
   const agentList = get(agents);
 
-  const { agentId, view, runId, resultId } = parseHash();
+  const { agentId, view, runId, resultId, findingId, history } = parseHash();
 
   if (view === "settings") {
     currentView.set("settings");
@@ -536,6 +738,7 @@ async function restoreInitialLocation(): Promise<void> {
   } else if (agentId && agentList.some((a) => a.id === agentId)) {
     await selectAgent(agentId, view, runId);
     if (resultId) selectedResultId.set(resultId);
+    applyAgentRoute(view, findingId, history);
   } else if (agentList.length > 0) {
     await selectAgent(agentList[0].id, "config");
   } else {
@@ -547,17 +750,23 @@ async function restoreInitialLocation(): Promise<void> {
 }
 
 export async function loadRunHistory(agentId: string): Promise<void> {
+  const fixRuns = includeFixRunsValue;
   const [runs, { total }] = await Promise.all([
-    api.listRunsForAgent(agentId, RUN_PAGE_SIZE),
-    api.countRunsForAgent(agentId),
+    api.listRunsForAgent(agentId, RUN_PAGE_SIZE, 0, fixRuns),
+    api.countRunsForAgent(agentId, fixRuns),
   ]);
   runHistory.set(runs);
   runTotal.set(total);
 }
 
+export async function setIncludeFixRuns(agentId: string, value: boolean): Promise<void> {
+  includeFixRuns.set(value);
+  await loadRunHistory(agentId);
+}
+
 export async function loadOlderRuns(agentId: string): Promise<void> {
   const loaded = get(runHistory);
-  const older = await api.listRunsForAgent(agentId, RUN_PAGE_SIZE, loaded.length);
+  const older = await api.listRunsForAgent(agentId, RUN_PAGE_SIZE, loaded.length, includeFixRunsValue);
   const seen = new Set(loaded.map((r) => r.id));
   runHistory.update((runs) => [...runs, ...older.filter((r) => !seen.has(r.id))]);
 }
@@ -569,11 +778,12 @@ export const now = readable(Date.now(), (set) => {
 });
 
 export async function refreshRunHistory(agentId: string): Promise<void> {
+  const fixRuns = includeFixRunsValue;
   const [head, { total }] = await Promise.all([
-    api.listRunsForAgent(agentId, RUN_PAGE_SIZE),
-    api.countRunsForAgent(agentId),
+    api.listRunsForAgent(agentId, RUN_PAGE_SIZE, 0, fixRuns),
+    api.countRunsForAgent(agentId, fixRuns),
   ]);
-  if (agentId !== currentAgentIdValue) return;
+  if (agentId !== currentAgentIdValue || fixRuns !== includeFixRunsValue) return;
   const headIds = new Set(head.map((r) => r.id));
   const oldest = head.length === RUN_PAGE_SIZE ? Date.parse(head[head.length - 1].started_at) : null;
   runHistory.update((runs) => [
@@ -596,6 +806,80 @@ function scheduleRunHistoryRefresh(agentId: string): void {
     runsFeedRefresh = null;
     refreshRunHistory(agentId).catch((e) => console.error("[runs-feed] refresh failed:", e));
   }, 300);
+}
+
+export const activeFixLoops = writable<Record<string, FixLoopUpdatedEvent>>({});
+export const fixLoopRevision = writable(0);
+
+const ACTIVE_FIX_LOOP_STATUSES = new Set(["queued", "running", "cancelling"]);
+const FIX_LOOP_TOAST_MS = 5000;
+
+function fixLoopEndMessage(event: FixLoopUpdatedEvent): string {
+  if (event.status === "cancelled") return "Fix loop cancelled";
+  if (event.status === "error") return "Fix loop stopped with an error";
+  const verdict = event.verdict ? event.verdict.replace(/_/g, " ") : "no verdict";
+  return `Fix loop finished: ${verdict}`;
+}
+
+export function applyFixLoopUpdate(event: FixLoopUpdatedEvent): void {
+  let ended = false;
+  activeFixLoops.update((loops) => {
+    const next = { ...loops };
+    const previous = loops[event.fix_loop_id];
+    if (ACTIVE_FIX_LOOP_STATUSES.has(event.status)) {
+      next[event.fix_loop_id] = {
+        ...event,
+        max_iterations: event.max_iterations ?? previous?.max_iterations ?? null,
+      };
+    } else {
+      ended = previous !== undefined;
+      delete next[event.fix_loop_id];
+    }
+    return next;
+  });
+  fixLoopRevision.update((n) => n + 1);
+  if (ended) pushToast(fixLoopEndMessage(event), FIX_LOOP_TOAST_MS);
+  if (currentAgentIdValue) void refreshFindingCounts(currentAgentIdValue);
+}
+
+export function fixLoopEvent(loop: FixLoop): FixLoopUpdatedEvent {
+  return {
+    type: "fix_loop_updated",
+    fix_loop_id: loop.id,
+    finding_id: loop.finding_id,
+    status: loop.status,
+    verdict: loop.verdict,
+    attempts: loop.attempts.length,
+    max_iterations: loop.params.max_iterations,
+  };
+}
+
+export async function recoverFixLoops(agentId: string): Promise<void> {
+  try {
+    const loops = await api.listFixLoops(agentId, ["queued", "running", "cancelling"]);
+    if (agentId !== currentAgentIdValue) return;
+    activeFixLoops.set(Object.fromEntries(loops.map((loop) => [loop.id, fixLoopEvent(loop)])));
+  } catch (e) {
+    console.error("[fix-loops] recover failed:", e);
+  }
+}
+
+export function trackFixLoop(loop: FixLoop): void {
+  if (!ACTIVE_FIX_LOOP_STATUSES.has(loop.status)) return;
+  activeFixLoops.update((loops) => ({ ...loops, [loop.id]: fixLoopEvent(loop) }));
+}
+
+export async function refreshFindingCounts(agentId: string): Promise<void> {
+  try {
+    const findings = await api.listFindings(agentId);
+    if (agentId !== currentAgentIdValue) return;
+    findingCounts.set({
+      total: findings.length,
+      open: findings.filter((f) => f.status === "open").length,
+    });
+  } catch (e) {
+    console.error("[findings] count failed:", e);
+  }
 }
 
 export function forgetRun(runId: string): void {
@@ -636,12 +920,15 @@ function connectRunsFeed(agentId: string, reconnect = false): void {
     }
     if (data.type === "subscribed") {
       runsFeedAttempts = 0;
+      void recoverFixLoops(agentId);
       if (reconnect) scheduleRunHistoryRefresh(agentId);
     } else if (data.type === "run_deleted") {
       forgetRun(data.run_id);
       scheduleRunHistoryRefresh(agentId);
     } else if (data.type === "run_updated") {
       scheduleRunHistoryRefresh(agentId);
+    } else if (data.type === "fix_loop_updated") {
+      applyFixLoopUpdate(data);
     }
   };
   ws.onclose = () => {
@@ -656,8 +943,11 @@ function connectRunsFeed(agentId: string, reconnect = false): void {
 
 currentAgentId.subscribe((agentId) => {
   runsFeedAttempts = 0;
-  if (agentId) connectRunsFeed(agentId);
-  else disconnectRunsFeed();
+  activeFixLoops.set({});
+  if (agentId) {
+    connectRunsFeed(agentId);
+    void recoverFixLoops(agentId);
+  } else disconnectRunsFeed();
 });
 
 export async function selectRun(agentId: string, runId: string): Promise<void> {

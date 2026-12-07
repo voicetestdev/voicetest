@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { api } from "../lib/api";
   import {
     agentGraph,
@@ -10,6 +11,9 @@
     refreshAgent,
     currentView,
     importerTypes,
+    plotDiffSelection,
+    plotFocus,
+    openHistory,
     settings,
   } from "../lib/stores";
   import { errorMessage } from "../lib/errors";
@@ -24,7 +28,35 @@
     shortPath,
     startSpeakerOverrideFor,
   } from "../lib/types";
-  import type { AgentModelInfo, StartSpeaker, SyncStatus } from "../lib/types";
+  import type {
+    AgentCoverage,
+    AgentModelInfo,
+    AgentPlot,
+    AgentVersion,
+    GraphChange,
+    PlotEdge,
+    StartSpeaker,
+    SyncStatus,
+  } from "../lib/types";
+  import {
+    anchorsOverlay,
+    applyOverlays,
+    clampPan,
+    coverageOverlay,
+    decoratePlot,
+    diffOverlay,
+    findingsOverlay,
+    fitTransform,
+    indexPlot,
+    plotTarget,
+  } from "../lib/plot-overlay";
+  import type { Overlay, OverlayLayer } from "../lib/plot-overlay";
+  import Maximize from "@lucide/svelte/icons/maximize";
+  import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
+  import ZoomIn from "@lucide/svelte/icons/zoom-in";
+  import ZoomOut from "@lucide/svelte/icons/zoom-out";
+  import Icon from "./Icon.svelte";
+  import PlotLegend from "./PlotLegend.svelte";
   import CallView from "./CallView.svelte";
   import ChatView from "./ChatView.svelte";
   import StartSpeakerToggle from "./StartSpeakerToggle.svelte";
@@ -40,15 +72,27 @@
 
   let { theme = "dark" }: Props = $props();
 
+  const MERMAID_MAX_TEXT_SIZE = 2_000_000;
+  const MERMAID_MAX_EDGES = 5_000;
+
   let error = $state("");
   let mermaidSvg = $state("");
   let showExportModal = $state(false);
   let showImportCallsModal = $state(false);
-  let lastGraphId = $state<string | null>(null);
-  let lastTheme = $state<string | null>(null);
+  let lastRenderKey: string | null = null;
   let renderCounter = 0;
+  let plot = $state<AgentPlot | null>(null);
+  let plotError = $state("");
+  let currentVersionId = $state<string | null>(null);
+  let overlayToggles = $state<Record<OverlayLayer, boolean>>({ coverage: false, findings: false, diff: false });
+  let coverage = $state<AgentCoverage | null>(null);
+  let versions = $state<AgentVersion[]>([]);
+  let diffFrom = $state<string | null>(null);
+  let diffTo = $state<string | null>(null);
+  let diffChanges = $state<GraphChange[] | null>(null);
+  let overlayError = $state("");
   let mermaidContainer = $state<HTMLDivElement>();
-  let tooltip = $state({ show: false, x: 0, y: 0, text: "", title: "", nodeId: "", sourceNodeId: "", targetNodeId: "" });
+  let tooltip = $state({ show: false, x: 0, y: 0, text: "", title: "", nodeId: "", sourceNodeId: "", targetNodeId: "", edgeId: "" });
   let tooltipHideTimer: ReturnType<typeof setTimeout> | null = null;
   const TOOLTIP_HIDE_DELAY = 200;
   let zoomLevel = $state(1);
@@ -138,32 +182,157 @@
     }
   });
 
-  $effect(() => {
-    const graph = $agentGraph;
-    const graphId = graph ? graphFingerprint(graph) : null;
-    const currentTheme = theme;
-
-    if (graphId && (graphId !== lastGraphId || currentTheme !== lastTheme)) {
-      lastGraphId = graphId;
-      lastTheme = currentTheme;
-      renderGraph(graph, currentTheme);
-    } else if (!graph) {
-      mermaidSvg = "";
-      lastGraphId = null;
+  let plotVersionId = $derived(
+    overlayToggles.diff && diffTo && currentVersionId && diffTo !== currentVersionId ? diffTo : null,
+  );
+  let readOnlyPlot = $derived(plotVersionId !== null);
+  let plotCoverage = $derived(
+    coverage && plot && coverage.version_id === plot.version_id ? coverage : null,
+  );
+  let diff = $derived(diffChanges ? diffOverlay(diffChanges) : null);
+  let activeOverlays = $derived.by(() => {
+    const list: Overlay[] = [];
+    if (!plot) return list;
+    if (overlayToggles.coverage && plotCoverage) list.push(coverageOverlay(plot, plotCoverage));
+    if (overlayToggles.findings && plotCoverage) list.push(findingsOverlay(plotCoverage));
+    if (overlayToggles.diff && diff) list.push(diff);
+    if ($plotFocus && !readOnlyPlot) list.push(anchorsOverlay($plotFocus.anchors));
+    return list;
+  });
+  let legendNotes = $derived.by(() => {
+    const notes: string[] = [];
+    if (readOnlyPlot && plot) notes.push(`Showing v${plot.version_number}; edits apply to the current version.`);
+    if ((overlayToggles.coverage || overlayToggles.findings) && plotCoverage) {
+      notes.push(`${plotCoverage.results} results from ${plotCoverage.runs} runs of this version.`);
+      if (overlayToggles.findings && plotCoverage.unplaced_findings > 0) {
+        notes.push(`${plotCoverage.unplaced_findings} open findings are on the general prompt, snippets or variables.`);
+      }
     }
+    if (overlayToggles.diff && diff) {
+      if (diffChanges?.length === 0) notes.push("No changes between these versions.");
+      else if (diff.unplaced.length > 0) {
+        const kinds = [...new Set(diff.unplaced.map((c) => c.kind.replace(/_/g, " ")))].join(", ");
+        notes.push(`Also changed, not drawn: ${kinds}.`);
+      }
+    }
+    if (overlayError) notes.push(overlayError);
+    return notes;
   });
 
-  async function renderGraph(graph: typeof $agentGraph, currentTheme: "light" | "dark") {
-    if (!graph) return;
+  $effect(() => {
+    const graph = $agentGraph;
+    const agentId = $currentAgentId;
+    const versionId = plotVersionId;
+    const currentTheme = theme;
+    if (!graph || !agentId) {
+      mermaidSvg = "";
+      plot = null;
+      lastRenderKey = null;
+      return;
+    }
+    const key = `${agentId}|${graphFingerprint(graph)}|${versionId ?? ""}|${currentTheme}`;
+    if (key === lastRenderKey) return;
+    lastRenderKey = key;
+    untrack(() => renderGraph(agentId, versionId, currentTheme));
+  });
+
+  $effect(() => {
+    const svgMarkup = mermaidSvg;
+    const currentPlot = plot;
+    if (!svgMarkup || !currentPlot || !mermaidContainer) return;
+    untrack(() => {
+      decoratePlot(mermaidContainer!, currentPlot);
+      setupTooltips();
+    });
+  });
+
+  $effect(() => {
+    const overlays = activeOverlays;
+    if (!mermaidSvg || !plot || !mermaidContainer) return;
+    applyOverlays(mermaidContainer, plot, overlays);
+  });
+
+  $effect(() => {
+    const agentId = $currentAgentId;
+    const versionId = plot?.version_id ?? null;
+    void $agentGraph;
+    if (!agentId || !(overlayToggles.coverage || overlayToggles.findings)) return;
+    let cancelled = false;
+    api.getAgentCoverage(agentId, versionId).then((result) => {
+      if (cancelled) return;
+      coverage = result;
+      overlayError = "";
+    }).catch((e) => {
+      if (!cancelled) overlayError = errorMessage(e, "Coverage could not be loaded");
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const selection = $plotDiffSelection;
+    if (!selection) return;
+    untrack(() => {
+      overlayToggles = { ...overlayToggles, diff: true };
+      diffFrom = selection.from;
+      diffTo = selection.to;
+      plotDiffSelection.set(null);
+    });
+  });
+
+  $effect(() => {
+    const agentId = $currentAgentId;
+    void $agentGraph;
+    if (!agentId || !overlayToggles.diff) return;
+    let cancelled = false;
+    api.listAgentVersions(agentId).then((list) => {
+      if (cancelled) return;
+      versions = list;
+      untrack(() => {
+        if (!diffTo) diffTo = currentVersionId ?? list[0]?.id ?? null;
+        if (!diffFrom) diffFrom = list.find((v) => v.id !== diffTo && v.kind === "saved")?.id ?? null;
+      });
+    }).catch((e) => {
+      if (!cancelled) overlayError = errorMessage(e, "Versions could not be loaded");
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const agentId = $currentAgentId;
+    const from = diffFrom;
+    const to = diffTo;
+    if (!agentId || !overlayToggles.diff || !from || !to) {
+      diffChanges = null;
+      return;
+    }
+    let cancelled = false;
+    api.diffAgentVersions(agentId, from, to).then((changes) => {
+      if (!cancelled) diffChanges = changes;
+    }).catch((e) => {
+      if (!cancelled) overlayError = errorMessage(e, "The diff could not be loaded");
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  async function renderGraph(agentId: string, versionId: string | null, currentTheme: "light" | "dark") {
     const currentRender = ++renderCounter;
     try {
-      const result = await api.exportAgent(graph, "mermaid");
-      if (currentRender !== renderCounter) return; // Stale render
+      const fetched = await api.getAgentPlot(agentId, versionId);
+      if (currentRender !== renderCounter) return;
+      if (versionId === null) currentVersionId = fetched.version_id;
       const mermaid = await import("mermaid");
       const mermaidTheme = currentTheme === "light" ? "default" : "dark";
       mermaid.default.initialize({
         startOnLoad: false,
         theme: mermaidTheme,
+        maxTextSize: MERMAID_MAX_TEXT_SIZE,
+        maxEdges: MERMAID_MAX_EDGES,
         themeVariables: currentTheme === "light" ? {
           primaryColor: "#dbeafe",
           primaryTextColor: "#1e3a8a",
@@ -183,22 +352,31 @@
         },
       });
       const renderId = `agent-graph-${currentRender}`;
-      const { svg } = await mermaid.default.render(renderId, result.content);
-      if (currentRender !== renderCounter) return; // Stale render
+      const { svg } = await mermaid.default.render(renderId, fetched.mermaid);
+      if (currentRender !== renderCounter) return;
+      plot = fetched;
       mermaidSvg = svg;
-      // Setup tooltips after DOM update
-      requestAnimationFrame(() => setupTooltips());
+      plotError = "";
     } catch (e) {
+      if (currentRender !== renderCounter) return;
       console.error("Failed to render graph:", e);
+      plot = null;
+      mermaidSvg = "";
+      plotError = errorMessage(e, "The agent graph could not be drawn");
     }
   }
 
-  function showTooltip(x: number, y: number, title: string, text: string, opts: { nodeId?: string; sourceNodeId?: string; targetNodeId?: string } = {}) {
+  function retryRender() {
+    if (!$currentAgentId) return;
+    renderGraph($currentAgentId, plotVersionId, theme);
+  }
+
+  function showTooltip(x: number, y: number, title: string, text: string, opts: { nodeId?: string; sourceNodeId?: string; targetNodeId?: string; edgeId?: string } = {}) {
     if (tooltipHideTimer) {
       clearTimeout(tooltipHideTimer);
       tooltipHideTimer = null;
     }
-    tooltip = { show: true, x, y, title, text, nodeId: opts.nodeId || "", sourceNodeId: opts.sourceNodeId || "", targetNodeId: opts.targetNodeId || "" };
+    tooltip = { show: true, x, y, title, text, nodeId: opts.nodeId || "", sourceNodeId: opts.sourceNodeId || "", targetNodeId: opts.targetNodeId || "", edgeId: opts.edgeId || "" };
   }
 
   function scheduleHideTooltip() {
@@ -218,155 +396,188 @@
     }
   }
 
+  function bindTooltip(
+    element: Element,
+    content: () => { title: string; text: string; editable: boolean },
+    opts: { nodeId?: string; sourceNodeId?: string; targetNodeId?: string; edgeId?: string },
+    open: () => void,
+  ) {
+    element.addEventListener("mouseenter", (e) => {
+      const info = content();
+      const rect = (e.target as Element).getBoundingClientRect();
+      showTooltip(rect.left + rect.width / 2, rect.top - 8, info.title, info.text, info.editable ? opts : {});
+    });
+    element.addEventListener("mouseleave", () => {
+      scheduleHideTooltip();
+    });
+    element.addEventListener("mousedown", (e) => {
+      e.stopPropagation();
+    });
+    element.addEventListener("click", () => {
+      if (!content().editable) return;
+      tooltip = { ...tooltip, show: false };
+      open();
+    });
+  }
+
+  function openNodeModal(nodeId: string) {
+    const nodeData = $agentGraph?.nodes[nodeId];
+    if (nodeData) nodePromptModal?.open(nodeId, nodeData.state_prompt);
+  }
+
+  function edgeInfo(edge: PlotEdge): { title: string; text: string; editable: boolean; open: () => void } {
+    const graph = $agentGraph;
+    const source = edge.source ? graph?.nodes[edge.source] : undefined;
+    const target = edge.target ? graph?.nodes[edge.target] : undefined;
+    const editable = !readOnlyPlot;
+    switch (edge.kind) {
+      case "global_entry":
+        return {
+          title: `Global entry: ${edge.target}`,
+          text: target?.global_node_setting?.condition ?? "",
+          editable: editable && !!target,
+          open: () => edge.target && openNodeModal(edge.target),
+        };
+      case "go_back": {
+        const goBack = source?.global_node_setting?.go_back_conditions.find((g) => g.id === edge.id);
+        return {
+          title: `Go back from ${edge.source}`,
+          text: goBack?.condition.value ?? "",
+          editable: editable && !!goBack,
+          open: () => edge.source && openNodeModal(edge.source),
+        };
+      }
+      case "end_call": {
+        const tool = source?.tools?.find((t) => t.name === "end_call" || t.type === "end_call");
+        return { title: `${edge.source} → End call`, text: tool?.description || "End call", editable: false, open: () => {} };
+      }
+      default: {
+        const transition = source?.transitions.find((t) => t.id === edge.id);
+        const fullCondition = transition?.condition.value ?? "";
+        const info = edgeTooltipContent(transition?.condition.type ?? "", edge.source ?? "", edge.target ?? "", fullCondition);
+        return {
+          ...info,
+          editable: editable && info.editable && !!transition,
+          open: () => transitionModal?.open(edge.source ?? "", edge.target ?? "", fullCondition, edge.id ?? ""),
+        };
+      }
+    }
+  }
+
   function setupTooltips() {
-    if (!mermaidContainer || !$agentGraph) return;
+    if (!mermaidContainer || !$agentGraph || !plot) return;
+    const index = indexPlot(plot);
 
-    const knownNodeIds = new Set(Object.keys($agentGraph.nodes));
-
-    // Setup node tooltips
-    const nodes = mermaidContainer.querySelectorAll(".node");
-    nodes.forEach((node) => {
-      // Mermaid creates IDs like "flowchart-nodeId-123"
-      // Split by "-" and find exact match for a known node ID
-      const elementId = node.id || "";
-      const segments = elementId.split("-");
-      let matchedId: string | null = null;
-
-      for (const segment of segments) {
-        if (knownNodeIds.has(segment)) {
-          matchedId = segment;
-          break;
-        }
-      }
-
-      // Fallback: check if element ID contains a known node ID as exact segment
-      // (handles IDs with underscores that might span multiple dash-segments)
-      if (!matchedId) {
-        for (const knownId of knownNodeIds) {
-          // Check for exact match with dash boundaries
-          if (
-            elementId === knownId ||
-            elementId.startsWith(knownId + "-") ||
-            elementId.endsWith("-" + knownId) ||
-            elementId.includes("-" + knownId + "-")
-          ) {
-            matchedId = knownId;
-            break;
-          }
-        }
-      }
-
-      if (!matchedId) return;
-      const nodeData = $agentGraph?.nodes[matchedId];
-      if (!nodeData) return;
-
-      const nodeInfo = nodeTooltipContent(matchedId, nodeData);
-      node.addEventListener("mouseenter", (e) => {
-        const rect = (e.target as Element).getBoundingClientRect();
-        showTooltip(
-          rect.left + rect.width / 2,
-          rect.top - 8,
-          nodeInfo.title,
-          nodeInfo.text,
-          { nodeId: nodeInfo.editable ? matchedId : "" }
-        );
-      });
-      node.addEventListener("mouseleave", () => {
-        scheduleHideTooltip();
-      });
-      node.addEventListener("mousedown", (e) => {
-        e.stopPropagation();
-      });
-      node.addEventListener("click", () => {
-        if (!nodeInfo.editable) return;
-        tooltip = { ...tooltip, show: false };
-        nodePromptModal?.open(matchedId, nodeData.state_prompt);
-      });
+    mermaidContainer.querySelectorAll(".node").forEach((element) => {
+      const target = plotTarget(element, index);
+      if (target?.kind !== "node" || !target.node.id) return;
+      const nodeId = target.node.id;
+      const content = () => {
+        const nodeData = $agentGraph?.nodes[nodeId];
+        if (!nodeData) return { title: nodeId, text: "", editable: false };
+        const info = nodeTooltipContent(nodeId, nodeData);
+        return { ...info, editable: info.editable && !readOnlyPlot };
+      };
+      bindTooltip(element, content, { nodeId }, () => openNodeModal(nodeId));
     });
 
-    // Setup edge label tooltips
-    const edgeLabels = mermaidContainer.querySelectorAll(".edgeLabel");
-    edgeLabels.forEach((label) => {
-      const labelText = label.textContent?.trim() || "";
-      if (!labelText) return;
-
-      // Find the full transition condition and source/target node by matching truncated text
-      let fullCondition = labelText;
-      let sourceNodeId = "";
-      let targetNodeId = "";
-      let conditionType = "";
-      for (const [nodeId, node] of Object.entries($agentGraph?.nodes || {})) {
-        for (const transition of node.transitions) {
-          const condValue = transition.condition.value;
-          if (condValue.startsWith(labelText.replace("...", "")) ||
-              labelText.replace("...", "") === condValue.slice(0, labelText.length - 3)) {
-            fullCondition = condValue;
-            sourceNodeId = nodeId;
-            targetNodeId = transition.target_node_id;
-            conditionType = transition.condition.type;
-            break;
-          }
-        }
-        if (targetNodeId) break;
-      }
-
-      const edgeInfo = edgeTooltipContent(conditionType, sourceNodeId, targetNodeId, fullCondition);
-      label.addEventListener("mouseenter", (e) => {
-        const rect = (e.target as Element).getBoundingClientRect();
-        showTooltip(
-          rect.left + rect.width / 2,
-          rect.top - 8,
-          edgeInfo.title,
-          edgeInfo.text,
-          { sourceNodeId: edgeInfo.editable ? sourceNodeId : "", targetNodeId: edgeInfo.editable ? targetNodeId : "" }
-        );
-      });
-      label.addEventListener("mouseleave", () => {
-        scheduleHideTooltip();
-      });
-      label.addEventListener("mousedown", (e) => {
-        e.stopPropagation();
-      });
-      label.addEventListener("click", () => {
-        if (!edgeInfo.editable || !sourceNodeId || !targetNodeId) return;
-        tooltip = { ...tooltip, show: false };
-        transitionModal?.open(sourceNodeId, targetNodeId, fullCondition);
-      });
+    mermaidContainer.querySelectorAll("g.edgeLabel").forEach((label) => {
+      const inner = label.querySelector("[data-id]");
+      const target = inner ? plotTarget(inner, index) : null;
+      if (target?.kind !== "edge" || !label.textContent?.trim()) return;
+      const edge = target.edge;
+      const opts = edge.kind === "go_back"
+        ? { nodeId: edge.source ?? "" }
+        : edge.kind === "global_entry"
+          ? { nodeId: edge.target ?? "" }
+          : { sourceNodeId: edge.source ?? "", targetNodeId: edge.target ?? "", edgeId: edge.id ?? "" };
+      bindTooltip(label, () => edgeInfo(edge), opts, () => edgeInfo(edge).open());
     });
+  }
+
+  const MAX_ZOOM = 3;
+
+  function graphBounds() {
+    const svg = mermaidContainer?.querySelector("svg");
+    if (!svg || !mermaidContainer) return null;
+    const viewport = mermaidContainer.getBoundingClientRect();
+    const content = svg.getBoundingClientRect();
+    return {
+      viewport: { width: viewport.width, height: viewport.height },
+      content: { width: content.width / zoomLevel, height: content.height / zoomLevel },
+    };
+  }
+
+  function clampZoom(zoom: number): number {
+    const bounds = graphBounds();
+    const min = bounds ? fitTransform(bounds.viewport, bounds.content, { min: 0, max: 1, padding: 16 }).zoom : 0.25;
+    return Math.min(MAX_ZOOM, Math.max(min, zoom));
+  }
+
+  function setView(zoom: number, x: number, y: number) {
+    const bounds = graphBounds();
+    const pan = bounds
+      ? clampPan(
+          bounds.viewport,
+          { width: bounds.content.width * zoom, height: bounds.content.height * zoom },
+          { panX: x, panY: y },
+        )
+      : { panX: x, panY: y };
+    zoomLevel = zoom;
+    panX = pan.panX;
+    panY = pan.panY;
+  }
+
+  function zoomAt(zoom: number, x: number, y: number, from = { zoom: zoomLevel, panX, panY }) {
+    const ratio = zoom / from.zoom;
+    setView(zoom, x - (x - from.panX) * ratio, y - (y - from.panY) * ratio);
+  }
+
+  function zoomAtCenter(zoom: number) {
+    const rect = mermaidContainer?.getBoundingClientRect();
+    zoomAt(clampZoom(zoom), (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2);
+  }
+
+  function fitToView() {
+    const bounds = graphBounds();
+    if (!bounds) return;
+    const fit = fitTransform(bounds.viewport, bounds.content, { min: 0, max: MAX_ZOOM, padding: 16 });
+    setView(fit.zoom, fit.panX, fit.panY);
   }
 
   function zoomIn() {
-    zoomLevel = Math.min(zoomLevel + 0.25, 3);
+    zoomAtCenter(zoomLevel + 0.25);
   }
 
   function zoomOut() {
-    zoomLevel = Math.max(zoomLevel - 0.25, 0.25);
+    zoomAtCenter(zoomLevel - 0.25);
   }
 
   function resetZoom() {
-    zoomLevel = 1;
-    panX = 0;
-    panY = 0;
+    setView(clampZoom(1), 0, 0);
+  }
+
+  const ZOOM_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl";
+  let showZoomHint = $state(false);
+  let zoomHintTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function flashZoomHint() {
+    showZoomHint = true;
+    clearTimeout(zoomHintTimer);
+    zoomHintTimer = setTimeout(() => (showZoomHint = false), 1200);
   }
 
   function handleWheel(e: WheelEvent) {
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.04 : 0.04;
-    const newZoom = Math.max(0.25, Math.min(3, zoomLevel + delta));
-
-    // Zoom towards cursor position
-    if (mermaidContainer) {
-      const rect = mermaidContainer.getBoundingClientRect();
-      const cursorX = e.clientX - rect.left;
-      const cursorY = e.clientY - rect.top;
-
-      // Adjust pan to zoom towards cursor
-      const zoomRatio = newZoom / zoomLevel;
-      panX = cursorX - (cursorX - panX) * zoomRatio;
-      panY = cursorY - (cursorY - panY) * zoomRatio;
+    if (!e.ctrlKey && !e.metaKey) {
+      flashZoomHint();
+      return;
     }
-
-    zoomLevel = newZoom;
+    e.preventDefault();
+    showZoomHint = false;
+    if (!mermaidContainer) return;
+    const rect = mermaidContainer.getBoundingClientRect();
+    const step = Math.max(-50, Math.min(50, e.deltaY));
+    zoomAt(clampZoom(zoomLevel * Math.exp(-step * 0.0015)), e.clientX - rect.left, e.clientY - rect.top);
   }
 
   function handleMouseDown(e: MouseEvent) {
@@ -378,8 +589,7 @@
 
   function handleMouseMove(e: MouseEvent) {
     if (!isPanning) return;
-    panX = panStart.panX + (e.clientX - panStart.x);
-    panY = panStart.panY + (e.clientY - panStart.y);
+    setView(zoomLevel, panStart.panX + (e.clientX - panStart.x), panStart.panY + (e.clientY - panStart.y));
   }
 
   function handleMouseUp() {
@@ -425,25 +635,19 @@
       const distance = getTouchDistance(e.touches);
       const center = getTouchCenter(e.touches);
 
-      // Calculate zoom
-      const scale = distance / touchState.distance;
-      const newZoom = Math.max(0.25, Math.min(3, touchState.initialZoom * scale));
-
-      // Adjust pan to zoom towards pinch center
-      if (mermaidContainer) {
-        const rect = mermaidContainer.getBoundingClientRect();
-        const centerX = center.x - rect.left;
-        const centerY = center.y - rect.top;
-
-        const zoomRatio = newZoom / touchState.initialZoom;
-        panX = centerX - (centerX - touchState.initialPanX) * zoomRatio;
-        panY = centerY - (centerY - touchState.initialPanY) * zoomRatio;
-      }
-
-      zoomLevel = newZoom;
+      const zoom = clampZoom(touchState.initialZoom * (distance / touchState.distance));
+      const rect = mermaidContainer?.getBoundingClientRect();
+      zoomAt(zoom, center.x - (rect?.left ?? 0), center.y - (rect?.top ?? 0), {
+        zoom: touchState.initialZoom,
+        panX: touchState.initialPanX,
+        panY: touchState.initialPanY,
+      });
     } else if (e.touches.length === 1 && isPanning) {
-      panX = panStart.panX + (e.touches[0].clientX - panStart.x);
-      panY = panStart.panY + (e.touches[0].clientY - panStart.y);
+      setView(
+        zoomLevel,
+        panStart.panX + (e.touches[0].clientX - panStart.x),
+        panStart.panY + (e.touches[0].clientY - panStart.y),
+      );
     }
   }
 
@@ -632,12 +836,11 @@
     }
     savingGeneralPrompt = true;
     try {
-      const result = await api.updatePrompt($currentAgentId, null, editedGeneralPrompt);
+      const result = await api.updatePrompt($currentAgentId, { kind: "general_prompt" }, editedGeneralPrompt);
       agentGraph.set(result);
       editingGeneralPrompt = false;
       generalPromptSaved = true;
       setTimeout(() => { generalPromptSaved = false; }, 2000);
-      requestAnimationFrame(() => setupTooltips());
     } catch (e) {
       error = errorMessage(e);
     }
@@ -687,10 +890,6 @@
   function handleChildError(msg: string) {
     error = msg;
   }
-
-  function handleTooltipsChanged() {
-    requestAnimationFrame(() => setupTooltips());
-  }
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
@@ -731,6 +930,7 @@
         </div>
         <span class="action-divider" aria-hidden="true"></span>
         <div class="action-group">
+          <button onclick={() => openHistory()}>History</button>
           <button onclick={() => (showImportCallsModal = true)}>Import calls…</button>
           <button onclick={() => (showExportModal = true)}>Export…</button>
           {#if syncStatus?.can_sync}
@@ -850,12 +1050,34 @@
       <div class="graph-header">
         <h3>Agent Graph</h3>
         <div class="zoom-controls">
-          <button onclick={zoomOut} title="Zoom out">−</button>
+          <button onclick={zoomOut} title="Zoom out" aria-label="Zoom out"><Icon icon={ZoomOut} /></button>
           <span class="zoom-level">{Math.round(zoomLevel * 100)}%</span>
-          <button onclick={zoomIn} title="Zoom in">+</button>
-          <button onclick={resetZoom} title="Reset zoom">Reset</button>
+          <button onclick={zoomIn} title="Zoom in" aria-label="Zoom in"><Icon icon={ZoomIn} /></button>
+          <button onclick={fitToView} title="Fit the graph in view"><Icon icon={Maximize} /> Fit</button>
+          <button onclick={resetZoom} title="Reset zoom"><Icon icon={RotateCcw} /> Reset</button>
         </div>
       </div>
+      {#if $plotFocus}
+        <div class="plot-focus" role="status">
+          <span>Highlighting the anchors of a finding: {$plotFocus.label.length > 90 ? `${$plotFocus.label.slice(0, 89)}…` : $plotFocus.label}</span>
+          <a href={`#/agent/${$currentAgentId}/findings/${$plotFocus.findingId}`}>Open finding</a>
+          <button class="btn-sm" onclick={() => plotFocus.set(null)}>Clear</button>
+        </div>
+      {/if}
+      <PlotLegend
+        bind:overlays={overlayToggles}
+        bind:diffFrom
+        bind:diffTo
+        {versions}
+        notes={legendNotes}
+      />
+      {#if plotError}
+        <div class="plot-error" role="alert">
+          <p>The agent graph could not be drawn.</p>
+          <p class="error-detail">{plotError}</p>
+          <button class="btn-sm" onclick={retryRender}>Try again</button>
+        </div>
+      {/if}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="mermaid-container"
@@ -870,9 +1092,12 @@
         ontouchmove={handleTouchMove}
         ontouchend={handleTouchEnd}
       >
-        <div class="mermaid-content" style="transform: translate({panX}px, {panY}px) scale({zoomLevel}); transform-origin: 0 0;">
+        <div id="agent-plot" class="mermaid-content" class:read-only={readOnlyPlot} style="transform: translate({panX}px, {panY}px) scale({zoomLevel}); transform-origin: 0 0;">
           {@html mermaidSvg}
         </div>
+        {#if showZoomHint}
+          <div class="zoom-hint" aria-hidden="true"><span>Hold {ZOOM_KEY} and scroll to zoom</span></div>
+        {/if}
       </div>
     </section>
 
@@ -892,6 +1117,7 @@
           const nid = tooltip.nodeId;
           const src = tooltip.sourceNodeId;
           const tgt = tooltip.targetNodeId;
+          const edge = tooltip.edgeId;
           const text = tooltip.text;
           tooltip = { ...tooltip, show: false };
           if (nid) {
@@ -900,7 +1126,7 @@
               nodePromptModal?.open(nid, nodeData.state_prompt);
             }
           } else if (src && tgt) {
-            transitionModal?.open(src, tgt, text);
+            transitionModal?.open(src, tgt, text, edge);
           }
         }}
       >
@@ -916,13 +1142,11 @@
         bind:this={nodePromptModal}
         agentId={$currentAgentId}
         onerror={handleChildError}
-        ontooltipschanged={handleTooltipsChanged}
       />
       <TransitionModal
         bind:this={transitionModal}
         agentId={$currentAgentId}
         onerror={handleChildError}
-        ontooltipschanged={handleTooltipsChanged}
       />
     {/if}
 
@@ -1271,9 +1495,192 @@
   }
 
   .zoom-controls button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
     padding: 0.25rem 0.5rem;
     font-size: 0.85rem;
     min-width: 2rem;
+  }
+
+  .plot-focus {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    margin-bottom: var(--space-2);
+    border: 1px solid var(--plot-finding);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+  }
+
+  .plot-focus a {
+    color: var(--accent-blue);
+  }
+
+  .plot-error {
+    margin-bottom: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--danger-border);
+    border-radius: var(--radius-md);
+    background: var(--danger-bg-hover);
+    color: var(--text-primary);
+    font-size: var(--text-sm);
+  }
+
+  .plot-error p {
+    margin: 0 0 var(--space-2);
+  }
+
+  .plot-error .error-detail {
+    font-family: monospace;
+    color: var(--text-secondary);
+    word-break: break-word;
+  }
+
+  #agent-plot :global(.node.nt_conversation > .label-container),
+  #agent-plot :global(.node.nt_conversation > .label-container > path) {
+    stroke: var(--plot-conversation);
+  }
+
+  #agent-plot :global(.node.nt_logic > .label-container) {
+    stroke: var(--plot-logic);
+  }
+
+  #agent-plot :global(.node.nt_extract > .label-container) {
+    stroke: var(--plot-extract);
+  }
+
+  #agent-plot :global(.node.nt_function > .label-container) {
+    stroke: var(--plot-function);
+  }
+
+  #agent-plot :global(.node.nt_end > .label-container),
+  #agent-plot :global(.node.nt_end > .label-container > path) {
+    stroke: var(--plot-end);
+  }
+
+  #agent-plot :global(.node.nt_transfer > .label-container) {
+    stroke: var(--plot-transfer);
+  }
+
+  #agent-plot :global(.node.nt_global > .label-container) {
+    stroke: var(--plot-global);
+    stroke-width: 3px;
+  }
+
+  #agent-plot :global(.node.nt_entry > .label-container) {
+    stroke: var(--plot-entry);
+    stroke-width: 3px;
+  }
+
+  #agent-plot :global(.node.nt_global_entry > .label-container),
+  #agent-plot :global(.node.nt_go_back > .label-container),
+  #agent-plot :global(.node.nt_go_back > .label-container > path) {
+    stroke: var(--plot-global);
+    stroke-dasharray: 4 3;
+    fill: transparent;
+  }
+
+  #agent-plot :global(.node.nt_end_call > .label-container) {
+    stroke: var(--plot-end);
+    fill: color-mix(in srgb, var(--plot-end) 25%, transparent);
+  }
+
+  #agent-plot :global(path.ek-prompt) {
+    stroke: var(--plot-edge-prompt);
+  }
+
+  #agent-plot :global(path.ek-equation) {
+    stroke: var(--plot-edge-equation);
+  }
+
+  #agent-plot :global(path.ek-always) {
+    stroke: var(--plot-edge-always);
+  }
+
+  #agent-plot :global(path.ek-go_back),
+  #agent-plot :global(path.ek-global_entry) {
+    stroke: var(--plot-edge-go-back);
+    stroke-dasharray: 5 4;
+  }
+
+  #agent-plot :global(.node.ov-covered > .label-container),
+  #agent-plot :global(.node.ov-covered > .label-container > path) {
+    fill: color-mix(in srgb, var(--plot-covered) 22%, transparent);
+  }
+
+  #agent-plot :global(.node.ov-uncovered) {
+    opacity: 0.55;
+  }
+
+  #agent-plot :global(path.ov-uncovered) {
+    opacity: 0.4;
+  }
+
+  #agent-plot :global(path.ov-covered) {
+    stroke: var(--plot-covered);
+    stroke-width: 2.5px;
+  }
+
+  #agent-plot :global(.node.ov-finding > .label-container),
+  #agent-plot :global(.node.ov-finding > .label-container > path) {
+    stroke: var(--plot-finding);
+    stroke-width: 3px;
+  }
+
+  #agent-plot :global(path.ov-finding) {
+    stroke: var(--plot-finding);
+    stroke-width: 3px;
+  }
+
+  #agent-plot :global(.node.ov-stale > .label-container),
+  #agent-plot :global(.node.ov-stale > .label-container > path),
+  #agent-plot :global(path.ov-stale) {
+    stroke-dasharray: 2 3;
+  }
+
+  #agent-plot :global(.node.ov-added > .label-container),
+  #agent-plot :global(.node.ov-added > .label-container > path),
+  #agent-plot :global(path.ov-added) {
+    stroke: var(--plot-diff-added);
+    stroke-width: 3px;
+  }
+
+  #agent-plot :global(.node.ov-changed > .label-container),
+  #agent-plot :global(.node.ov-changed > .label-container > path),
+  #agent-plot :global(path.ov-changed) {
+    stroke: var(--plot-diff-changed);
+    stroke-width: 3px;
+  }
+
+  #agent-plot :global(.plot-badge rect) {
+    fill: var(--plot-covered);
+  }
+
+  #agent-plot :global(.plot-badge text) {
+    fill: var(--plot-badge-text);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  #agent-plot :global(.plot-badge.ov-badge-uncovered rect) {
+    fill: var(--plot-uncovered);
+  }
+
+  #agent-plot :global(.plot-badge.ov-badge-finding rect) {
+    fill: var(--plot-finding);
+  }
+
+  #agent-plot :global(.plot-badge.ov-badge-stale rect) {
+    fill: var(--plot-stale);
+  }
+
+  .mermaid-content.read-only :global(.node),
+  .mermaid-content.read-only :global(.edgeLabel) {
+    cursor: default;
   }
 
   .zoom-level {
@@ -1284,12 +1691,32 @@
   }
 
   .mermaid-container {
+    position: relative;
     overflow: hidden;
     height: calc(100dvh - 11rem);
     min-height: 400px;
     cursor: grab;
     user-select: none;
     touch-action: none;
+  }
+
+  .zoom-hint {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    background: rgb(0 0 0 / 20%);
+  }
+
+  .zoom-hint span {
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: #fff;
+    background: rgb(0 0 0 / 70%);
   }
 
   .mermaid-container.panning {

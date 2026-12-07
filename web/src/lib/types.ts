@@ -7,6 +7,7 @@ export interface Transition {
   target_node_id: string;
   condition: TransitionCondition;
   description?: string;
+  id?: string | null;
 }
 
 export interface ToolDefinition {
@@ -211,6 +212,9 @@ export interface MetricResult {
   score?: number;
   threshold?: number;
   confidence?: number;
+  kind?: "llm" | "global" | "rule" | "external" | null;
+  key?: string | null;
+  criterion?: string | null;
 }
 
 export interface ToolCall {
@@ -305,7 +309,14 @@ export interface Settings {
     tts_url: string;
     stt_url: string;
   };
+  diagnosis: DiagnosisSettings;
   env: Record<string, string>;
+}
+
+export interface DiagnosisSettings {
+  score_tolerance: number;
+  max_calls: number;
+  write_skill_to_disk: boolean;
 }
 
 export interface ImporterInfo {
@@ -341,6 +352,7 @@ export interface AgentRecord {
   tests_paths: string[] | null;
   metrics_config?: MetricsConfig | null;
   start_speaker?: StartSpeaker | null;
+  current_version_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -384,6 +396,7 @@ export interface RunSummary {
 export interface RunRecord {
   id: string;
   agent_id: string;
+  purpose?: string | null;
   started_at: string;
   completed_at: string | null;
   summary?: RunSummary;
@@ -407,6 +420,10 @@ export interface RunResultRecord {
   tools_called: string | null;
   models_used: string | null;
   dynamic_variables?: Record<string, unknown> | null;
+  source_kind?: "simulated" | "live" | "imported" | "replay" | null;
+  source_result_id?: string | null;
+  call_ref?: string | null;
+  source_metadata?: Record<string, unknown> | null;
   created_at: string;
 }
 
@@ -528,10 +545,29 @@ export interface DryAnalysis {
   fuzzy: FuzzyMatch[];
 }
 
-export interface FaultLocation {
-  location_type: string;
+export type AnchorKind =
+  | "general_prompt"
+  | "node_prompt"
+  | "edge_condition"
+  | "global_entry"
+  | "go_back"
+  | "snippet"
+  | "missing_edge"
+  | "dynamic_variable";
+
+export interface Anchor {
+  kind: AnchorKind;
   node_id?: string | null;
-  transition_target_id?: string | null;
+  edge_id?: string | null;
+  target_node_id?: string | null;
+  go_back_id?: string | null;
+  snippet_name?: string | null;
+  variable_name?: string | null;
+  variable_origin?: "static" | "generated" | null;
+}
+
+export interface FaultLocation {
+  anchor: Anchor;
   relevant_text: string;
   explanation: string;
 }
@@ -539,13 +575,16 @@ export interface FaultLocation {
 export interface Diagnosis {
   fault_locations: FaultLocation[];
   root_cause: string;
-  transcript_evidence: string;
+  transcript_evidence: EvidenceQuote[];
+}
+
+export interface EvidenceQuote {
+  turn_index?: number | null;
+  quote: string;
 }
 
 export interface PromptChange {
-  location_type: string;
-  node_id?: string | null;
-  transition_target_id?: string | null;
+  anchor: Anchor;
   original_text: string;
   proposed_text: string;
   rationale: string;
@@ -557,22 +596,378 @@ export interface FixSuggestion {
   confidence: number;
 }
 
+export type FindingStatus =
+  | "open"
+  | "fix_proposed"
+  | "fixed"
+  | "not_reproduced"
+  | "false_positive"
+  | "wont_fix";
+
+export type PersonFindingStatus = "open" | "false_positive" | "wont_fix";
+
+export interface AnchorResolution {
+  version_id: string | null;
+  status: "resolved" | "stale";
+  text: string | null;
+  editable: boolean;
+}
+
+export interface FindingAnchor extends Anchor {
+  id: string;
+  agent_version_id: string | null;
+  resolution?: AnchorResolution | null;
+}
+
+export interface FindingEvidence {
+  id: string;
+  result_id: string | null;
+  run_id: string | null;
+  source_kind: "simulated" | "live" | "imported" | "replay" | null;
+  test_name: string | null;
+  metric_key: string | null;
+  quotes: EvidenceQuote[];
+  withdrawn_at: string | null;
+}
+
+export interface Finding {
+  id: string;
+  agent_id: string;
+  agent_version_id: string | null;
+  status: FindingStatus;
+  root_cause: string | null;
+  judge_model: string | null;
+  skill_revision_id: string | null;
+  fixed_by_version_id: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  anchors: FindingAnchor[];
+  evidence: FindingEvidence[];
+}
+
+export interface FindingFilters {
+  status?: FindingStatus[];
+  node_id?: string;
+  run_id?: string;
+  source_kind?: "simulated" | "live" | "imported" | "replay";
+  anchor_kind?: AnchorKind;
+}
+
+export interface PhaseUsage {
+  calls: number;
+  cached_calls: number;
+  unknown_calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+export interface UsageReport {
+  phases: Record<string, PhaseUsage>;
+  total: PhaseUsage;
+}
+
 export interface DiagnoseResponse {
   diagnosis: Diagnosis;
   fix: FixSuggestion;
+  finding_id: string;
+  finding: Finding;
+  result_id: string;
+  run_id: string;
+  usage: UsageReport;
+}
+
+export interface FindingMerge {
+  finding_id: string;
+  created: boolean;
+  result_ids: string[];
+  root_cause: string | null;
+}
+
+export interface RunDiagnosisError {
+  result_id: string;
+  error: string;
+}
+
+export interface RunDiagnosis {
+  run_id: string;
+  agent_id: string;
+  diagnosed_result_ids: string[];
+  skipped_result_ids: string[];
+  errors: RunDiagnosisError[];
+  merges: FindingMerge[];
+  findings: Finding[];
+  usage: UsageReport;
+}
+
+export interface RunDiagnoseRequest {
+  model?: string;
+  max_calls?: number;
+}
+
+export interface FindingSplit {
+  source: Finding;
+  finding: Finding;
+}
+
+export type GuidelineKind = "judge_caution" | "fix_pattern" | "replay_gap" | "avoid";
+
+export type GuidelineStatus = "proposed" | "active" | "retired";
+
+export type GuidelineDecision = "accept" | "reject" | "retire";
+
+export interface GuidelineScope {
+  type: "agent" | "metric" | "anchor";
+  metric_key: string | null;
+  metric: string | null;
+  anchor: Anchor | null;
+}
+
+export interface GuidelineEvidence {
+  id: string;
+  finding_id: string | null;
+  fix_attempt_id: string | null;
+  withdrawn_at: string | null;
+}
+
+export interface GuidelineOutcomeStats {
+  findings: number;
+  attempts: number;
+  verdicts: Partial<Record<AttemptVerdict, number>>;
+  regressions: number;
+  mean_iterations_to_fixed: number | null;
+}
+
+export interface GuidelineStats {
+  used: GuidelineOutcomeStats;
+  shadow: GuidelineOutcomeStats;
+}
+
+export interface Guideline {
+  id: string;
+  agent_id: string;
+  kind: GuidelineKind;
+  scope: GuidelineScope;
+  cue: string;
+  action: string;
+  metric_wording: string | null;
+  status: GuidelineStatus;
+  created_at: string | null;
+  updated_at: string | null;
+  evidence: GuidelineEvidence[];
+  stats: GuidelineStats;
+  used_in_findings?: string[];
+}
+
+export interface GuidelineEdit {
+  cue?: string;
+  action?: string;
+  metric_wording?: string;
+}
+
+export interface SkillRevision {
+  id: string;
+  agent_id: string;
+  number: number;
+  content_hash: string;
+  created_at: string | null;
+}
+
+export interface ImprovementSkill {
+  name: string;
+  revision: SkillRevision;
+  files: Record<string, string>;
+  notes: string;
+}
+
+export interface DiagnoseRequest {
+  result_id?: string;
+  transcript?: Message[];
+  metric_results?: MetricResult[];
+  nodes_visited?: string[];
+  scenario?: string;
+  dynamic_variables?: Record<string, unknown>;
+  model?: string;
 }
 
 export interface ApplyFixResponse {
   iteration: number;
   changes_applied: PromptChange[];
+  changes_skipped: SkippedChange[];
   test_passed: boolean;
   metric_results: MetricResult[];
+  verdict: AttemptVerdict | null;
+  outcomes: MetricOutcome[];
   improved: boolean;
   original_scores: Record<string, number>;
   new_scores: Record<string, number>;
 }
 
-export type AutoFixStopCondition = "improve" | "pass";
+export interface SkippedChange {
+  change: PromptChange;
+  reason: string;
+  detail?: string | null;
+}
+
+export type AttemptVerdict = "regressed" | "fixed" | "improved" | "no_change";
+
+export interface MetricOutcome {
+  source_result_id?: string | null;
+  key: string;
+  metric: string;
+  target: boolean;
+  outcome: "regressed" | "improved" | "unchanged" | "error" | "not_rejudgeable";
+  baseline_passed?: boolean | null;
+  baseline_score?: number | null;
+  new_passed?: boolean | null;
+  new_score?: number | null;
+  threshold?: number | null;
+  diverged: boolean;
+}
+
+export type FixLoopStatus =
+  | "queued"
+  | "running"
+  | "cancelling"
+  | "completed"
+  | "cancelled"
+  | "error";
+
+export type FixLoopVerdict = AttemptVerdict | "not_reproduced";
+
+export type FixLoopStopReason =
+  | "fixed"
+  | "not_reproduced"
+  | "max_iterations"
+  | "duplicate_candidate"
+  | "cancelled";
+
+export interface FixLoopParams {
+  max_iterations: number;
+  score_tolerance: number;
+  max_calls: number;
+  include_other_calls: boolean;
+  result_ids: string[] | null;
+  save_on_fixed: boolean;
+}
+
+export interface EvaluationSet {
+  target_result_ids: string[];
+  included_result_ids: string[];
+  sampled_out_result_ids: string[];
+  unjudgeable_result_ids: string[];
+  baseline_error_result_ids: string[];
+}
+
+export interface DivergencePoint {
+  turn: number;
+  message_index: number | null;
+}
+
+export interface Divergence {
+  node_path: DivergencePoint | null;
+  text: DivergencePoint | null;
+  tool_call: DivergencePoint | null;
+}
+
+export interface AppliedChange {
+  change: PromptChange;
+  normalised: boolean;
+}
+
+export interface CallOutcome {
+  source_result_id: string;
+  target: boolean;
+  baseline_result_id: string | null;
+  patched_result_id: string | null;
+  patched_status: string | null;
+  error: string | null;
+  retried: boolean;
+  divergence: Divergence | null;
+  metrics: MetricOutcome[];
+}
+
+export interface FixAttempt {
+  id: string;
+  fix_loop_id: string;
+  finding_id: string | null;
+  iteration: number;
+  base_version_id: string | null;
+  candidate_version_id: string | null;
+  run_id: string | null;
+  changes_proposed: PromptChange[];
+  changes_applied: AppliedChange[];
+  changes_skipped: SkippedChange[];
+  summary: string | null;
+  outcomes: CallOutcome[];
+  verdict: AttemptVerdict | null;
+  tolerance: number | null;
+  usage: UsageReport | null;
+  skill_revision_id: string | null;
+  saved_version_id: string | null;
+  needs_recheck: boolean;
+  created_at: string | null;
+}
+
+export interface FixLoop {
+  id: string;
+  agent_id: string;
+  finding_id: string;
+  status: FixLoopStatus;
+  params: FixLoopParams;
+  base_version_id: string | null;
+  baseline_run_id: string | null;
+  metrics_snapshot: MetricsConfig | null;
+  cache_enabled: boolean | null;
+  evaluation_set: EvaluationSet;
+  verdict: FixLoopVerdict | null;
+  stop_reason: FixLoopStopReason | null;
+  error: string | null;
+  usage: UsageReport | null;
+  heartbeat_at: string | null;
+  created_at: string | null;
+  completed_at: string | null;
+  attempts: FixAttempt[];
+  finding: Finding | null;
+}
+
+export interface StartFixLoopRequest {
+  finding_id?: string;
+  diagnose?: DiagnoseRequest;
+  max_iterations?: number;
+  score_tolerance?: number;
+  max_calls?: number;
+  include_other_calls?: boolean;
+  result_ids?: string[];
+  save_on_fixed?: boolean;
+  dry_run?: boolean;
+  options?: Partial<RunOptions>;
+  model?: string;
+}
+
+export interface FixLoopEstimate {
+  dry_run: true;
+  evaluation_set: EvaluationSet;
+  calls: number;
+  estimated_llm_calls: number;
+  cache_enabled: boolean;
+}
+
+export interface SavedFixAttempt {
+  attempt: FixAttempt;
+  version: Record<string, unknown>;
+  rebased: boolean;
+}
+
+export interface FixLoopUpdatedEvent {
+  type: "fix_loop_updated";
+  fix_loop_id: string;
+  finding_id: string;
+  status: FixLoopStatus;
+  verdict: FixLoopVerdict | null;
+  attempts: number;
+  max_iterations?: number | null;
+}
 
 export interface NodeAssignment {
   node_id: string;
@@ -625,4 +1020,84 @@ export interface DecompositionResult {
   plan: DecompositionPlan;
   sub_graphs: Record<string, AgentGraph>;
   manifest: OrchestratorManifest;
+}
+
+export type PlotNodeType =
+  | "conversation"
+  | "logic"
+  | "extract"
+  | "function"
+  | "end"
+  | "transfer"
+  | "end_call"
+  | "global_entry"
+  | "go_back";
+
+export type PlotEdgeKind = "prompt" | "equation" | "always" | "go_back" | "global_entry" | "end_call";
+
+export interface PlotNode {
+  mid: string;
+  id: string | null;
+  type: PlotNodeType;
+  is_global: boolean;
+  is_entry: boolean;
+}
+
+export interface PlotEdge {
+  mid: string;
+  id: string | null;
+  source: string | null;
+  target: string | null;
+  kind: PlotEdgeKind;
+}
+
+export interface AgentPlot {
+  agent_id: string;
+  version_id: string | null;
+  version_number: number | null;
+  mermaid: string;
+  nodes: PlotNode[];
+  edges: PlotEdge[];
+}
+
+export interface ElementCoverage {
+  results: number;
+  tests: number;
+  calls: number;
+  open_findings: number;
+  stale_findings: number;
+}
+
+export interface AgentCoverage {
+  agent_id: string;
+  version_id: string | null;
+  runs: number;
+  results: number;
+  nodes: Record<string, ElementCoverage>;
+  edges: Record<string, ElementCoverage>;
+  unplaced_findings: number;
+}
+
+export interface AgentVersion {
+  id: string;
+  agent_id: string;
+  number: number;
+  parent_id: string | null;
+  kind: "saved" | "candidate";
+  origin: "import" | "edit" | "file" | "fix" | "revert" | "migration";
+  fix_attempt_id: string | null;
+  finding_id?: string | null;
+  created_by: "ui" | "cli" | "api" | "fix_loop";
+  content_hash: string;
+  created_at: string;
+}
+
+export interface GraphChange {
+  kind: string;
+  node_id: string | null;
+  edge_id: string | null;
+  go_back_id: string | null;
+  snippet_name: string | null;
+  before: string | null;
+  after: string | null;
 }

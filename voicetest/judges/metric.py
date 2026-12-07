@@ -13,6 +13,8 @@ from voicetest.models.events import events_from_messages
 from voicetest.models.events import order_events
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.rsi.metrics import MetricKind
+from voicetest.rsi.metrics import llm_key
 from voicetest.util.retry import OnErrorCallback
 
 
@@ -139,6 +141,9 @@ class MetricJudge:
             reasoning=result.reasoning,
             threshold=threshold,
             confidence=result.confidence,
+            kind=MetricKind.LLM.value,
+            key=llm_key(criterion),
+            criterion=criterion,
         )
 
     @staticmethod

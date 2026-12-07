@@ -165,6 +165,7 @@ describe("types", () => {
           tts_url: "http://localhost:8002/v1",
           stt_url: "http://localhost:8001/v1",
         },
+        diagnosis: { score_tolerance: 0.1, max_calls: 50, write_skill_to_disk: false },
         env: {},
       };
 
@@ -192,6 +193,7 @@ describe("types", () => {
           tts_url: "http://localhost:8002/v1",
           stt_url: "http://localhost:8001/v1",
         },
+        diagnosis: { score_tolerance: 0.1, max_calls: 50, write_skill_to_disk: false },
         env: {},
       };
 
@@ -215,6 +217,7 @@ describe("types", () => {
           tts_url: "http://localhost:8002/v1",
           stt_url: "http://localhost:8001/v1",
         },
+        diagnosis: { score_tolerance: 0.1, max_calls: 50, write_skill_to_disk: false },
         env: {},
       };
 
@@ -232,6 +235,7 @@ describe("types", () => {
           tts_url: "http://localhost:8002/v1",
           stt_url: "http://localhost:8001/v1",
         },
+        diagnosis: { score_tolerance: 0.1, max_calls: 50, write_skill_to_disk: false },
         env: {},
       };
 
@@ -258,6 +262,7 @@ describe("types", () => {
           tts_url: "http://localhost:8002/v1",
           stt_url: "http://localhost:8001/v1",
         },
+        diagnosis: { score_tolerance: 0.1, max_calls: 50, write_skill_to_disk: false },
         env: {},
       };
 

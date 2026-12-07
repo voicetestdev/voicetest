@@ -7,13 +7,30 @@
     currentAgentId,
     currentRunId,
     now,
+    includeFixRuns,
+    setIncludeFixRuns,
   } from "../lib/stores";
   import { errorMessage } from "../lib/errors";
   import { pushToast } from "../lib/toast";
   import type { RunRecord } from "../lib/types";
   import ListPanel from "./ListPanel.svelte";
+  import Icon from "./Icon.svelte";
+  import { statusToken } from "../lib/status";
+  import Circle from "@lucide/svelte/icons/circle";
+  import Clock from "@lucide/svelte/icons/clock";
 
   let loadingOlder = $state(false);
+
+  const FIX_PURPOSES: Record<string, string> = { fix_baseline: "Fix baseline", fix_attempt: "Fix attempt" };
+
+  async function toggleFixRuns(value: boolean) {
+    if (!$currentAgentId) return;
+    try {
+      await setIncludeFixRuns($currentAgentId, value);
+    } catch (e) {
+      pushToast(errorMessage(e, "Failed to load runs"));
+    }
+  }
 
   async function showOlderRuns() {
     if (!$currentAgentId) return;
@@ -105,6 +122,14 @@
 </script>
 
 <div class="runs-list">
+  <label class="fix-runs-toggle">
+    <input
+      type="checkbox"
+      checked={$includeFixRuns}
+      onchange={(e) => toggleFixRuns(e.currentTarget.checked)}
+    />
+    Show fix runs
+  </label>
   {#if $runHistory.length === 0}
     <div class="empty-state">
       <p>No runs yet</p>
@@ -125,29 +150,22 @@
             >
               <div class="run-card-left">
                 <span class="status-icon {status}">
-                  {#if status === "pass"}
-                    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
-                      <path fill-rule="evenodd" d="M8 16A8 8 0 108 0a8 8 0 000 16zm3.78-9.72a.75.75 0 00-1.06-1.06L6.75 9.19 5.28 7.72a.75.75 0 00-1.06 1.06l2 2a.75.75 0 001.06 0l4.5-4.5z"/>
-                    </svg>
-                  {:else if status === "fail"}
-                    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
-                      <path fill-rule="evenodd" d="M8 16A8 8 0 108 0a8 8 0 000 16zM5.28 4.22a.75.75 0 00-1.06 1.06L6.94 8 4.22 10.72a.75.75 0 101.06 1.06L8 9.06l2.72 2.72a.75.75 0 101.06-1.06L9.06 8l2.72-2.72a.75.75 0 00-1.06-1.06L8 6.94 5.28 4.22z"/>
-                    </svg>
-                  {:else if status === "running"}
+                  {#if status === "running"}
                     <span class="mini-spinner"></span>
-                  {:else if status === "imported"}
-                    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-label="Imported">
-                      <path fill-rule="evenodd" d="M8 0a.75.75 0 01.75.75v6.69l2.22-2.22a.75.75 0 111.06 1.06l-3.5 3.5a.75.75 0 01-1.06 0l-3.5-3.5a.75.75 0 011.06-1.06l2.22 2.22V.75A.75.75 0 018 0zM2.75 12a.75.75 0 00-.75.75V14a2 2 0 002 2h8a2 2 0 002-2v-1.25a.75.75 0 00-1.5 0V14a.5.5 0 01-.5.5H4a.5.5 0 01-.5-.5v-1.25a.75.75 0 00-.75-.75z"/>
-                    </svg>
+                  {:else if status === "pass" || status === "fail" || status === "imported"}
+                    <Icon icon={statusToken("result", status).icon} label={statusToken("result", status).label} />
                   {:else}
-                    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
-                      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                    </svg>
+                    <Icon icon={Circle} />
                   {/if}
                 </span>
               </div>
               <div class="run-card-body">
-                <span class="summary-text">{getSummaryText(run)}</span>
+                <span class="summary-text">
+                  {getSummaryText(run)}
+                  {#if run.purpose && FIX_PURPOSES[run.purpose]}
+                    <span class="purpose-badge">{FIX_PURPOSES[run.purpose]}</span>
+                  {/if}
+                </span>
                 {#if run.summary && run.summary.total > 0}
                   <div class="run-card-detail">
                     <div class="progress-bar">
@@ -174,9 +192,7 @@
                 <span class="run-time">{formatTimestamp(run.started_at, $now)}</span>
                 {#if duration}
                   <span class="run-duration">
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" class="clock-icon">
-                      <path fill-rule="evenodd" d="M8 0a8 8 0 110 16A8 8 0 018 0zm.5 4.75a.75.75 0 00-1.5 0v3.5c0 .199.079.39.22.53l2 2a.75.75 0 101.06-1.06L8.5 7.94V4.75z"/>
-                    </svg>
+                    <Icon icon={Clock} />
                     {duration}
                   </span>
                 {/if}
@@ -197,6 +213,25 @@
 </div>
 
 <style>
+  .fix-runs-toggle {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: var(--space-1);
+    margin-bottom: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+
+  .purpose-badge {
+    margin-left: var(--space-2);
+    padding: 0 0.4rem;
+    border-radius: 9999px;
+    border: 1px solid var(--border-color);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
   .older-runs {
     display: flex;
     justify-content: center;
@@ -238,11 +273,11 @@
   }
 
   .status-icon.pass {
-    color: var(--status-pass, #3fb950);
+    color: var(--status-pass);
   }
 
   .status-icon.fail {
-    color: var(--status-fail, #f85149);
+    color: var(--status-fail);
   }
 
   .status-icon.running {
@@ -302,15 +337,15 @@
   }
 
   .progress-segment.pass {
-    background: var(--status-pass, #3fb950);
+    background: var(--status-pass);
   }
 
   .progress-segment.fail {
-    background: var(--status-fail, #f85149);
+    background: var(--status-fail);
   }
 
   .progress-segment.error {
-    background: var(--status-error, #d29922);
+    background: var(--status-error);
   }
 
   .progress-segment.running {
@@ -350,7 +385,7 @@
     white-space: nowrap;
   }
 
-  .clock-icon {
+  .run-duration :global(.icon) {
     opacity: 0.6;
   }
 </style>

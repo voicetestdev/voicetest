@@ -171,6 +171,16 @@ class TestRetellImporterComplex:
         assert model_choice["model"] == "gpt-4.1"
         assert model_choice["high_priority"] is True
 
+    def test_source_metadata_includes_model_config(self, sample_retell_config_complex):
+        model_config = {"type": "cascading", "primary": {"model": "gpt-5.1"}, "temperature": 0.3}
+        config = {**sample_retell_config_complex, "model_config": model_config}
+        config.pop("model_choice")
+
+        graph = RetellImporter().import_agent(config)
+
+        assert graph.source_metadata["model_config"] == model_config
+        assert graph.default_model == "gpt-5.1"
+
     def test_source_metadata_includes_knowledge_bases(self, sample_retell_config_complex):
         importer = RetellImporter()
         graph = importer.import_agent(sample_retell_config_complex)

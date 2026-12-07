@@ -77,4 +77,43 @@ test.describe("Graph Rendering", () => {
     expect(svgContent).toContain("identity_check");
     expect(svgContent).toContain("verify");
   });
+
+  test("plot draws global nodes, maps edges by id and fits the view", async ({ page }) => {
+    const agentName = `${TEST_PREFIX}globals_${Date.now()}`;
+    const fixturePath = resolve(
+      __dirname,
+      "../../tests/fixtures/retell/sample_config_global_nodes.json",
+    );
+
+    await page.goto("/");
+    await page.click("button:has-text('Import Agent')");
+    await page.click("button:has-text('Link to server file')");
+    const pathInput = page.locator("input[placeholder='/path/to/agent.json']");
+    await pathInput.fill(fixturePath);
+    await pathInput.blur();
+    await page.locator("input[placeholder='Agent name']").fill(agentName);
+    await page.locator("main button:has-text('Import Agent')").click();
+    await expect(page.locator(".agent-list")).toContainText(agentName, { timeout: 10000 });
+
+    const plot = page.locator("#agent-plot svg");
+    await expect(plot).toBeVisible({ timeout: 10000 });
+    await expect(page.locator(".plot-error")).toHaveCount(0);
+    await expect(plot.locator("path.ek-go_back").first()).toBeAttached();
+    await expect(plot.locator("path.ek-global_entry").first()).toBeAttached();
+    await expect(plot.locator(".node.nt_global").first()).toBeAttached();
+    await expect(page.locator(".plot-legend")).toContainText("Go back");
+
+    await plot.locator("g.edgeLabel").first().hover();
+    await expect(page.locator(".node-tooltip .tooltip-title")).toContainText("→");
+
+    await page.getByRole("button", { name: "Coverage" }).click();
+    await expect(plot.locator(".plot-badge").first()).toBeAttached();
+    await expect(page.locator(".plot-legend")).toContainText("0 results from 0 runs");
+
+    const zoom = page.locator(".zoom-level");
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await expect(zoom).toHaveText("125%");
+    await page.getByRole("button", { name: "Fit" }).click();
+    await expect(zoom).not.toHaveText("125%");
+  });
 });

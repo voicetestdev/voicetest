@@ -6,6 +6,7 @@
   import { DEFAULT_START_SPEAKER } from "../lib/types";
   import type { Settings, StartSpeaker } from "../lib/types";
   import StartSpeakerToggle from "./StartSpeakerToggle.svelte";
+  import { DEFAULT_DIAGNOSIS_SETTINGS, diagnosisSettingsErrors } from "../lib/settings-validation";
 
   let localSettings = $state<Settings>({
     models: {
@@ -25,8 +26,10 @@
       tts_url: "http://localhost:8002/v1",
       stt_url: "http://localhost:8001/v1",
     },
+    diagnosis: { ...DEFAULT_DIAGNOSIS_SETTINGS },
     env: {},
   });
+  let diagnosisErrors = $derived(diagnosisSettingsErrors(localSettings.diagnosis));
 
   // Helper to handle null model values in inputs
   function modelValue(value: string | null): string {
@@ -56,7 +59,7 @@
     try {
       const s = await api.getSettings();
       settings.set(s);
-      localSettings = structuredClone(s);
+      localSettings = { ...structuredClone(s), diagnosis: { ...DEFAULT_DIAGNOSIS_SETTINGS, ...s.diagnosis } };
     } catch (e) {
       error = errorMessage(e);
     }
@@ -69,6 +72,7 @@
   }
 
   async function saveSettings() {
+    if (Object.keys(diagnosisSettingsErrors(localSettings.diagnosis)).length > 0) return;
     saving = true;
     saved = false;
     error = "";
@@ -253,6 +257,58 @@
       </div>
     </section>
 
+    <section class="settings-form">
+      <h3>Diagnosis</h3>
+
+      <div class="form-group">
+        <label for="score-tolerance">Score Tolerance</label>
+        <input
+          id="score-tolerance"
+          type="number"
+          bind:value={localSettings.diagnosis.score_tolerance}
+          oninput={debouncedSave}
+          onchange={saveSettings}
+          min={0}
+          max={1}
+          step={0.05}
+          aria-invalid={diagnosisErrors.score_tolerance ? "true" : undefined}
+        />
+        {#if diagnosisErrors.score_tolerance}
+          <span class="field-error">{diagnosisErrors.score_tolerance}</span>
+        {/if}
+        <span class="hint">Largest metric score change between a baseline and a patched replay still counted as unchanged (0 to 1)</span>
+      </div>
+
+      <div class="form-group">
+        <label for="max-calls">Max Calls</label>
+        <input
+          id="max-calls"
+          type="number"
+          bind:value={localSettings.diagnosis.max_calls}
+          oninput={debouncedSave}
+          onchange={saveSettings}
+          min={1}
+          step={1}
+          aria-invalid={diagnosisErrors.max_calls ? "true" : undefined}
+        />
+        {#if diagnosisErrors.max_calls}
+          <span class="field-error">{diagnosisErrors.max_calls}</span>
+        {/if}
+        <span class="hint">Most recorded calls a fix check or run diagnosis replays</span>
+      </div>
+
+      <div class="form-group checkbox">
+        <input
+          id="write-skill-to-disk"
+          type="checkbox"
+          bind:checked={localSettings.diagnosis.write_skill_to_disk}
+          onchange={saveSettings}
+        />
+        <label for="write-skill-to-disk">Write improvement skill to disk</label>
+        <span class="hint checkbox-hint">Also keep each agent's improvement skill as files next to the agent</span>
+      </div>
+    </section>
+
     {#if error}
       <p class="error-message">{error}</p>
     {/if}
@@ -396,6 +452,13 @@
   .secondary:hover {
     background: var(--bg-hover);
     color: var(--text-primary);
+  }
+
+  .field-error {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--color-fail);
   }
 
   .error-message {

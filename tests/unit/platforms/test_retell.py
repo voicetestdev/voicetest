@@ -109,12 +109,12 @@ class TestRetellPlatformClient:
             "start_node_id": "greeting",
             "nodes": [{"id": "greeting"}],
             "tools": [],
-            "model_choice": {"type": "cascading", "model": "gpt-4o"},
+            "model_config": {"type": "cascading", "primary": {"model": "gpt-4.1"}},
             "start_speaker": "agent",
         }
         prepared = RetellPlatformClient.prepare_config_for_api(config)
         assert prepared["start_node_id"] == "greeting"
-        assert prepared["model_choice"]["type"] == "cascading"
+        assert prepared["model_config"]["type"] == "cascading"
         assert prepared["start_speaker"] == "agent"
 
     def test_list_agents_unwraps_v2_items_envelope(self):

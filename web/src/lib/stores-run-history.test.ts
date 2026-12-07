@@ -5,13 +5,18 @@ vi.mock("./api", () => ({
   api: {
     listRunsForAgent: vi.fn(),
     countRunsForAgent: vi.fn(),
+    listFixLoops: vi.fn(),
+    listFindings: vi.fn(),
     getWebSocketUrl: (path: string) => `ws://test${path}`,
   },
 }));
 
 import { api } from "./api";
 import {
+  activeFixLoops,
   currentAgentId,
+  includeFixRuns,
+  setIncludeFixRuns,
   loadOlderRuns,
   loadRunHistory,
   refreshRunHistory,
@@ -19,7 +24,8 @@ import {
   runTotal,
   RUN_PAGE_SIZE,
 } from "./stores";
-import type { RunRecord } from "./types";
+import { toasts } from "./toast";
+import type { FixLoop, RunRecord } from "./types";
 
 function run(id: string, startedAt = "2026-11-01T00:00:00+00:00"): RunRecord {
   return { id, agent_id: "a1", started_at: startedAt, completed_at: null };
@@ -40,6 +46,8 @@ class FakeWebSocket {
 
 const listRuns = api.listRunsForAgent as ReturnType<typeof vi.fn>;
 const countRuns = api.countRunsForAgent as ReturnType<typeof vi.fn>;
+const listFixLoops = api.listFixLoops as ReturnType<typeof vi.fn>;
+const listFindings = api.listFindings as ReturnType<typeof vi.fn>;
 
 describe("run history paging", () => {
   beforeEach(() => {
@@ -54,7 +62,7 @@ describe("run history paging", () => {
 
     await loadRunHistory("a1");
 
-    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE);
+    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 0, false);
     expect(get(runHistory).map((r) => r.id)).toEqual(["r3", "r2"]);
     expect(get(runTotal)).toBe(60);
   });
@@ -65,7 +73,7 @@ describe("run history paging", () => {
 
     await loadOlderRuns("a1");
 
-    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 2);
+    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 2, false);
     expect(get(runHistory).map((r) => r.id)).toEqual(["r3", "r2", "r1"]);
   });
 
@@ -76,6 +84,18 @@ describe("run history paging", () => {
     await loadOlderRuns("a1");
 
     expect(get(runHistory).map((r) => r.id)).toEqual(["r3", "r2", "r1"]);
+  });
+
+  it("asks for fix runs only when the toggle is on", async () => {
+    listRuns.mockResolvedValue([]);
+    countRuns.mockResolvedValue({ total: 4 });
+
+    await setIncludeFixRuns("a1", true);
+
+    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 0, true);
+    expect(countRuns).toHaveBeenCalledWith("a1", true);
+    expect(get(runTotal)).toBe(4);
+    includeFixRuns.set(false);
   });
 });
 
@@ -206,5 +226,79 @@ describe("run history push feed", () => {
     await refreshRunHistory("a1");
 
     expect(get(runHistory).map((r) => r.id)).toEqual(["r9"]);
+  });
+});
+
+describe("fix loops on the runs feed", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    listFixLoops.mockResolvedValue([]);
+    listFindings.mockResolvedValue([]);
+    toasts.set([]);
+    currentAgentId.set(null);
+  });
+
+  const runningLoop = {
+    id: "l9",
+    finding_id: "f9",
+    status: "running",
+    verdict: null,
+    attempts: [],
+    params: { max_iterations: 3 },
+  } as unknown as FixLoop;
+
+  it("recovers running loops on agent switch and on subscribe", async () => {
+    listFixLoops.mockResolvedValue([runningLoop]);
+    currentAgentId.set("a1");
+    await vi.waitFor(() => expect(Object.keys(get(activeFixLoops))).toEqual(["l9"]));
+    expect(listFixLoops).toHaveBeenCalledWith("a1", ["queued", "running", "cancelling"]);
+    expect(get(activeFixLoops).l9.max_iterations).toBe(3);
+
+    listFixLoops.mockResolvedValue([]);
+    FakeWebSocket.instances[0].emit({ type: "subscribed" });
+    await vi.waitFor(() => expect(get(activeFixLoops)).toEqual({}));
+  });
+
+  it("toasts when a tracked loop ends", () => {
+    currentAgentId.set("a1");
+    const ws = FakeWebSocket.instances[0];
+
+    ws.emit(update("running"));
+    ws.emit(update("completed", "fixed"));
+    ws.emit(update("cancelled"));
+
+    expect(get(toasts).map((t) => t.message)).toEqual(["Fix loop finished: fixed"]);
+  });
+
+  const update = (status: string, verdict: string | null = null) => ({
+    type: "fix_loop_updated",
+    fix_loop_id: "l1",
+    finding_id: "f1",
+    status,
+    verdict,
+    attempts: 1,
+  });
+
+  it("tracks a loop while it runs and drops it once it ends", () => {
+    currentAgentId.set("a1");
+    const ws = FakeWebSocket.instances[0];
+
+    ws.emit(update("running"));
+    expect(Object.keys(get(activeFixLoops))).toEqual(["l1"]);
+    expect(get(activeFixLoops).l1.status).toBe("running");
+
+    ws.emit(update("completed", "fixed"));
+    expect(get(activeFixLoops)).toEqual({});
+  });
+
+  it("forgets running loops when the agent changes", () => {
+    currentAgentId.set("a1");
+    FakeWebSocket.instances[0].emit(update("running"));
+
+    currentAgentId.set("a2");
+
+    expect(get(activeFixLoops)).toEqual({});
   });
 });

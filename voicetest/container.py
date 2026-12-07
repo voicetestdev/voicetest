@@ -36,9 +36,16 @@ from voicetest.platforms.vapi import VapiPlatformClient
 from voicetest.services.settings import SettingsService
 from voicetest.storage.engine import create_db_engine
 from voicetest.storage.engine import get_session_factory
+from voicetest.storage.engine import is_duckdb_url
 from voicetest.storage.repositories import AgentRepository
+from voicetest.storage.repositories import AgentVersionRepository
 from voicetest.storage.repositories import CallRepository
+from voicetest.storage.repositories import FindingRepository
+from voicetest.storage.repositories import FixAttemptRepository
+from voicetest.storage.repositories import FixLoopRepository
+from voicetest.storage.repositories import GuidelineRepository
 from voicetest.storage.repositories import RunRepository
+from voicetest.storage.repositories import SkillRevisionRepository
 from voicetest.storage.repositories import TestCaseRepository
 
 
@@ -83,13 +90,6 @@ def _create_platform_registry() -> PlatformRegistry:
     return registry
 
 
-def _is_postgres_url(url: str | None) -> bool:
-    """Check if the given URL is a PostgreSQL connection string."""
-    if not url:
-        return False
-    return url.startswith("postgresql://") or url.startswith("postgres://")
-
-
 def create_container() -> punq.Container:
     """Create and configure the DI container."""
     container = punq.Container()
@@ -116,7 +116,7 @@ def create_container() -> punq.Container:
     #   multiple concurrent transient sessions deadlock waiting for the pool's
     #   single connection. Thread-safety of the singleton Session is enforced
     #   by the lock-wrapping in voicetest/storage/duckdb.py.
-    session_scope = None if _is_postgres_url(db_url) else punq.Scope.singleton
+    session_scope = punq.Scope.singleton if is_duckdb_url(db_url) else punq.Scope.transient
     container.register(
         Session,
         factory=lambda: container.resolve(sessionmaker)(),
@@ -140,9 +140,15 @@ def create_container() -> punq.Container:
     )
 
     container.register(AgentRepository)
+    container.register(AgentVersionRepository)
     container.register(TestCaseRepository)
     container.register(RunRepository)
     container.register(CallRepository)
+    container.register(FindingRepository)
+    container.register(FixLoopRepository)
+    container.register(FixAttemptRepository)
+    container.register(GuidelineRepository)
+    container.register(SkillRevisionRepository)
 
     # Services — deferred imports to avoid circular dependency with services/__init__.py
     from voicetest.services.agents import AgentService  # noqa: PLC0415
@@ -150,14 +156,22 @@ def create_container() -> punq.Container:
     from voicetest.services.diagnosis import DiagnosisService  # noqa: PLC0415
     from voicetest.services.discovery import DiscoveryService  # noqa: PLC0415
     from voicetest.services.evaluation import EvaluationService  # noqa: PLC0415
+    from voicetest.services.findings import FindingService  # noqa: PLC0415
+    from voicetest.services.fix_loop_runner import FixLoopRunner  # noqa: PLC0415
+    from voicetest.services.fix_loops import FixLoopService  # noqa: PLC0415
+    from voicetest.services.guidelines import GuidelineService  # noqa: PLC0415
     from voicetest.services.platforms import PlatformService  # noqa: PLC0415
+    from voicetest.services.replay import Replayer  # noqa: PLC0415
+    from voicetest.services.replay import test_case_finder  # noqa: PLC0415
     from voicetest.services.run_runner import RunRunner  # noqa: PLC0415
     from voicetest.services.runs import RunService  # noqa: PLC0415
     from voicetest.services.snippets import SnippetService  # noqa: PLC0415
     from voicetest.services.testing.cases import TestCaseService  # noqa: PLC0415
     from voicetest.services.testing.execution import TestExecutionService  # noqa: PLC0415
+    from voicetest.services.versions import AgentVersionService  # noqa: PLC0415
 
     container.register(DiscoveryService)
+    container.register(AgentVersionService)
     container.register(DecomposeService)
     container.register(AgentService)
     container.register(TestExecutionService)
@@ -165,8 +179,19 @@ def create_container() -> punq.Container:
     container.register(EvaluationService)
     container.register(DiagnosisService)
     container.register(SnippetService)
+    container.register(
+        Replayer,
+        factory=lambda: Replayer(
+            container.resolve(TestExecutionService),
+            test_case_finder(container.resolve(TestCaseService)),
+        ),
+    )
     container.register(RunService)
     container.register(RunRunner)
+    container.register(GuidelineService)
+    container.register(FindingService)
+    container.register(FixLoopService)
+    container.register(FixLoopRunner)
     container.register(PlatformService)
 
     # Live call / chat managers hold per-process session state, so they must be singletons.
