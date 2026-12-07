@@ -33,7 +33,7 @@ from voicetest.services.replay import ReplayOutcome
 from voicetest.services.runs import RunService
 from voicetest.storage.repositories import FixLoopRepository
 from voicetest.web import rest
-from voicetest.web.run_feed import RunFeed
+from voicetest.web.feeds import RunFeed
 
 
 GRAPH = AgentGraph.model_validate(

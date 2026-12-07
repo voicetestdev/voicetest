@@ -13,6 +13,7 @@
     historySelection,
     selectedFindingId,
     findingCounts,
+    startAgentsFeed,
   } from "./lib/stores";
   import type { NavView } from "./lib/stores";
   import AgentView from "./components/AgentView.svelte";
@@ -69,6 +70,8 @@
   $effect(() => {
     document.documentElement.dataset.theme = theme;
   });
+
+  onMount(() => startAgentsFeed());
 
   onMount(async () => {
     initTheme();

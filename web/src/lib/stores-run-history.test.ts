@@ -7,6 +7,7 @@ vi.mock("./api", () => ({
     countRunsForAgent: vi.fn(),
     listFixLoops: vi.fn(),
     listFindings: vi.fn(),
+    listAgents: vi.fn(),
     getWebSocketUrl: (path: string) => `ws://test${path}`,
   },
 }));
@@ -14,6 +15,7 @@ vi.mock("./api", () => ({
 import { api } from "./api";
 import {
   activeFixLoops,
+  agents,
   currentAgentId,
   includeFixRuns,
   setIncludeFixRuns,
@@ -23,6 +25,7 @@ import {
   runHistory,
   runTotal,
   RUN_PAGE_SIZE,
+  startAgentsFeed,
 } from "./stores";
 import { toasts } from "./toast";
 import type { FixLoop, RunRecord } from "./types";
@@ -48,6 +51,7 @@ const listRuns = api.listRunsForAgent as ReturnType<typeof vi.fn>;
 const countRuns = api.countRunsForAgent as ReturnType<typeof vi.fn>;
 const listFixLoops = api.listFixLoops as ReturnType<typeof vi.fn>;
 const listFindings = api.listFindings as ReturnType<typeof vi.fn>;
+const listAgents = api.listAgents as ReturnType<typeof vi.fn>;
 
 describe("run history paging", () => {
   beforeEach(() => {
@@ -300,5 +304,53 @@ describe("fix loops on the runs feed", () => {
     currentAgentId.set("a2");
 
     expect(get(activeFixLoops)).toEqual({});
+  });
+});
+
+describe("agents push feed", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal("WebSocket", FakeWebSocket);
+    FakeWebSocket.instances = [];
+    currentAgentId.set(null);
+  });
+
+  it("refetches the agent list once for a burst of changes and on reconnect", async () => {
+    vi.useFakeTimers();
+    const stop = startAgentsFeed();
+    try {
+      listAgents.mockResolvedValue([{ id: "a1", name: "New" }]);
+      const ws = FakeWebSocket.instances[0];
+      expect(ws.url).toBe("ws://test/agents/ws");
+
+      ws.emit({ type: "subscribed" });
+      ws.emit({ type: "agents_changed" });
+      ws.emit({ type: "agents_changed" });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(listAgents).toHaveBeenCalledTimes(1);
+      expect(get(agents).map((a) => a.id)).toEqual(["a1"]);
+
+      ws.onclose?.();
+      await vi.advanceTimersByTimeAsync(1000);
+      FakeWebSocket.instances[1].emit({ type: "subscribed" });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(listAgents).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops reconnecting once closed", async () => {
+    vi.useFakeTimers();
+    try {
+      const stop = startAgentsFeed();
+      stop();
+      FakeWebSocket.instances[0].onclose?.();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

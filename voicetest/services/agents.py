@@ -29,6 +29,7 @@ from voicetest.storage.repositories import backfill_node_types
 from voicetest.util.pathutil import resolve_file
 from voicetest.util.templating import extract_graph_variables
 from voicetest.util.templating import render_graph
+from voicetest.web.feeds import AgentFeed
 
 
 class AgentService:
@@ -40,8 +41,10 @@ class AgentService:
         importer_registry: ImporterRegistry,
         exporter_registry: ExporterRegistry,
         version_service: AgentVersionService,
+        agent_feed: AgentFeed,
     ):
         self._repo = agent_repo
+        self._feed = agent_feed
         self._importers = importer_registry
         self._exporters = exporter_registry
         self._versions = version_service
@@ -131,6 +134,7 @@ class AgentService:
 
     def _record_import(self, agent_id: str) -> dict:
         self._versions.commit(agent_id, None, lambda graph: graph, origin=ORIGIN_IMPORT)
+        self._feed.publish_changed()
         return self._repo.get(agent_id)
 
     def update_agent(
@@ -157,12 +161,15 @@ class AgentService:
             self._versions.commit(agent_id, base_version_id, set_model)
 
         if name is not None:
-            return self._repo.update(agent_id, name=name)
+            updated = self._repo.update(agent_id, name=name)
+            self._feed.publish_changed()
+            return updated
         return self._repo.get(agent_id)
 
     def delete_agent(self, agent_id: str) -> None:
         """Delete an agent by ID."""
         self._repo.delete(agent_id)
+        self._feed.publish_changed()
 
     def migrate_node_types(self) -> dict:
         stored = self._repo.list_stored_graphs()

@@ -651,3 +651,29 @@ class TestGlobalNodeSettingEndpoint:
             json={"condition": "Test", "go_back_conditions": []},
         )
         assert response.status_code == 404
+
+
+class TestAgentsFeed:
+    def test_pushes_create_rename_and_delete(self, db_client, sample_retell_config):
+        changed = {"type": "agents_changed"}
+        with db_client.websocket_connect("/api/agents/ws") as ws:
+            assert ws.receive_json() == {"type": "subscribed"}
+
+            agent_id = db_client.post(
+                "/api/agents", json={"name": "Feed Agent", "config": sample_retell_config}
+            ).json()["id"]
+            db_client.put(f"/api/agents/{agent_id}", json={"name": "Renamed"})
+            db_client.delete(f"/api/agents/{agent_id}")
+
+            assert [ws.receive_json() for _ in range(3)] == [changed] * 3
+
+    def test_model_change_does_not_push(self, db_client, sample_retell_config):
+        agent_id = db_client.post(
+            "/api/agents", json={"name": "Quiet Agent", "config": sample_retell_config}
+        ).json()["id"]
+        with db_client.websocket_connect("/api/agents/ws") as ws:
+            ws.receive_json()
+            db_client.put(f"/api/agents/{agent_id}", json={"default_model": "openai/gpt-4.1"})
+            db_client.delete(f"/api/agents/{agent_id}")
+
+            assert ws.receive_json() == {"type": "agents_changed"}

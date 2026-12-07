@@ -54,7 +54,7 @@ from voicetest.storage.repositories import FixAttemptRepository
 from voicetest.storage.repositories import FixLoopRepository
 from voicetest.storage.repositories import RunRepository
 from voicetest.web.coordinator import RunCoordinator
-from voicetest.web.run_feed import RunFeed
+from voicetest.web.feeds import RunFeed
 
 
 _logger = logging.getLogger(__name__)

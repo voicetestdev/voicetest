@@ -126,7 +126,9 @@ from voicetest.util.pathutil import resolve_within
 from voicetest.web.calls import CallManager
 from voicetest.web.chat import ChatManager
 from voicetest.web.coordinator import RunCoordinator
-from voicetest.web.run_feed import RunFeed
+from voicetest.web.feeds import AgentFeed
+from voicetest.web.feeds import PushFeed
+from voicetest.web.feeds import RunFeed
 
 
 # Configure logging from env var set by CLI (carries across uvicorn --reload workers).
@@ -2305,14 +2307,9 @@ async def run_websocket(websocket: WebSocket, run_id: str):
         coordinator.detach(run_id, websocket)
 
 
-@router.websocket("/agents/{agent_id}/runs/ws")
-async def agent_runs_websocket(websocket: WebSocket, agent_id: str):
-    """WebSocket pushing `run_updated` / `run_deleted` events for an agent's runs.
-
-    Sends `subscribed` once attached; clients refetch then to cover any gap."""
-    feed = websocket.app.state.container.resolve(RunFeed)
+async def _serve_feed(websocket: WebSocket, feed: PushFeed, channel: str) -> None:
     await websocket.accept()
-    await feed.attach(agent_id, websocket)
+    await feed.attach(channel, websocket)
     try:
         await websocket.send_json({"type": "subscribed"})
         while True:
@@ -2320,7 +2317,25 @@ async def agent_runs_websocket(websocket: WebSocket, agent_id: str):
     except WebSocketDisconnect:
         pass
     finally:
-        feed.detach(agent_id, websocket)
+        feed.detach(channel, websocket)
+
+
+@router.websocket("/agents/ws")
+async def agents_websocket(websocket: WebSocket):
+    """WebSocket pushing `agents_changed` when an agent is created, renamed or deleted.
+
+    Sends `subscribed` once attached; clients refetch then to cover any gap."""
+    feed = websocket.app.state.container.resolve(AgentFeed)
+    await _serve_feed(websocket, feed, AgentFeed.CHANNEL)
+
+
+@router.websocket("/agents/{agent_id}/runs/ws")
+async def agent_runs_websocket(websocket: WebSocket, agent_id: str):
+    """WebSocket pushing `run_updated` / `run_deleted` events for an agent's runs.
+
+    Sends `subscribed` once attached; clients refetch then to cover any gap."""
+    feed = websocket.app.state.container.resolve(RunFeed)
+    await _serve_feed(websocket, feed, agent_id)
 
 
 @router.post("/agents/{agent_id}/runs")

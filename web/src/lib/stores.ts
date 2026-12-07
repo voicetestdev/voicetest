@@ -795,18 +795,76 @@ export async function refreshRunHistory(agentId: string): Promise<void> {
   runTotal.set(total);
 }
 
-let runsFeed: WebSocket | null = null;
-let runsFeedRetry: ReturnType<typeof setTimeout> | null = null;
-let runsFeedRefresh: ReturnType<typeof setTimeout> | null = null;
-let runsFeedAttempts = 0;
-
-function scheduleRunHistoryRefresh(agentId: string): void {
-  if (runsFeedRefresh) clearTimeout(runsFeedRefresh);
-  runsFeedRefresh = setTimeout(() => {
-    runsFeedRefresh = null;
-    refreshRunHistory(agentId).catch((e) => console.error("[runs-feed] refresh failed:", e));
-  }, 300);
+interface FeedHandlers {
+  onSubscribed?: (reconnect: boolean) => void;
+  onMessage: (data: { type: string; [key: string]: unknown }) => void;
 }
+
+function openFeed(path: string, label: string, handlers: FeedHandlers): () => void {
+  let ws: WebSocket | null = null;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let attempts = 0;
+  let closed = false;
+
+  const connect = (reconnect: boolean) => {
+    if (typeof WebSocket === "undefined") return;
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(api.getWebSocketUrl(path));
+    } catch (e) {
+      console.error(`[${label}] connect failed:`, e);
+      return;
+    }
+    ws = socket;
+    socket.onmessage = (event) => {
+      let data;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (data.type === "subscribed") {
+        attempts = 0;
+        handlers.onSubscribed?.(reconnect);
+      } else handlers.onMessage(data);
+    };
+    socket.onclose = () => {
+      if (closed || ws !== socket) return;
+      ws = null;
+      const delay = Math.min(30_000, 1000 * 2 ** attempts++);
+      retry = setTimeout(() => connect(true), delay);
+    };
+  };
+
+  connect(false);
+  return () => {
+    closed = true;
+    if (retry) clearTimeout(retry);
+    const socket = ws;
+    ws = null;
+    socket?.close();
+  };
+}
+
+function debounced(fn: () => void, ms = 300): { run: () => void; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return {
+    run: () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        fn();
+      }, ms);
+    },
+    cancel: () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    },
+  };
+}
+
+let closeRunsFeed: (() => void) | null = null;
+let runsFeedRefresh: ReturnType<typeof debounced> | null = null;
 
 export const activeFixLoops = writable<Record<string, FixLoopUpdatedEvent>>({});
 export const fixLoopRevision = writable(0);
@@ -891,58 +949,59 @@ export function forgetRun(runId: string): void {
 }
 
 function disconnectRunsFeed(): void {
-  for (const timer of [runsFeedRetry, runsFeedRefresh]) {
-    if (timer) clearTimeout(timer);
-  }
-  runsFeedRetry = runsFeedRefresh = null;
-  const ws = runsFeed;
-  runsFeed = null;
-  ws?.close();
+  runsFeedRefresh?.cancel();
+  runsFeedRefresh = null;
+  closeRunsFeed?.();
+  closeRunsFeed = null;
 }
 
-function connectRunsFeed(agentId: string, reconnect = false): void {
+function connectRunsFeed(agentId: string): void {
   disconnectRunsFeed();
-  if (typeof WebSocket === "undefined") return;
-  let ws: WebSocket;
-  try {
-    ws = new WebSocket(api.getWebSocketUrl(`/agents/${agentId}/runs/ws`));
-  } catch (e) {
-    console.error("[runs-feed] connect failed:", e);
-    return;
-  }
-  runsFeed = ws;
-  ws.onmessage = (event) => {
-    let data;
-    try {
-      data = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-    if (data.type === "subscribed") {
-      runsFeedAttempts = 0;
+  const refresh = debounced(() =>
+    refreshRunHistory(agentId).catch((e) => console.error("[runs-feed] refresh failed:", e)),
+  );
+  runsFeedRefresh = refresh;
+  closeRunsFeed = openFeed(`/agents/${agentId}/runs/ws`, "runs-feed", {
+    onSubscribed: (reconnect) => {
       void recoverFixLoops(agentId);
-      if (reconnect) scheduleRunHistoryRefresh(agentId);
-    } else if (data.type === "run_deleted") {
-      forgetRun(data.run_id);
-      scheduleRunHistoryRefresh(agentId);
-    } else if (data.type === "run_updated") {
-      scheduleRunHistoryRefresh(agentId);
-    } else if (data.type === "fix_loop_updated") {
-      applyFixLoopUpdate(data);
-    }
+      if (reconnect) refresh.run();
+    },
+    onMessage: (data) => {
+      if (data.type === "run_deleted") {
+        forgetRun(data.run_id as string);
+        refresh.run();
+      } else if (data.type === "run_updated") {
+        refresh.run();
+      } else if (data.type === "fix_loop_updated") {
+        applyFixLoopUpdate(data as unknown as FixLoopUpdatedEvent);
+      }
+    },
+  });
+}
+
+let closeAgentsFeed: (() => void) | null = null;
+
+export function startAgentsFeed(): () => void {
+  closeAgentsFeed?.();
+  const refresh = debounced(() =>
+    loadAgents().catch((e) => console.error("[agents-feed] refresh failed:", e)),
+  );
+  const close = openFeed("/agents/ws", "agents-feed", {
+    onSubscribed: (reconnect) => {
+      if (reconnect) refresh.run();
+    },
+    onMessage: (data) => {
+      if (data.type === "agents_changed") refresh.run();
+    },
+  });
+  closeAgentsFeed = () => {
+    refresh.cancel();
+    close();
   };
-  ws.onclose = () => {
-    if (runsFeed !== ws) return;
-    runsFeed = null;
-    const delay = Math.min(30_000, 1000 * 2 ** runsFeedAttempts++);
-    runsFeedRetry = setTimeout(() => {
-      if (currentAgentIdValue === agentId) connectRunsFeed(agentId, true);
-    }, delay);
-  };
+  return closeAgentsFeed;
 }
 
 currentAgentId.subscribe((agentId) => {
-  runsFeedAttempts = 0;
   activeFixLoops.set({});
   if (agentId) {
     connectRunsFeed(agentId);

@@ -624,9 +624,9 @@ export const api = {
     if (typeof window !== "undefined") {
       // In development, connect directly to backend on port 8000
       // Vite proxy doesn't handle WebSocket upgrade reliably
-      const host = window.location.hostname;
+      const host = import.meta.env.DEV ? `${window.location.hostname}:8000` : window.location.host;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      return `${protocol}//${host}:8000${baseUrl}${path}`;
+      return `${protocol}//${host}${baseUrl}${path}`;
     }
     return `ws://localhost:8000${baseUrl}${path}`;
   },
