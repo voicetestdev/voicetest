@@ -6,8 +6,10 @@ description: What shipped in each voicetest release. User-facing changes, in rev
 
 User-facing changes by release. For the full commit log, see the [GitHub releases](https://github.com/voicetestdev/voicetest/releases).
 
-## Unreleased
+## v0.59 — Diagnose and fix
 
+- **The agent list updates itself.** Agents created, renamed or deleted through the REST API appear in the web UI's sidebar without reloading, over a new `/api/agents/ws` WebSocket that sends `agents_changed`.
+- WebSockets for runs, calls and chats now connect to the port the web UI is served from. Previously they always used port 8000, so live updates didn't work when `voicetest serve` ran on another port.
 - **The storage database URL is now read from `VOICETEST_DATABASE_URL` instead of `DATABASE_URL`.** voicetest no longer picks up a `DATABASE_URL` set by another app in the same environment and runs its migrations against that database. If you store data in PostgreSQL, rename the variable before upgrading, or voicetest will fall back to the local DuckDB file. See [Configuration](configuration.md#environment-variables).
 - **PostgreSQL URLs with a driver, such as `postgresql+psycopg://`, are now recognised as PostgreSQL.** Previously they were treated like the local DuckDB file and every request shared one database session, so concurrent writes could fail.
 - **Retell conversation flow exports use Retell's `model_config`.** Exports and pushes to Retell now send `model_config` (`type`, `primary.model`, `temperature`) in place of `model_choice` and `model_temperature`, which Retell's API and SDK no longer accept; older files with `model_choice` are converted on export. Imports keep a flow's `model_config`. With no model set, exports use `gpt-4.1` instead of `gpt-4o`, which Retell no longer offers.
