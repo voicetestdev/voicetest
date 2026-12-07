@@ -33,10 +33,11 @@
     liveEvidence,
     statusCounts,
   } from "../lib/findings";
-  import { statusToken } from "../lib/status";
+  import { statusColor, statusToken } from "../lib/status";
   import Crosshair from "@lucide/svelte/icons/crosshair";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Stethoscope from "@lucide/svelte/icons/stethoscope";
+  import X from "@lucide/svelte/icons/x";
   import Icon from "./Icon.svelte";
   import StatusPill from "./StatusPill.svelte";
   import FindingDetail from "./FindingDetail.svelte";
@@ -44,9 +45,9 @@
   import SkillPanel from "./SkillPanel.svelte";
 
   const GROUPINGS: { value: FindingsGrouping; label: string }[] = [
-    { value: "all", label: "All findings" },
-    { value: "run", label: "By run" },
-    { value: "node", label: "By node" },
+    { value: "all", label: "No grouping" },
+    { value: "run", label: "Group by run" },
+    { value: "node", label: "Group by node" },
   ];
 
   const BULK_STATUSES: { value: PersonFindingStatus; label: string }[] = [
@@ -202,41 +203,28 @@
           class:active={filter.status === ""}
           onclick={() => toggleStatusCard("")}
         >
-          <span class="card-count">{cardCount("")}</span>
           <span class="card-label">Total</span>
+          <span class="card-count">{cardCount("")}</span>
         </button>
         {#each SUMMARY_STATUSES as status (status)}
+          {@const token = statusToken("finding", status)}
           <button
             class="summary-card"
             class:active={filter.status === status}
             data-status={status}
+            style="--card-color: {statusColor(token.token)}"
             onclick={() => toggleStatusCard(status)}
           >
+            <span class="card-label"><Icon icon={token.icon} />{token.label}</span>
             <span class="card-count">{cardCount(status)}</span>
-            <StatusPill domain="finding" {status} />
           </button>
         {/each}
-      </div>
-
-      <div class="toolbar">
-        <div class="grouping" role="group" aria-label="View">
-          {#each GROUPINGS as option (option.value)}
-            <button
-              class:active={filter.grouping === option.value}
-              aria-pressed={filter.grouping === option.value}
-              onclick={() => setFilter({ grouping: option.value })}
-            >{option.label}</button>
-          {/each}
-        </div>
-        <button class="select-mode btn-sm" aria-pressed={selectMode} onclick={() => { selectMode = !selectMode; if (!selectMode) selected = new Set(); }}>
-          {selectMode ? "Done" : "Select"}
-        </button>
       </div>
 
       <div class="filters">
         <input
           type="text"
-          placeholder="Search root causes, anchors, quotes"
+          placeholder="Search findings"
           aria-label="Search findings"
           value={filter.text}
           oninput={(e) => setFilter({ text: e.currentTarget.value })}
@@ -271,9 +259,15 @@
           <option value="imported">Imported</option>
           <option value="live">Live</option>
         </select>
-        {#if filtersActive}
-          <button class="btn-sm" onclick={clearFilters}>Clear filters</button>
-        {/if}
+        <select aria-label="Group by" value={filter.grouping} onchange={(e) => setFilter({ grouping: e.currentTarget.value as FindingsGrouping })}>
+          {#each GROUPINGS as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
+        </select>
+        <button class="btn-sm clear-filters" class:hidden={!filtersActive} disabled={!filtersActive} onclick={clearFilters} aria-label="Clear filters" title="Clear filters"><Icon icon={X} /></button>
+        <button class="select-mode btn-sm" aria-pressed={selectMode} onclick={() => { selectMode = !selectMode; if (!selectMode) selected = new Set(); }}>
+          {selectMode ? "Done" : "Select"}
+        </button>
       </div>
 
       {#if loading}
@@ -286,7 +280,7 @@
       {:else if findings.length === 0}
         <div class="state empty">
           <p>No findings yet.</p>
-          <p class="hint">Diagnose a failing result in the Runs tab, or use “Diagnose failures” on a run, to create findings.</p>
+          <p class="hint">Diagnose failed results in the Runs tab to create findings.</p>
         </div>
       {:else if visible.length === 0}
         <div class="state empty">
@@ -398,8 +392,11 @@
     padding-bottom: var(--space-4);
   }
 
-  .section-switch,
-  .grouping {
+  .findings-view > :global(*) {
+    flex-shrink: 0;
+  }
+
+  .section-switch {
     display: inline-flex;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
@@ -407,8 +404,7 @@
     align-self: flex-start;
   }
 
-  .section-switch button,
-  .grouping button {
+  .section-switch button {
     border: none;
     border-radius: 0;
     background: transparent;
@@ -417,8 +413,7 @@
     color: var(--text-secondary);
   }
 
-  .section-switch button.active,
-  .grouping button.active {
+  .section-switch button.active {
     background: var(--bg-tertiary);
     color: var(--text-primary);
     font-weight: 600;
@@ -432,10 +427,10 @@
 
   .summary-card {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-1);
-    padding: var(--space-3);
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
     background: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
@@ -448,21 +443,22 @@
   }
 
   .card-count {
-    font-size: 1.5rem;
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
     font-weight: 600;
     color: var(--text-primary);
   }
 
   .card-label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
     font-size: var(--text-xs);
     color: var(--text-secondary);
   }
 
-  .toolbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--space-2);
+  .card-label :global(.icon) {
+    color: var(--card-color);
   }
 
   .select-mode {
@@ -477,10 +473,27 @@
 
   .filters input {
     flex: 1 1 220px;
+    min-width: 8rem;
   }
 
   .filters select {
-    flex: 0 1 auto;
+    flex: 0 0 auto;
+    max-width: 9rem;
+  }
+
+  .clear-filters {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  @media (min-width: 1260px) {
+    .filters {
+      flex-wrap: nowrap;
+    }
+  }
+
+  .clear-filters.hidden {
+    visibility: hidden;
   }
 
   .state {

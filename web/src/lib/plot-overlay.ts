@@ -306,3 +306,15 @@ export function fitTransform(
     panY: (viewport.height - content.height * zoom) / 2,
   };
 }
+
+export function clampPan(
+  viewport: { width: number; height: number },
+  content: { width: number; height: number },
+  pan: { panX: number; panY: number },
+): { panX: number; panY: number } {
+  const clamp = (value: number, room: number) => Math.min(Math.max(value, Math.min(0, room)), Math.max(0, room));
+  return {
+    panX: clamp(pan.panX, viewport.width - content.width),
+    panY: clamp(pan.panY, viewport.height - content.height),
+  };
+}

@@ -8,6 +8,7 @@ import {
   diffOverlay,
   drawBadge,
   findingsOverlay,
+  clampPan,
   fitTransform,
   indexPlot,
   plotTarget,
@@ -211,6 +212,13 @@ describe("plot overlay", () => {
     });
     expect(fitTransform({ width: 800, height: 600 }, { width: 10, height: 10 }).zoom).toBe(3);
     expect(fitTransform({ width: 800, height: 600 }, { width: 0, height: 0 })).toEqual({ zoom: 1, panX: 0, panY: 0 });
+  });
+
+  it("keeps a larger graph covering the viewport and a smaller one inside it", () => {
+    const viewport = { width: 800, height: 600 };
+    expect(clampPan(viewport, { width: 1600, height: 300 }, { panX: 50, panY: -20 })).toEqual({ panX: 0, panY: 0 });
+    expect(clampPan(viewport, { width: 1600, height: 300 }, { panX: -2000, panY: 900 })).toEqual({ panX: -800, panY: 300 });
+    expect(clampPan(viewport, { width: 1600, height: 300 }, { panX: -400, panY: 100 })).toEqual({ panX: -400, panY: 100 });
   });
 });
 

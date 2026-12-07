@@ -41,6 +41,7 @@
   import {
     anchorsOverlay,
     applyOverlays,
+    clampPan,
     coverageOverlay,
     decoratePlot,
     diffOverlay,
@@ -494,52 +495,89 @@
     });
   }
 
-  function fitToView() {
+  const MAX_ZOOM = 3;
+
+  function graphBounds() {
     const svg = mermaidContainer?.querySelector("svg");
-    if (!svg || !mermaidContainer) return;
-    const content = svg.getBoundingClientRect();
+    if (!svg || !mermaidContainer) return null;
     const viewport = mermaidContainer.getBoundingClientRect();
-    const fit = fitTransform(
-      { width: viewport.width, height: viewport.height },
-      { width: content.width / zoomLevel, height: content.height / zoomLevel },
-    );
-    zoomLevel = fit.zoom;
-    panX = fit.panX;
-    panY = fit.panY;
+    const content = svg.getBoundingClientRect();
+    return {
+      viewport: { width: viewport.width, height: viewport.height },
+      content: { width: content.width / zoomLevel, height: content.height / zoomLevel },
+    };
+  }
+
+  function clampZoom(zoom: number): number {
+    const bounds = graphBounds();
+    const min = bounds ? fitTransform(bounds.viewport, bounds.content, { min: 0, max: 1, padding: 16 }).zoom : 0.25;
+    return Math.min(MAX_ZOOM, Math.max(min, zoom));
+  }
+
+  function setView(zoom: number, x: number, y: number) {
+    const bounds = graphBounds();
+    const pan = bounds
+      ? clampPan(
+          bounds.viewport,
+          { width: bounds.content.width * zoom, height: bounds.content.height * zoom },
+          { panX: x, panY: y },
+        )
+      : { panX: x, panY: y };
+    zoomLevel = zoom;
+    panX = pan.panX;
+    panY = pan.panY;
+  }
+
+  function zoomAt(zoom: number, x: number, y: number, from = { zoom: zoomLevel, panX, panY }) {
+    const ratio = zoom / from.zoom;
+    setView(zoom, x - (x - from.panX) * ratio, y - (y - from.panY) * ratio);
+  }
+
+  function zoomAtCenter(zoom: number) {
+    const rect = mermaidContainer?.getBoundingClientRect();
+    zoomAt(clampZoom(zoom), (rect?.width ?? 0) / 2, (rect?.height ?? 0) / 2);
+  }
+
+  function fitToView() {
+    const bounds = graphBounds();
+    if (!bounds) return;
+    const fit = fitTransform(bounds.viewport, bounds.content, { min: 0, max: MAX_ZOOM, padding: 16 });
+    setView(fit.zoom, fit.panX, fit.panY);
   }
 
   function zoomIn() {
-    zoomLevel = Math.min(zoomLevel + 0.25, 3);
+    zoomAtCenter(zoomLevel + 0.25);
   }
 
   function zoomOut() {
-    zoomLevel = Math.max(zoomLevel - 0.25, 0.25);
+    zoomAtCenter(zoomLevel - 0.25);
   }
 
   function resetZoom() {
-    zoomLevel = 1;
-    panX = 0;
-    panY = 0;
+    setView(clampZoom(1), 0, 0);
+  }
+
+  const ZOOM_KEY = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl";
+  let showZoomHint = $state(false);
+  let zoomHintTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function flashZoomHint() {
+    showZoomHint = true;
+    clearTimeout(zoomHintTimer);
+    zoomHintTimer = setTimeout(() => (showZoomHint = false), 1200);
   }
 
   function handleWheel(e: WheelEvent) {
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.04 : 0.04;
-    const newZoom = Math.max(0.25, Math.min(3, zoomLevel + delta));
-
-    // Zoom towards cursor position
-    if (mermaidContainer) {
-      const rect = mermaidContainer.getBoundingClientRect();
-      const cursorX = e.clientX - rect.left;
-      const cursorY = e.clientY - rect.top;
-
-      // Adjust pan to zoom towards cursor
-      const zoomRatio = newZoom / zoomLevel;
-      panX = cursorX - (cursorX - panX) * zoomRatio;
-      panY = cursorY - (cursorY - panY) * zoomRatio;
+    if (!e.ctrlKey && !e.metaKey) {
+      flashZoomHint();
+      return;
     }
-
-    zoomLevel = newZoom;
+    e.preventDefault();
+    showZoomHint = false;
+    if (!mermaidContainer) return;
+    const rect = mermaidContainer.getBoundingClientRect();
+    const step = Math.max(-50, Math.min(50, e.deltaY));
+    zoomAt(clampZoom(zoomLevel * Math.exp(-step * 0.0015)), e.clientX - rect.left, e.clientY - rect.top);
   }
 
   function handleMouseDown(e: MouseEvent) {
@@ -551,8 +589,7 @@
 
   function handleMouseMove(e: MouseEvent) {
     if (!isPanning) return;
-    panX = panStart.panX + (e.clientX - panStart.x);
-    panY = panStart.panY + (e.clientY - panStart.y);
+    setView(zoomLevel, panStart.panX + (e.clientX - panStart.x), panStart.panY + (e.clientY - panStart.y));
   }
 
   function handleMouseUp() {
@@ -598,25 +635,19 @@
       const distance = getTouchDistance(e.touches);
       const center = getTouchCenter(e.touches);
 
-      // Calculate zoom
-      const scale = distance / touchState.distance;
-      const newZoom = Math.max(0.25, Math.min(3, touchState.initialZoom * scale));
-
-      // Adjust pan to zoom towards pinch center
-      if (mermaidContainer) {
-        const rect = mermaidContainer.getBoundingClientRect();
-        const centerX = center.x - rect.left;
-        const centerY = center.y - rect.top;
-
-        const zoomRatio = newZoom / touchState.initialZoom;
-        panX = centerX - (centerX - touchState.initialPanX) * zoomRatio;
-        panY = centerY - (centerY - touchState.initialPanY) * zoomRatio;
-      }
-
-      zoomLevel = newZoom;
+      const zoom = clampZoom(touchState.initialZoom * (distance / touchState.distance));
+      const rect = mermaidContainer?.getBoundingClientRect();
+      zoomAt(zoom, center.x - (rect?.left ?? 0), center.y - (rect?.top ?? 0), {
+        zoom: touchState.initialZoom,
+        panX: touchState.initialPanX,
+        panY: touchState.initialPanY,
+      });
     } else if (e.touches.length === 1 && isPanning) {
-      panX = panStart.panX + (e.touches[0].clientX - panStart.x);
-      panY = panStart.panY + (e.touches[0].clientY - panStart.y);
+      setView(
+        zoomLevel,
+        panStart.panX + (e.touches[0].clientX - panStart.x),
+        panStart.panY + (e.touches[0].clientY - panStart.y),
+      );
     }
   }
 
@@ -1064,6 +1095,9 @@
         <div id="agent-plot" class="mermaid-content" class:read-only={readOnlyPlot} style="transform: translate({panX}px, {panY}px) scale({zoomLevel}); transform-origin: 0 0;">
           {@html mermaidSvg}
         </div>
+        {#if showZoomHint}
+          <div class="zoom-hint" aria-hidden="true"><span>Hold {ZOOM_KEY} and scroll to zoom</span></div>
+        {/if}
       </div>
     </section>
 
@@ -1657,12 +1691,32 @@
   }
 
   .mermaid-container {
+    position: relative;
     overflow: hidden;
     height: calc(100dvh - 11rem);
     min-height: 400px;
     cursor: grab;
     user-select: none;
     touch-action: none;
+  }
+
+  .zoom-hint {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    background: rgb(0 0 0 / 20%);
+  }
+
+  .zoom-hint span {
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    color: #fff;
+    background: rgb(0 0 0 / 70%);
   }
 
   .mermaid-container.panning {
