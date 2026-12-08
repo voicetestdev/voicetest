@@ -70,9 +70,6 @@ class ConfigPanel(Static):
     def _options_from_settings(self, settings: Settings) -> RunOptions:
         """Create RunOptions from Settings."""
         return RunOptions(
-            agent_model=settings.models.agent,
-            simulator_model=settings.models.simulator,
-            judge_model=settings.models.judge,
             max_turns=settings.run.max_turns,
             verbose=settings.run.verbose,
         )
@@ -93,13 +90,10 @@ class ConfigPanel(Static):
     def set_option(self, key: str, value: str) -> bool:
         """Set a run option and persist to .voicetest.toml. Returns True if valid."""
         if key == "agent_model":
-            self._options.agent_model = value
             self._settings.models.agent = value
         elif key == "simulator_model":
-            self._options.simulator_model = value
             self._settings.models.simulator = value
         elif key == "judge_model":
-            self._options.judge_model = value
             self._settings.models.judge = value
         elif key == "max_turns":
             self._options.max_turns = int(value)
@@ -136,9 +130,9 @@ class ConfigPanel(Static):
             f"  tests: {tests_str}\n"
             f"\n"
             f"[bold]Models[/bold]\n"
-            f"  agent:     {self._options.agent_model}\n"
-            f"  simulator: {self._options.simulator_model}\n"
-            f"  judge:     {self._options.judge_model}\n"
+            f"  agent:     {self._settings.models.agent or '(default)'}\n"
+            f"  simulator: {self._settings.models.simulator or '(default)'}\n"
+            f"  judge:     {self._settings.models.judge or '(default)'}\n"
             f"\n"
             f"[bold]Options[/bold]\n"
             f"  max_turns: {self._options.max_turns}\n"

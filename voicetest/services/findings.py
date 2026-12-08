@@ -30,6 +30,7 @@ from voicetest.models.plot import AgentCoverage
 from voicetest.models.plot import ElementCoverage
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.models.results import ModelRole
 from voicetest.models.results import TestResult
 from voicetest.models.test_case import TestCase
 from voicetest.rsi.anchors import complete_anchor
@@ -50,7 +51,7 @@ from voicetest.services.settings import SettingsService
 from voicetest.services.testing.cases import TestCaseService
 from voicetest.services.testing.execution import resolve_run_options
 from voicetest.services.versions import AgentVersionService
-from voicetest.settings import resolve_model
+from voicetest.settings import choose_model
 from voicetest.storage.records import FindingRow
 from voicetest.storage.records import JsonObject
 from voicetest.storage.records import ResultRow
@@ -577,7 +578,9 @@ class FindingService:
         return merges
 
     def _judge_model(self, judge_model: str | None) -> str:
-        return judge_model or resolve_model(self._settings.get_settings().models.judge)
+        return choose_model(
+            ModelRole.JUDGE, self._settings.get_settings(), override=judge_model
+        ).model
 
     def _require_findings(self, finding_ids: list[str], agent_id: str | None) -> list[FindingRow]:
         findings = self._findings.get_many(finding_ids)

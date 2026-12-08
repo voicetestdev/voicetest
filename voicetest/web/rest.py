@@ -84,6 +84,8 @@ from voicetest.models.plot import AgentCoverage
 from voicetest.models.plot import AgentPlot
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.models.results import ModelRole
+from voicetest.models.results import ModelSource
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
 from voicetest.models.test_case import RunOptions
@@ -119,7 +121,7 @@ from voicetest.services.versions import CREATED_BY_API
 from voicetest.services.versions import CREATED_BY_UI
 from voicetest.services.versions import AgentVersionService
 from voicetest.settings import Settings
-from voicetest.settings import resolve_model_with_source
+from voicetest.settings import choose_model
 from voicetest.storage.models import Result as ResultModel
 from voicetest.storage.models import Run as RunModel
 from voicetest.storage.records import AgentRow
@@ -1209,14 +1211,12 @@ async def get_agent_model(agent_id: str, http_request: Request) -> dict[str, Any
     except (FileNotFoundError, ValueError):
         agent_model = None
     settings = _resolve(http_request, SettingsService).get_settings()
-    effective, source = resolve_model_with_source(
-        settings.models.agent, agent_model, settings.run.global_model_precedence
-    )
+    choice = choose_model(ModelRole.AGENT, settings, own=agent_model)
     return {
         "agent": agent_model,
         "global": settings.models.agent,
-        "effective": effective,
-        "source": "agent" if source == "role" else source,
+        "effective": choice.model,
+        "source": "agent" if choice.source == ModelSource.OWN else choice.source,
     }
 
 
@@ -2530,6 +2530,7 @@ async def start_call(
             call_repo,
             dynamic_variables=dynamic_variables or None,
             persona=persona,
+            test_model=test_case.llm_model if test_case else None,
             max_turns=request.max_turns if request else None,
             test_id=request.test_id if request else None,
             on_caller_done=_save_run if persona is not None else None,

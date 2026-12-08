@@ -9,11 +9,12 @@ from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
 from voicetest.models.events import JudgeInput
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.models.results import ModelRole
 from voicetest.models.test_case import TestCase
 from voicetest.rsi.metrics import tag_external
 from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
-from voicetest.settings import resolve_model
+from voicetest.settings import choose_model
 from voicetest.util.audio import AudioRoundTrip
 
 
@@ -36,9 +37,9 @@ class EvaluationService:
         _mock_mode: bool = False,
     ) -> list[MetricResult]:
         """Evaluate an existing transcript against metrics (no simulation)."""
-        if judge_model is None:
-            judge_model = resolve_model(self._settings.get_settings().models.judge)
-        judge = MetricJudge(judge_model)
+        judge = MetricJudge(
+            choose_model(ModelRole.JUDGE, self._settings.get_settings(), override=judge_model).model
+        )
 
         if _mock_mode:
             judge._mock_mode = True  # pyright: ignore[reportPrivateUsage]
@@ -68,7 +69,7 @@ class EvaluationService:
         transformed = await audio_rt.transform_transcript(transcript)
         conversation = conversation_for_judge(transformed, judge_input, use_heard=True)
 
-        judge_model = judge_model or resolve_model(settings.models.judge)
+        judge_model = choose_model(ModelRole.JUDGE, settings, override=judge_model).model
         test_type = test_case.effective_type
 
         threshold = metrics_config.threshold if metrics_config else 0.7

@@ -14,7 +14,14 @@ Voicetest uses three distinct LLM roles. Choosing the right model for each is th
 | **Simulator** | Plays the user — generates the next user turn given the persona and goal in the test case                      | Good at sustaining a believable persona, accepting hedging/filler, willing to be uncooperative when the test demands it |
 | **Judge**     | Evaluates the finished transcript against each metric, producing a 0–1 score with reasoning                    | Strong reading comprehension, calibrated scoring, follows scoring rubrics consistently                                  |
 
-Each role can be configured independently in `settings.toml` or in `RunOptions`. An agent's own model (`default_model`, usually from the imported config) and a test's `llm_model` take precedence over the global agent and simulator models, which fill in when those aren't set. Set `global_model_precedence = true` under `[run]` to make the global models win instead.
+Each role can be configured independently. For every role, voicetest picks the model in this order:
+
+1. A model chosen for this run: `RunOptions(agent_model=...)` and friends, or a `--model` flag on the CLI.
+1. The agent's own model (`default_model`, usually from the imported config) for the agent, or the test's `llm_model` for the simulator.
+1. The global model in `settings.toml`.
+1. The built-in default, `groq/llama-3.1-8b-instant`.
+
+Set `global_model_precedence = true` under `[run]` to swap steps 2 and 3, so the global models win over agent and test models. A model chosen for the run still wins.
 
 ## Quick recommendations
 
@@ -66,7 +73,7 @@ simulator = "gemini/gemini-1.5-flash"
 judge = "anthropic/claude-3-5-haiku-20241022"
 ```
 
-Or per run via `RunOptions`:
+Or per run via `RunOptions`, which overrides agent, test and global models for that run:
 
 ```python
 from voicetest.models.test_case import RunOptions

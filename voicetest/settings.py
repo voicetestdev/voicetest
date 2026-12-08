@@ -1,9 +1,9 @@
 """Settings management for voicetest."""
 
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import tomllib
-from typing import Literal
 
 from pydantic import BaseModel
 from pydantic import Field
@@ -12,6 +12,8 @@ from voicetest.config import get_settings_path
 from voicetest.models.events import JUDGE_INPUT_EVENTS
 from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
 from voicetest.models.events import JudgeInput
+from voicetest.models.results import ModelRole
+from voicetest.models.results import ModelSource
 from voicetest.models.test_case import StartSpeaker
 
 
@@ -219,30 +221,48 @@ def _to_toml(settings: Settings) -> str:
     return "\n".join(lines)
 
 
-ModelSource = Literal["role", "global", "default"]
+@dataclass(frozen=True)
+class ModelChoice:
+    role: ModelRole
+    model: str
+    source: ModelSource
+    configured: str | None
+    own: str | None
 
 
-def resolve_model_with_source(
-    settings_value: str | None = None,
-    role_default: str | None = None,
-    global_precedence: bool = False,
-) -> tuple[str, ModelSource]:
-    if role_default and not global_precedence:
-        return role_default, "role"
-    if settings_value:
-        return settings_value, "global"
-    if role_default:
-        return role_default, "role"
-    return DEFAULT_MODEL, "default"
+def choose_model(
+    role: ModelRole,
+    settings: Settings,
+    *,
+    own: str | None = None,
+    override: str | None = None,
+    global_precedence: bool | None = None,
+) -> ModelChoice:
+    """The one place that decides which model a role uses.
 
+    An override (a model chosen for this call) wins. Otherwise the agent's or
+    test's own model wins over the global setting, unless global precedence is on.
+    The built-in default applies when nothing else is set."""
+    configured = {
+        ModelRole.AGENT: settings.models.agent,
+        ModelRole.SIMULATOR: settings.models.simulator,
+        ModelRole.JUDGE: settings.models.judge,
+    }[role]
+    if global_precedence is None:
+        global_precedence = settings.run.global_model_precedence
 
-def resolve_model(
-    settings_value: str | None = None,
-    role_default: str | None = None,
-    global_precedence: bool = False,
-) -> str:
-    """Resolve which model to use for a given role."""
-    return resolve_model_with_source(settings_value, role_default, global_precedence)[0]
+    def choice(model: str, source: ModelSource) -> ModelChoice:
+        return ModelChoice(role=role, model=model, source=source, configured=configured, own=own)
+
+    if override:
+        return choice(override, ModelSource.OVERRIDE)
+    if own and not global_precedence:
+        return choice(own, ModelSource.OWN)
+    if configured:
+        return choice(configured, ModelSource.GLOBAL)
+    if own:
+        return choice(own, ModelSource.OWN)
+    return choice(DEFAULT_MODEL, ModelSource.DEFAULT)
 
 
 def load_settings(path: Path | None = None) -> Settings:

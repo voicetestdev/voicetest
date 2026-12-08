@@ -53,6 +53,7 @@ from voicetest.models.fix_loop import LoopVerdict
 from voicetest.models.guideline import GuidelineDecision
 from voicetest.models.guideline import GuidelineStatus
 from voicetest.models.results import Message
+from voicetest.models.results import ModelRole
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
 from voicetest.models.test_case import RunOptions
@@ -82,6 +83,7 @@ from voicetest.services.versions import ACTOR
 from voicetest.services.versions import CREATED_BY_CLI
 from voicetest.services.versions import AgentVersionService
 from voicetest.settings import Settings
+from voicetest.settings import choose_model
 from voicetest.storage.records import AgentRow
 from voicetest.tui import VoicetestApp
 from voicetest.tui import VoicetestShell
@@ -248,9 +250,6 @@ def _run_tui(
     settings = svc.settings.get_settings()
     setup_cache_from_settings(settings.cache)
     options = RunOptions(
-        agent_model=settings.models.agent,
-        simulator_model=settings.models.simulator,
-        judge_model=settings.models.judge,
         max_turns=settings.run.max_turns,
         verbose=verbose or settings.run.verbose,
     )
@@ -623,9 +622,9 @@ async def _smoke_test(max_turns: int, *, model: str | None = None, json_mode: bo
     graph = await agent_svc.import_agent(demo_agent)
     test_case = TestCase.model_validate(first_test)
     options = RunOptions(
-        agent_model=model or settings.models.agent,
-        simulator_model=model or settings.models.simulator,
-        judge_model=model or settings.models.judge,
+        agent_model=model,
+        simulator_model=model,
+        judge_model=model,
         max_turns=max_turns,
     )
 
@@ -643,6 +642,8 @@ async def _smoke_test(max_turns: int, *, model: str | None = None, json_mode: bo
         status_color = "green" if result.status == "pass" else "red"
         console.print(f"[{status_color}]Status: {result.status.upper()}[/{status_color}]")
         console.print(f"Turns: {len(result.transcript)}")
+        if result.error_message:
+            console.print(f"Error: {escape(result.error_message)}")
 
     if result.status == "error":
         raise SystemExit(1)
@@ -1006,14 +1007,8 @@ def replay(ctx: click.Context, source_run_id: str):
         _echo(f"[red]Source run not found: {source_run_id}[/red]")
         raise SystemExit(1)
 
-    options = RunOptions(
-        agent_model=settings.models.agent,
-        simulator_model=settings.models.simulator,
-        judge_model=settings.models.judge,
-    )
-
     try:
-        new_run = asyncio.run(run_svc.replay_run(source_run_id, options))
+        new_run = asyncio.run(run_svc.replay_run(source_run_id, RunOptions()))
     except FileNotFoundError as e:
         _echo(f"[red]Failed to load agent graph: {e}[/red]")
         raise SystemExit(1) from None
@@ -2592,7 +2587,7 @@ async def _diagnose(
     test_cases = svc.test_cases.load_test_cases(tests_path)
 
     options = resolve_run_options(None, svc.settings)
-    judge_model = settings.models.judge or "groq/llama-3.1-8b-instant"
+    judge_model = choose_model(ModelRole.JUDGE, settings).model
 
     # Run tests or load previous results
     if results_path:
@@ -2850,7 +2845,7 @@ async def _decompose(
 
     graph = await agent_svc.import_agent(agent_path)
 
-    judge_model = model_override or settings.models.judge or "groq/llama-3.1-8b-instant"
+    judge_model = choose_model(ModelRole.JUDGE, settings, override=model_override).model
 
     result = await decompose_svc.decompose(graph, judge_model, num_agents)
 
@@ -2910,7 +2905,9 @@ async def _chat(
     agent_svc = svc.agents
     graph = await agent_svc.import_agent(agent_path)
 
-    agent_model = model or settings.models.agent or "groq/llama-3.1-8b-instant"
+    agent_model = choose_model(
+        ModelRole.AGENT, settings, own=graph.default_model, override=model
+    ).model
     options = RunOptions(agent_model=agent_model)
 
     dynamic_vars: dict[str, str] = {}

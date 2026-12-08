@@ -14,12 +14,14 @@ from voicetest.engine.conversation import ConversationEngine
 from voicetest.llm import _invoke_callback
 from voicetest.models.agent import AgentGraph
 from voicetest.models.results import Message
+from voicetest.models.results import ModelRole
 from voicetest.models.results import ToolCall
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import StartSpeaker
 from voicetest.models.test_case import TestCase
 from voicetest.models.test_case import resolve_start_speaker
-from voicetest.settings import resolve_model
+from voicetest.settings import Settings
+from voicetest.settings import choose_model
 from voicetest.util.retry import OnErrorCallback
 
 
@@ -84,11 +86,12 @@ class ConversationRunner:
         if not mock_mode:
             self._engine = ConversationEngine(
                 graph=graph,
-                model=resolve_model(
-                    self.options.agent_model,
-                    graph.default_model,
-                    self.options.global_model_precedence,
-                ),
+                model=choose_model(
+                    ModelRole.AGENT,
+                    Settings(),
+                    own=graph.default_model,
+                    override=self.options.agent_model,
+                ).model,
                 options=self.options,
                 dynamic_variables=dynamic_variables,
             )

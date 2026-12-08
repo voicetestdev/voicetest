@@ -14,9 +14,10 @@ from uuid import uuid4
 from voicetest.engine.conversation import ConversationEngine
 from voicetest.exceptions import QuotaExhaustedError
 from voicetest.models.agent import AgentGraph
+from voicetest.models.results import ModelRole
 from voicetest.models.test_case import RunOptions
 from voicetest.services.settings import SettingsService
-from voicetest.settings import resolve_model
+from voicetest.settings import choose_model
 from voicetest.web.broadcast import SessionRegistry
 
 
@@ -62,15 +63,9 @@ class ChatManager:
 
         settings = self._settings.get_settings()
 
-        model = (
-            agent_model
-            if agent_model is not None
-            else resolve_model(
-                settings.models.agent,
-                graph.default_model,
-                settings.run.global_model_precedence,
-            )
-        )
+        model = choose_model(
+            ModelRole.AGENT, settings, own=graph.default_model, override=agent_model
+        ).model
 
         engine = ConversationEngine(graph, model, RunOptions(), dynamic_variables=dynamic_variables)
 

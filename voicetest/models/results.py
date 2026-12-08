@@ -1,6 +1,7 @@
 """Result models for test execution output."""
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 from typing import Literal
 
@@ -85,10 +86,23 @@ class ModelsUsed(BaseModel):
     judge: str
 
 
+class ModelRole(StrEnum):
+    AGENT = "agent"
+    SIMULATOR = "simulator"
+    JUDGE = "judge"
+
+
+class ModelSource(StrEnum):
+    OVERRIDE = "override"
+    OWN = "own"
+    GLOBAL = "global"
+    DEFAULT = "default"
+
+
 class ModelOverride(BaseModel):
     """Record of a model override."""
 
-    role: str  # "agent", "simulator", or "judge"
+    role: ModelRole
     requested: str  # what was originally requested
     actual: str  # what actually ran
     reason: str  # why override happened

@@ -39,7 +39,9 @@ from voicetest.livecall.worker_io import output_status
 from voicetest.livecall.worker_io import output_transcript
 from voicetest.livecall.worker_io import streaming_stt
 from voicetest.models.agent import AgentGraph
-from voicetest.settings import resolve_model
+from voicetest.models.results import ModelRole
+from voicetest.settings import Settings
+from voicetest.settings import choose_model
 
 
 # The agent participant joins with this identity (see CallManager.generate_token).
@@ -123,11 +125,9 @@ def main() -> None:
             output_status("connected")
             print("[agent-worker] connected to room", file=sys.stderr, flush=True)
 
-            resolved = resolve_model(
-                settings_value=args.agent_model,
-                role_default=graph.default_model,
-                global_precedence=True,
-            )
+            resolved = choose_model(
+                ModelRole.AGENT, Settings(), own=graph.default_model, override=args.agent_model
+            ).model
             print(
                 f"[agent-worker] backend={args.backend}, model={resolved}",
                 file=sys.stderr,

@@ -34,7 +34,6 @@ from voicetest.rsi.metrics import rejudge_criterion
 from voicetest.rsi.metrics import with_identity
 from voicetest.services.testing.cases import TestCaseService
 from voicetest.services.testing.execution import TestExecutionService
-from voicetest.settings import resolve_model
 from voicetest.simulator.scripted import ScriptedUserSimulator
 from voicetest.util.concurrency import run_bounded
 
@@ -201,6 +200,7 @@ class Replayer:
         params: ReplayParams,
         on_turn: OnTurn | None,
     ) -> ReplayOutcome:
+        options, (_agent, _simulator, judge_choice) = self._exec.choose_models(graph, options)
         recorded_json: list[dict[str, Any]] = call.get("transcript_json") or []
         recorded = [Message(**m) for m in recorded_json]
         dynamic_variables: dict[str, Any] = call.get("dynamic_variables") or {}
@@ -218,7 +218,9 @@ class Replayer:
 
         judge_input: JudgeInput = call.get("judge_input") or options.judge_input
         with _phase(params.meter, PHASE_JUDGE):
-            metrics = await self._judge(state.transcript, call, judge_input, options, params)
+            metrics = await self._judge(
+                state.transcript, call, judge_input, judge_choice.model, params
+            )
 
         status: Literal["pass", "fail", "imported"]
         if metrics:
@@ -253,7 +255,7 @@ class Replayer:
         transcript: list[Message],
         call: Mapping[str, Any],
         judge_input: JudgeInput,
-        options: RunOptions,
+        judge_model: str,
         params: ReplayParams,
     ) -> list[MetricResult]:
         snapshot = params.metrics_snapshot
@@ -265,7 +267,7 @@ class Replayer:
         if not to_judge:
             return []
 
-        judge = MetricJudge(resolve_model(options.judge_model))
+        judge = MetricJudge(judge_model)
         conversation = conversation_for_judge(transcript, judge_input)
         judged: list[MetricResult] = []
         for metric, criterion in to_judge:

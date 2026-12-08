@@ -1085,6 +1085,43 @@ class TestCLIEvaluate:
         assert "evaluate" in result.output
 
 
+class TestCLISmokeTest:
+    def _run(self, cli_runner, *args, result=None):
+        calls = []
+
+        async def fake_run_test(self, graph, test_case, options, on_error=None):
+            calls.append((graph, test_case, options))
+            return result or TestResult(test_name=test_case.name, status="pass")
+
+        with patch.object(TestExecutionService, "run_test", fake_run_test):
+            outcome = cli_runner.invoke(main, ["smoke-test", *args])
+        return outcome, calls
+
+    def test_model_flag_overrides_the_demo_agent_and_test_models(self, cli_runner):
+        outcome, calls = self._run(cli_runner, "--model", "ollama_chat/qwen2.5:3b")
+
+        assert outcome.exit_code == 0
+        ((graph, _test_case, options),) = calls
+        assert graph.default_model
+        assert (options.agent_model, options.simulator_model, options.judge_model) == (
+            "ollama_chat/qwen2.5:3b",
+            "ollama_chat/qwen2.5:3b",
+            "ollama_chat/qwen2.5:3b",
+        )
+
+    def test_error_status_shows_the_error(self, cli_runner):
+        failed = TestResult(
+            test_name="Schedule appointment",
+            status="error",
+            error_message="AuthenticationError: missing OPENAI_API_KEY",
+        )
+
+        outcome, _calls = self._run(cli_runner, result=failed)
+
+        assert outcome.exit_code == 1
+        assert "missing OPENAI_API_KEY" in outcome.output
+
+
 class TestCLIDiagnose:
     """Tests for the diagnose command."""
 

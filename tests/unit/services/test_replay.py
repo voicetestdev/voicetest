@@ -107,26 +107,14 @@ class TestReplayer:
 
         assert captured_runs[0]._engine.model == "openai/agent-own"
 
-    async def test_global_agent_model_wins_only_with_global_precedence(
-        self, replayer, graph, captured_runs
-    ):
+    async def test_run_model_overrides_the_agent_default(self, replayer, graph, captured_runs):
         graph.default_model = "openai/agent-own"
 
         await replayer.replay_call(
-            graph, _call(), ReplayParams(options=RunOptions(agent_model="openai/global"))
-        )
-        await replayer.replay_call(
-            graph,
-            _call(),
-            ReplayParams(
-                options=RunOptions(agent_model="openai/global", global_model_precedence=True)
-            ),
+            graph, _call(), ReplayParams(options=RunOptions(agent_model="ollama_chat/qwen2.5:3b"))
         )
 
-        assert [run._engine.model for run in captured_runs] == [
-            "openai/agent-own",
-            "openai/global",
-        ]
+        assert captured_runs[0]._engine.model == "ollama_chat/qwen2.5:3b"
 
     async def test_replay_without_any_model_uses_the_default(self, replayer, graph, captured_runs):
         await replayer.replay_call(graph, _call(), ReplayParams(options=RunOptions()))

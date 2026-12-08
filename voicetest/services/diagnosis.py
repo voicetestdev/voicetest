@@ -15,6 +15,7 @@ from voicetest.models.diagnosis import PromptChange
 from voicetest.models.diagnosis import ProposedGuideline
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.models.results import ModelRole
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
 from voicetest.rsi.apply import apply_changes
@@ -26,7 +27,7 @@ from voicetest.rsi.formatting import DynamicVariableContext
 from voicetest.rsi.formatting import variable_values
 from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
-from voicetest.settings import resolve_model
+from voicetest.settings import choose_model
 
 
 class DiagnosisService:
@@ -41,9 +42,9 @@ class DiagnosisService:
         self._settings = settings_service
 
     def _resolve_judge_model(self, judge_model: str | None) -> str:
-        if judge_model is not None:
-            return judge_model
-        return resolve_model(self._settings.get_settings().models.judge)
+        return choose_model(
+            ModelRole.JUDGE, self._settings.get_settings(), override=judge_model
+        ).model
 
     async def diagnose_failure(
         self,

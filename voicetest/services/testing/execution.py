@@ -21,6 +21,8 @@ from voicetest.models.events import JudgeEvent
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.results import ModelOverride
+from voicetest.models.results import ModelRole
+from voicetest.models.results import ModelSource
 from voicetest.models.results import ModelsUsed
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
@@ -29,7 +31,9 @@ from voicetest.models.test_case import TestCase
 from voicetest.rsi.metrics import tag_global
 from voicetest.rsi.metrics import tag_llm
 from voicetest.services.settings import SettingsService
-from voicetest.settings import resolve_model
+from voicetest.settings import DEFAULT_MODEL
+from voicetest.settings import ModelChoice
+from voicetest.settings import choose_model
 from voicetest.simulator.user_sim import SimulatorResponse
 from voicetest.simulator.user_sim import UserSimulator
 from voicetest.util.audio import AudioRoundTrip
@@ -46,10 +50,10 @@ def resolve_run_options(
     options: RunOptions | None,
     settings_service: SettingsService,
 ) -> RunOptions:
-    """Fill whatever the caller left unset from settings.
+    """Fill run params (max_turns, timeout, etc.) the caller didn't set from settings.
 
-    Model fields are filled when None; run params (max_turns, timeout, etc.)
-    are filled when the caller didn't set them explicitly."""
+    Model fields are left alone: they are per-run overrides, and
+    TestExecutionService.choose_models picks the models."""
     settings = settings_service.get_settings()
     run = settings.run
     run_defaults = {
@@ -68,9 +72,6 @@ def resolve_run_options(
     return options.model_copy(
         update={
             **{k: v for k, v in run_defaults.items() if k not in options.model_fields_set},
-            "agent_model": options.agent_model or settings.models.agent,
-            "simulator_model": options.simulator_model or settings.models.simulator,
-            "judge_model": options.judge_model or settings.models.judge,
             "default_start_speaker": options.default_start_speaker or run.start_speaker,
         }
     )
@@ -91,8 +92,9 @@ class TestExecutionService:
         use_heard: bool = False,
     ) -> list[MetricResult]:
         """Evaluate a transcript against an agent's global metrics."""
-        if judge_model is None:
-            judge_model = resolve_model(self._settings.get_settings().models.judge)
+        judge_model = choose_model(
+            ModelRole.JUDGE, self._settings.get_settings(), override=judge_model
+        ).model
         metric_judge = MetricJudge(judge_model)
         threshold = metrics_config.threshold
         results: list[MetricResult] = []
@@ -121,12 +123,46 @@ class TestExecutionService:
         use_heard: bool = False,
     ) -> list[MetricResult]:
         """Evaluate a transcript against a list of LLM metric criteria."""
-        if judge_model is None:
-            judge_model = resolve_model(self._settings.get_settings().models.judge)
+        judge_model = choose_model(
+            ModelRole.JUDGE, self._settings.get_settings(), override=judge_model
+        ).model
         metric_judge = MetricJudge(judge_model)
         return await metric_judge.evaluate_all(
             transcript, metrics, threshold=threshold, on_error=on_error, use_heard=use_heard
         )
+
+    def choose_models(
+        self, graph: AgentGraph, options: RunOptions, test_case: TestCase | None = None
+    ) -> tuple[RunOptions, tuple[ModelChoice, ModelChoice, ModelChoice]]:
+        """Pick the agent, simulator and judge models for one run.
+
+        Returns the options with all three models filled in, plus how each was chosen.
+        Model fields set on the options are overrides for this run."""
+        settings = self._settings.get_settings()
+        precedence = options.global_model_precedence
+        agent = choose_model(
+            ModelRole.AGENT,
+            settings,
+            own=graph.default_model,
+            override=options.agent_model,
+            global_precedence=precedence,
+        )
+        simulator = choose_model(
+            ModelRole.SIMULATOR,
+            settings,
+            own=test_case.llm_model if test_case else None,
+            override=options.simulator_model,
+            global_precedence=precedence,
+        )
+        judge = choose_model(ModelRole.JUDGE, settings, override=options.judge_model)
+        chosen = options.model_copy(
+            update={
+                "agent_model": agent.model,
+                "simulator_model": simulator.model,
+                "judge_model": judge.model,
+            }
+        )
+        return chosen, (agent, simulator, judge)
 
     async def run_test(
         self,
@@ -141,30 +177,9 @@ class TestExecutionService:
     ) -> TestResult:
         """Run a single test case against an agent."""
         options = resolve_run_options(options, self._settings)
-        overrides: list[ModelOverride] = []
-        gmp = options.global_model_precedence
-
-        resolved_agent = resolve_model(options.agent_model, graph.default_model, gmp)
-        resolved_sim = resolve_model(options.simulator_model, test_case.llm_model, gmp)
-        resolved_judge = resolve_model(options.judge_model)
-
-        overrides.extend(
-            _model_overrides("agent", options.agent_model, graph.default_model, resolved_agent)
-        )
-        overrides.extend(
-            _model_overrides(
-                "simulator", options.simulator_model, test_case.llm_model, resolved_sim
-            )
-        )
-
-        options = options.model_copy(
-            update={
-                "agent_model": resolved_agent,
-                "simulator_model": resolved_sim,
-                "judge_model": resolved_judge,
-            }
-        )
-
+        options, choices = self.choose_models(graph, options, test_case)
+        overrides = [o for choice in choices if (o := _model_override(choice)) is not None]
+        resolved_agent, resolved_sim, resolved_judge = (choice.model for choice in choices)
         models_used = ModelsUsed(
             agent=resolved_agent,
             simulator=resolved_sim,
@@ -412,40 +427,38 @@ class TestExecutionService:
         )
 
 
-def _model_overrides(
-    role: str,
-    settings_value: str | None,
-    role_default: str | None,
-    resolved: str,
-) -> list[ModelOverride]:
-    """Generate diagnostic override records when resolved model differs from inputs."""
-    if not role_default or not settings_value:
-        if role_default and not settings_value:
-            return [
-                ModelOverride(
-                    role=role,
-                    requested="(not configured)",
-                    actual=role_default,
-                    reason=f"role default used (global {role} not configured)",
-                )
-            ]
-        return []
-    if role_default == settings_value:
-        return []
-    if resolved == role_default:
-        return [
-            ModelOverride(
-                role=role,
-                requested=settings_value,
-                actual=role_default,
-                reason=f"{role} default takes precedence over global settings",
-            )
-        ]
-    return [
-        ModelOverride(
+def _model_override(choice: ModelChoice) -> ModelOverride | None:
+    """Record why a role ran on a model other than the one it would otherwise get."""
+    role = choice.role
+    if choice.source == ModelSource.OVERRIDE:
+        fallback = choice.own if choice.own else choice.configured
+        if fallback == choice.model:
+            return None
+        return ModelOverride(
             role=role,
-            requested=role_default,
-            actual=settings_value,
-            reason=f"global settings override {role} default (global_model_precedence enabled)",
+            requested=fallback or DEFAULT_MODEL,
+            actual=choice.model,
+            reason=f"{role} model chosen for this run",
         )
-    ]
+    if not choice.own or choice.own == choice.configured:
+        return None
+    if choice.source == ModelSource.OWN and not choice.configured:
+        return ModelOverride(
+            role=role,
+            requested="(not configured)",
+            actual=choice.own,
+            reason=f"{role}'s own model used (global {role} model not configured)",
+        )
+    if choice.source == ModelSource.OWN:
+        return ModelOverride(
+            role=role,
+            requested=cast(str, choice.configured),
+            actual=choice.own,
+            reason=f"{role}'s own model takes precedence over global settings",
+        )
+    return ModelOverride(
+        role=role,
+        requested=choice.own,
+        actual=choice.model,
+        reason=f"global settings override {role}'s own model (global_model_precedence enabled)",
+    )

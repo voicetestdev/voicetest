@@ -8,11 +8,12 @@ import pytest
 
 from voicetest.models.events import JUDGE_INPUT_EVENTS
 from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
+from voicetest.models.results import ModelRole
+from voicetest.models.results import ModelSource
 from voicetest.settings import DEFAULT_MODEL
 from voicetest.settings import Settings
+from voicetest.settings import choose_model
 from voicetest.settings import load_settings
-from voicetest.settings import resolve_model
-from voicetest.settings import resolve_model_with_source
 from voicetest.settings import save_settings
 from voicetest.web.rest import app
 
@@ -275,54 +276,58 @@ class TestDiagnosisSettings:
         assert client.put("/api/settings", json=body).status_code == 422
 
 
-class TestResolveModel:
-    """Tests for resolve_model utility."""
-
-    def test_no_args_returns_default(self):
-        assert resolve_model() == DEFAULT_MODEL
-
-    def test_settings_value_wins_over_default(self):
-        assert resolve_model(settings_value="openai/gpt-4o") == "openai/gpt-4o"
-
-    def test_role_default_wins_over_system_default(self):
-        assert resolve_model(role_default="anthropic/claude-3-haiku") == "anthropic/claude-3-haiku"
-
-    def test_role_default_wins_over_settings_value(self):
-        result = resolve_model(
-            settings_value="openai/gpt-4o", role_default="anthropic/claude-3-haiku"
-        )
-        assert result == "anthropic/claude-3-haiku"
-
-    def test_global_precedence_makes_settings_value_win(self):
-        result = resolve_model(
-            settings_value="openai/gpt-4o",
-            role_default="anthropic/claude-3-haiku",
-            global_precedence=True,
-        )
-        assert result == "openai/gpt-4o"
-
-    def test_global_precedence_without_settings_uses_role_default(self):
-        result = resolve_model(
-            role_default="anthropic/claude-3-haiku",
-            global_precedence=True,
-        )
-        assert result == "anthropic/claude-3-haiku"
-
-    def test_global_precedence_no_settings_no_role_returns_default(self):
-        result = resolve_model(global_precedence=True)
-        assert result == DEFAULT_MODEL
+def _settings(agent=None, simulator=None, judge=None, precedence=False) -> Settings:
+    return Settings.model_validate(
+        {
+            "models": {"agent": agent, "simulator": simulator, "judge": judge},
+            "run": {"global_model_precedence": precedence},
+        }
+    )
 
 
-class TestResolveModelWithSource:
+class TestChooseModel:
     @pytest.mark.parametrize(
-        ("settings_value", "role_default", "precedence", "expected"),
+        ("configured", "own", "precedence", "expected"),
         [
-            (None, None, False, (DEFAULT_MODEL, "default")),
-            ("global/m", None, False, ("global/m", "global")),
-            (None, "role/m", False, ("role/m", "role")),
-            ("global/m", "role/m", False, ("role/m", "role")),
-            ("global/m", "role/m", True, ("global/m", "global")),
+            (None, None, False, (DEFAULT_MODEL, ModelSource.DEFAULT)),
+            ("global/m", None, False, ("global/m", ModelSource.GLOBAL)),
+            (None, "own/m", False, ("own/m", ModelSource.OWN)),
+            ("global/m", "own/m", False, ("own/m", ModelSource.OWN)),
+            ("global/m", "own/m", True, ("global/m", ModelSource.GLOBAL)),
+            (None, "own/m", True, ("own/m", ModelSource.OWN)),
+            (None, None, True, (DEFAULT_MODEL, ModelSource.DEFAULT)),
         ],
     )
-    def test_reports_source(self, settings_value, role_default, precedence, expected):
-        assert resolve_model_with_source(settings_value, role_default, precedence) == expected
+    def test_own_model_wins_unless_global_precedence(self, configured, own, precedence, expected):
+        settings = _settings(agent=configured, precedence=precedence)
+
+        choice = choose_model(ModelRole.AGENT, settings, own=own)
+
+        assert (choice.model, choice.source) == expected
+
+    @pytest.mark.parametrize("precedence", [False, True])
+    def test_override_beats_everything(self, precedence):
+        settings = _settings(agent="global/m", precedence=precedence)
+
+        choice = choose_model(ModelRole.AGENT, settings, own="own/m", override="flag/m")
+
+        assert (choice.model, choice.source) == ("flag/m", ModelSource.OVERRIDE)
+
+    def test_each_role_reads_its_own_setting(self):
+        settings = _settings(agent="a/m", simulator="s/m", judge="j/m")
+
+        chosen = [choose_model(role, settings).model for role in ModelRole]
+
+        assert chosen == ["a/m", "s/m", "j/m"]
+
+    def test_explicit_precedence_replaces_the_setting(self):
+        settings = _settings(agent="global/m", precedence=False)
+
+        choice = choose_model(ModelRole.AGENT, settings, own="own/m", global_precedence=True)
+
+        assert (choice.model, choice.source) == ("global/m", ModelSource.GLOBAL)
+
+    def test_reports_the_models_it_passed_over(self):
+        choice = choose_model(ModelRole.AGENT, _settings(agent="global/m"), own="own/m")
+
+        assert (choice.configured, choice.own) == ("global/m", "own/m")

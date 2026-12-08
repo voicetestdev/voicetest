@@ -19,9 +19,10 @@ from livekit import api as livekit_api
 
 from voicetest.models.agent import AgentGraph
 from voicetest.models.results import Message
+from voicetest.models.results import ModelRole
 from voicetest.services.settings import SettingsService
 from voicetest.settings import AudioSettings
-from voicetest.settings import resolve_model
+from voicetest.settings import choose_model
 from voicetest.web.broadcast import SessionRegistry
 
 
@@ -232,6 +233,7 @@ class CallManager:
         dynamic_variables: dict[str, Any] | None = None,
         persona: str | None = None,
         simulator_model: str | None = None,
+        test_model: str | None = None,
         max_turns: int | None = None,
         test_id: str | None = None,
         on_caller_done: OnCallerDone | None = None,
@@ -244,12 +246,9 @@ class CallManager:
         runs fully over audio with no human; otherwise the returned user token is
         for a human caller to join from the browser."""
         settings = self._settings.get_settings()
-        if agent_model is None:
-            agent_model = resolve_model(
-                settings.models.agent,
-                graph.default_model,
-                settings.run.global_model_precedence,
-            )
+        agent_model = choose_model(
+            ModelRole.AGENT, settings, own=graph.default_model, override=agent_model
+        ).model
 
         # A persona (even empty) marks the call as simulated: a caller worker
         # drives the user side, so no human joins. None means a human caller.
@@ -316,7 +315,9 @@ class CallManager:
         # Uses its own observer identity so it can transcribe the caller's own
         # published track without colliding with the agent observer.
         if simulated:
-            simulator_model = resolve_model(simulator_model or settings.models.simulator)
+            simulator_model = choose_model(
+                ModelRole.SIMULATOR, settings, own=test_model, override=simulator_model
+            ).model
             caller_observer_token = self.generate_token(
                 room_name, "caller-observer", is_agent=False
             )
