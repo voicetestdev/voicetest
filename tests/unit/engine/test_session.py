@@ -1,6 +1,7 @@
 """Tests for voicetest.engine.session module."""
 
 import asyncio
+from typing import cast
 from unittest.mock import patch
 
 import pytest
@@ -216,7 +217,7 @@ class TestDynamicVariableSubstitution:
         assert "{{company_name}}" not in captured_kwargs["general_instructions"]
 
         # Verify state prompt (now signature docstring) has substituted variables
-        state = captured_signature.__doc__
+        state = cast(str, captured_signature.__doc__)
         assert "Alice" in state
         assert "active" in state
         assert "{{customer_name}}" not in state
@@ -257,7 +258,7 @@ class TestDynamicVariableSubstitution:
             await engine._process_node()
 
         # customer_name should be substituted in state prompt (signature docstring)
-        state = captured_signature.__doc__
+        state = cast(str, captured_signature.__doc__)
         assert "Bob" in state
         assert "{{customer_name}}" not in state
 

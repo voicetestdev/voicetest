@@ -2,6 +2,7 @@
 
 from typing import Any
 from typing import Literal
+from typing import cast
 from typing import get_args
 
 from pydantic import BaseModel
@@ -22,9 +23,12 @@ def resolve_start_speaker(
     template: str | None,
     global_default: str | None,
 ) -> StartSpeaker:
-    return next(
-        (c for c in (override, template, global_default) if c in get_args(StartSpeaker)),
-        DEFAULT_START_SPEAKER,
+    return cast(
+        StartSpeaker,
+        next(
+            (c for c in (override, template, global_default) if c in get_args(StartSpeaker)),
+            DEFAULT_START_SPEAKER,
+        ),
     )
 
 
@@ -42,7 +46,7 @@ class RunOptions(BaseModel):
     verbose: bool = False
     flow_judge: bool = False
     streaming: bool = False
-    test_model_precedence: bool = False
+    global_model_precedence: bool = False
     audio_eval: bool = False
     no_cache: bool = False
     pattern_engine: str = "fnmatch"

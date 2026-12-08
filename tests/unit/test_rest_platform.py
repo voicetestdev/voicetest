@@ -1,6 +1,8 @@
 """Tests for platform integration endpoints and sync functionality."""
 
 import json
+from typing import Any
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -570,7 +572,7 @@ class TestPlatformSupportsUpdate:
 
         client = BlandPlatformClient()
         with pytest.raises(NotImplementedError) as exc_info:
-            client.update_agent(None, "agent-123", {})
+            client.update_agent(cast(Any, None), "agent-123", {})
         assert "does not support" in str(exc_info.value)
 
 

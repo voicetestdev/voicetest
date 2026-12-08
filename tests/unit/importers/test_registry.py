@@ -1,5 +1,8 @@
 """Tests for voicetest.importers.registry module."""
 
+from typing import Any
+from typing import cast
+
 import pytest
 
 from voicetest.importers.base import ImporterInfo
@@ -211,8 +214,8 @@ class TestImporterRegistry:
                     source_type="imp2",
                 )
 
-        registry.register(Imp1())
-        registry.register(Imp2())
+        registry.register(cast(Any, Imp1()))
+        registry.register(cast(Any, Imp2()))
 
         infos = registry.list_importers()
         assert len(infos) == 2

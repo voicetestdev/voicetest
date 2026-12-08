@@ -12,23 +12,36 @@ import argparse
 import json
 import os
 import sys
+from typing import TYPE_CHECKING
+from typing import Any
 
 from livekit.agents import stt as lk_stt
 from livekit.plugins import openai
 
+from voicetest.livecall.observer import ObservedRole
 from voicetest.livecall.observer import ObserverTranscript
 from voicetest.settings import AudioSettings
 
 
-try:
+if TYPE_CHECKING:
+    from livekit.agents import tts as lk_tts
+    from livekit.agents import vad as lk_vad
+
+    from voicetest.models.results import Message
     from voicetest.plugins.mlx import MlxKokoroTTS
     from voicetest.plugins.mlx import MlxWhisperSTT
 
-    MLX_AVAILABLE = True
-except ImportError:
-    MLX_AVAILABLE = False
-    MlxKokoroTTS = None
-    MlxWhisperSTT = None
+    MLX_AVAILABLE: bool
+else:
+    try:
+        from voicetest.plugins.mlx import MlxKokoroTTS
+        from voicetest.plugins.mlx import MlxWhisperSTT
+
+        MLX_AVAILABLE = True
+    except ImportError:
+        MLX_AVAILABLE = False
+        MlxKokoroTTS = None
+        MlxWhisperSTT = None
 
 
 def output_transcript(role: str, content: str, turn_id: int | None = None) -> None:
@@ -36,7 +49,7 @@ def output_transcript(role: str, content: str, turn_id: int | None = None) -> No
 
     turn_id ties an intended assistant turn to the observer's heard segments of
     the same turn so they can be correlated regardless of STT segmentation."""
-    msg = {
+    msg: dict[str, Any] = {
         "type": "transcript",
         "message": {
             "role": role,
@@ -62,7 +75,7 @@ def output_status(status: str) -> None:
 
 def output_observed(role: str, heard: str, turn_id: int | None = None) -> None:
     """Output an observed (heard-on-the-wire) transcript line to stdout as JSON."""
-    msg = {"type": "observed", "role": role, "heard": heard}
+    msg: dict[str, Any] = {"type": "observed", "role": role, "heard": heard}
     if turn_id is not None:
         msg["turn_id"] = turn_id
     print(json.dumps(msg), flush=True)
@@ -75,7 +88,14 @@ class EmittingObserverTranscript(ObserverTranscript):
     each observed segment carries the id of the turn it belongs to, letting the
     consumer concatenate the STT segments of one turn onto that turn's message."""
 
-    def add_observed(self, role, heard, *, turn_id=None, **kwargs):
+    def add_observed(
+        self,
+        role: ObservedRole,
+        heard: str,
+        *,
+        turn_id: int | None = None,
+        **kwargs: Any,
+    ) -> Message:
         message = super().add_observed(role, heard, turn_id=turn_id, **kwargs)
         output_observed(role, heard, turn_id=turn_id)
         return message
@@ -96,7 +116,7 @@ def add_voice_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def build_stt(args) -> lk_stt.STT:
+def build_stt(args: argparse.Namespace) -> lk_stt.STT[Any]:
     """Build the STT component for the selected backend."""
     if args.backend == "local":
         return openai.STT(
@@ -112,14 +132,14 @@ def build_stt(args) -> lk_stt.STT:
     return openai.STT()
 
 
-def streaming_stt(stt: lk_stt.STT, vad) -> lk_stt.STT:
+def streaming_stt(stt: lk_stt.STT[Any], vad: lk_vad.VAD) -> lk_stt.STT[Any]:
     """Wrap a non-streaming STT so AudioObserver can call .stream() on it."""
     if stt.capabilities.streaming:
         return stt
     return lk_stt.StreamAdapter(stt=stt, vad=vad)
 
 
-def build_tts(args):
+def build_tts(args: argparse.Namespace) -> lk_tts.TTS[Any]:
     """Build the TTS component for the selected backend."""
     if args.backend == "local":
         return openai.TTS(

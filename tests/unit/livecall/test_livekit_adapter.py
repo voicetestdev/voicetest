@@ -1,3 +1,6 @@
+from typing import Any
+from typing import cast
+
 from livekit.agents import llm as lk_llm
 import pytest
 
@@ -36,7 +39,7 @@ class TestVoicetestLLM:
     @pytest.mark.asyncio
     async def test_sends_latest_user_message_and_emits_response(self):
         engine = FakeEngine("How can I help?")
-        llm = VoicetestLLM(engine)
+        llm = VoicetestLLM(cast(Any, engine))
         emitted = []
         llm.set_on_response(emitted.append)
 
@@ -49,7 +52,7 @@ class TestVoicetestLLM:
     @pytest.mark.asyncio
     async def test_no_user_message_skips_engine(self):
         engine = FakeEngine("unused")
-        llm = VoicetestLLM(engine)
+        llm = VoicetestLLM(cast(Any, engine))
 
         chunks = await _run(llm, _ctx(("system", "instructions")))
 
@@ -58,7 +61,7 @@ class TestVoicetestLLM:
 
     @pytest.mark.asyncio
     async def test_broken_stdout_pipe_still_emits_chunk(self):
-        llm = VoicetestLLM(FakeEngine("Still here."))
+        llm = VoicetestLLM(cast(Any, FakeEngine("Still here.")))
 
         def broken(_text):
             raise BrokenPipeError

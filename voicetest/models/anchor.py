@@ -1,6 +1,7 @@
 from enum import StrEnum
 from typing import Any
 from typing import Literal
+from typing import cast
 
 from pydantic import BaseModel
 
@@ -97,10 +98,13 @@ def anchor_from_legacy_fields(data: dict[str, Any]) -> Anchor | None:
 
 
 def convert_legacy_location(data: Any) -> Any:
-    if not isinstance(data, dict) or "anchor" in data or "location_type" not in data:
+    if not isinstance(data, dict):
         return data
-    converted = {k: v for k, v in data.items() if k not in LEGACY_LOCATION_FIELDS}
-    anchor = anchor_from_legacy_fields(data)
+    source = cast(dict[str, Any], data)
+    if "anchor" in source or "location_type" not in source:
+        return source
+    converted = {k: v for k, v in source.items() if k not in LEGACY_LOCATION_FIELDS}
+    anchor = anchor_from_legacy_fields(source)
     if anchor is not None:
         converted["anchor"] = anchor
     return converted

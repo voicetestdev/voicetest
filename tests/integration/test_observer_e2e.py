@@ -13,6 +13,7 @@ contain at least one expected word.
 """
 
 import asyncio
+from typing import cast
 
 from livekit import api as livekit_api
 from livekit import rtc
@@ -91,7 +92,7 @@ async def test_observer_transcribes_published_audio():
             if transcript.messages:
                 break
             if observe_task.done() and observe_task.exception() is not None:
-                raise observe_task.exception()
+                raise cast(BaseException, observe_task.exception())
             await asyncio.sleep(0.1)
     finally:
         if observe_task is not None:
@@ -100,5 +101,5 @@ async def test_observer_transcribes_published_audio():
         await obs_room.disconnect()
 
     assert transcript.messages, "observer produced no transcript"
-    heard = " ".join(m.audio().heard.lower() for m in transcript.messages)
+    heard = " ".join(cast(str, m.audio().heard).lower() for m in transcript.messages)
     assert any(word in heard for word in ["fox", "quick", "brown", "dog", "lazy"]), heard

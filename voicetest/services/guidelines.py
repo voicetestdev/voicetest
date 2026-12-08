@@ -1,10 +1,14 @@
 from collections import Counter
 from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 import logging
 import os
 from pathlib import Path
+from typing import Any
+from typing import cast
 
 from voicetest.exceptions import InvalidTransitionError
 from voicetest.exceptions import NotFoundError
@@ -22,6 +26,7 @@ from voicetest.models.guideline import GuidelineStatus
 from voicetest.models.guideline import GuidelineUseMode
 from voicetest.models.guideline import OutcomeStats
 from voicetest.models.guideline import SkillRecord
+from voicetest.models.guideline import SkillRevisionRecord
 from voicetest.models.results import MetricResult
 from voicetest.rsi.evidence import normalise
 from voicetest.rsi.metrics import with_identity
@@ -35,6 +40,13 @@ from voicetest.rsi.skill import write_skill
 from voicetest.services.diagnosis import DiagnosisService
 from voicetest.services.settings import SettingsService
 from voicetest.services.versions import AgentVersionService
+from voicetest.storage.records import AgentRow
+from voicetest.storage.records import FindingEvidenceRow
+from voicetest.storage.records import FindingRow
+from voicetest.storage.records import FixAttemptRow
+from voicetest.storage.records import GuidelineRow
+from voicetest.storage.records import GuidelineUseRow
+from voicetest.storage.records import SkillRevisionRow
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import FindingRepository
 from voicetest.storage.repositories import FixAttemptRepository
@@ -109,7 +121,7 @@ class _Proposal:
     fix_attempt_id: str | None = None
 
 
-def _anchor(data: dict | None) -> Anchor | None:
+def _anchor(data: Mapping[str, object] | None) -> Anchor | None:
     if not data:
         return None
     try:
@@ -128,11 +140,11 @@ def _same_scope(a: GuidelineScope, b: GuidelineScope) -> bool:
     return True
 
 
-def _outcomes(uses: list[dict]) -> OutcomeStats:
+def _outcomes(uses: list[GuidelineUseRow]) -> OutcomeStats:
     attempts = {u["fix_attempt_id"]: u for u in uses if u.get("fix_attempt_id")}
-    verdicts = Counter(u["verdict"] for u in attempts.values() if u.get("verdict"))
+    verdicts = Counter(cast(str, u["verdict"]) for u in attempts.values() if u.get("verdict"))
     fixed = [
-        u["iteration"]
+        cast(int, u["iteration"])
         for u in attempts.values()
         if u.get("verdict") == AttemptVerdict.FIXED.value and u.get("iteration") is not None
     ]
@@ -206,7 +218,7 @@ class GuidelineService:
         (row,) = self._require([guideline_id], None)
         if row["status"] == GuidelineStatus.RETIRED.value:
             raise InvalidTransitionError(f"Guideline {guideline_id} is retired")
-        fields = {
+        fields: dict[str, str | None] = {
             k: v.strip()
             for k, v in {"cue": cue, "action": action, "metric_wording": metric_wording}.items()
             if v is not None
@@ -278,7 +290,7 @@ class GuidelineService:
         ]
         self._guidelines.add_uses(uses)
 
-    def current_revision(self, agent_id: str, graph: AgentGraph | None = None) -> dict:
+    def current_revision(self, agent_id: str, graph: AgentGraph | None = None) -> SkillRevisionRow:
         agent = self._require_agent(agent_id)
         latest = self._skills.latest(agent_id)
         return self._revise(agent, graph, latest["notes"] if latest else "", latest)
@@ -297,17 +309,21 @@ class GuidelineService:
         revision = self._revise(agent, None, notes, self._skills.latest(agent_id))
         return self._skill_record(agent, revision)
 
-    def _skill_record(self, agent: dict, revision: dict) -> SkillRecord:
+    def _skill_record(self, agent: AgentRow, revision: SkillRevisionRow) -> SkillRecord:
         return SkillRecord(
             name=skill_name(agent["name"]),
-            revision=revision,
+            revision=SkillRevisionRecord.model_validate(revision),
             files=revision["files"],
             notes=revision["notes"],
         )
 
     def _revise(
-        self, agent: dict, graph: AgentGraph | None, notes: str, latest: dict | None
-    ) -> dict:
+        self,
+        agent: AgentRow,
+        graph: AgentGraph | None,
+        notes: str,
+        latest: SkillRevisionRow | None,
+    ) -> SkillRevisionRow:
         if graph is None:
             _agent, graph, _version = self._versions.load(agent["id"])
         active = [
@@ -326,7 +342,7 @@ class GuidelineService:
         self._write_to_disk(agent, files)
         return revision
 
-    def _write_to_disk(self, agent: dict, files: dict[str, str]) -> None:
+    def _write_to_disk(self, agent: AgentRow, files: dict[str, str]) -> None:
         if not self._settings.get_settings().diagnosis.write_skill_to_disk:
             return
         source_path = agent.get("source_path")
@@ -348,13 +364,13 @@ class GuidelineService:
             except (FileNotFoundError, ValueError) as e:
                 _logger.warning("Could not render the skill of agent %s: %s", agent_id, e)
 
-    def _require_agent(self, agent_id: str) -> dict:
+    def _require_agent(self, agent_id: str) -> AgentRow:
         agent = self._agents.get(agent_id)
         if agent is None:
             raise NotFoundError(f"Agent not found: {agent_id}")
         return agent
 
-    def _require(self, guideline_ids: list[str], agent_id: str | None) -> list[dict]:
+    def _require(self, guideline_ids: list[str], agent_id: str | None) -> list[GuidelineRow]:
         rows = self._guidelines.get_many(guideline_ids)
         found = {r["id"] for r in rows if agent_id is None or r["agent_id"] == agent_id}
         missing = [i for i in guideline_ids if i not in found]
@@ -362,11 +378,11 @@ class GuidelineService:
             raise NotFoundError(f"Guideline not found: {', '.join(missing) or '(none given)'}")
         return rows
 
-    def _with_stats(self, rows: list[dict]) -> list[GuidelineRecord]:
-        uses: dict[str, list[dict]] = {}
+    def _with_stats(self, rows: Sequence[Mapping[str, Any]]) -> list[GuidelineRecord]:
+        uses: dict[str, list[GuidelineUseRow]] = {}
         for use in self._guidelines.list_uses([r["id"] for r in rows]):
             uses.setdefault(use["guideline_id"], []).append(use)
-        records = []
+        records: list[GuidelineRecord] = []
         for row in rows:
             mine = uses.get(row["id"], [])
             stats = GuidelineStats(
@@ -396,7 +412,7 @@ class GuidelineService:
             GuidelineRecord.model_validate(r)
             for r in self._guidelines.list_for_agent(finding["agent_id"])
         ]
-        results = []
+        results: list[GuidelineRecord] = []
         for proposal in self._proposals(finding, attempts):
             if any(
                 g.kind == proposal.kind
@@ -437,7 +453,7 @@ class GuidelineService:
             results.append(record)
         return self._with_stats([r.model_dump(mode="json") for r in results])
 
-    def _proposals(self, finding: dict, attempts: list[dict]) -> list[_Proposal]:
+    def _proposals(self, finding: FindingRow, attempts: list[FixAttemptRow]) -> list[_Proposal]:
         status = FindingStatus(finding["status"])
         anchors = [a for a in (_anchor(x) for x in finding["anchors"]) if a is not None]
         metric = self._metric_scope(finding)
@@ -477,7 +493,9 @@ class GuidelineService:
                 )
         return proposals
 
-    def _fixing_attempt(self, finding: dict, attempts: list[dict]) -> dict | None:
+    def _fixing_attempt(
+        self, finding: FindingRow, attempts: list[FixAttemptRow]
+    ) -> FixAttemptRow | None:
         saved = [
             a
             for a in attempts
@@ -486,18 +504,18 @@ class GuidelineService:
         by_version = [a for a in saved if a["saved_version_id"] == finding["fixed_by_version_id"]]
         return (by_version or saved or [None])[-1]
 
-    def _metric_scope(self, finding: dict) -> GuidelineScope | None:
+    def _metric_scope(self, finding: FindingRow) -> GuidelineScope | None:
         live = [e for e in finding["evidence"] if not e.get("withdrawn_at") and e.get("metric_key")]
         if not live:
             return None
-        key, _count = Counter(e["metric_key"] for e in live).most_common(1)[0]
+        key, _count = Counter(cast(str, e["metric_key"]) for e in live).most_common(1)[0]
         return GuidelineScope(type="metric", metric_key=key, metric=self._metric_name(live, key))
 
-    def _metric_name(self, evidence: list[dict], key: str) -> str | None:
+    def _metric_name(self, evidence: list[FindingEvidenceRow], key: str) -> str | None:
         for row in evidence:
             if row["metric_key"] != key or not row.get("result_id"):
                 continue
-            result = self._runs.get_result(row["result_id"]) or {}
+            result = self._runs.get_result(cast(str, row["result_id"])) or {}
             for raw in result.get("metrics_json") or []:
                 metric = with_identity(MetricResult.model_validate(raw))
                 if metric.key == key:
@@ -507,8 +525,8 @@ class GuidelineService:
     async def _write(
         self,
         proposal: _Proposal,
-        finding: dict,
-        attempts: list[dict],
+        finding: FindingRow,
+        attempts: list[FixAttemptRow],
         judge_model: str | None,
     ) -> ProposedGuideline:
         anchors = [a.label for a in (_anchor(x) for x in finding["anchors"]) if a is not None]
@@ -531,32 +549,34 @@ class GuidelineService:
             return _fallback(proposal, finding)
         return wording
 
-    def _evidence_summary(self, finding: dict) -> str:
+    def _evidence_summary(self, finding: FindingRow) -> str:
         counts = Counter(
-            e["metric_key"]
+            cast(str, e["metric_key"])
             for e in finding["evidence"]
             if not e.get("withdrawn_at") and e.get("metric_key")
         )
         live = [e for e in finding["evidence"] if not e.get("withdrawn_at")]
-        lines = []
+        lines: list[str] = []
         for key, count in counts.most_common():
             name = self._metric_name(live, key) or key
             lines.append(f"{name}: failed on {count} call(s)")
         return "\n".join(lines)
 
 
-def _change_anchors(attempt: dict) -> list[Anchor]:
-    anchors = []
-    for applied in attempt.get("changes_applied") or []:
-        change = applied.get("change") if isinstance(applied, dict) else None
+def _change_anchors(attempt: FixAttemptRow) -> list[Anchor]:
+    anchors: list[Anchor] = []
+    for applied in cast(list[Any], attempt.get("changes_applied") or []):
+        change: dict[str, Any] | None = (
+            cast(Any, applied).get("change") if isinstance(applied, dict) else None
+        )
         anchor = _anchor((change or {}).get("anchor"))
         if anchor is not None and anchor not in anchors:
             anchors.append(anchor)
     return anchors
 
 
-def _attempts_summary(attempts: list[dict]) -> str:
-    lines = []
+def _attempts_summary(attempts: list[FixAttemptRow]) -> str:
+    lines: list[str] = []
     for attempt in attempts:
         places = ", ".join(a.label for a in _change_anchors(attempt)) or "no changes applied"
         lines.append(
@@ -566,7 +586,7 @@ def _attempts_summary(attempts: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _quotes_transcript(wording: ProposedGuideline, finding: dict) -> bool:
+def _quotes_transcript(wording: ProposedGuideline, finding: FindingRow) -> bool:
     text = normalise(" ".join(filter(None, [wording.cue, wording.action]))).lower()
     for row in finding["evidence"]:
         for quote in row.get("quotes") or []:
@@ -576,7 +596,7 @@ def _quotes_transcript(wording: ProposedGuideline, finding: dict) -> bool:
     return False
 
 
-def _fallback(proposal: _Proposal, finding: dict) -> ProposedGuideline:
+def _fallback(proposal: _Proposal, finding: FindingRow) -> ProposedGuideline:
     place = proposal.scope.label
     match proposal.kind:
         case GuidelineKind.JUDGE_CAUTION:

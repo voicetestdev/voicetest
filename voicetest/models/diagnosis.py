@@ -109,7 +109,7 @@ class FixAttemptResult(BaseModel):
     changes_applied: list[PromptChange]
     changes_skipped: list[SkippedChange] = Field(default_factory=list)
     test_passed: bool
-    metric_results: list[dict]
+    metric_results: list[dict[str, Any]]
     verdict: AttemptVerdict | None = None
     outcomes: list[MetricOutcome] = Field(default_factory=list)
     improved: bool

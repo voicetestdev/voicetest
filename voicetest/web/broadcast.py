@@ -41,7 +41,7 @@ class BroadcastBus:
     def is_active(self, channel: str) -> bool:
         return channel in self._channels
 
-    def subscribers(self, channel: str) -> set:
+    def subscribers(self, channel: str) -> set[Any]:
         """Live websocket set for the channel (empty set if channel is gone)."""
         ch = self._channels.get(channel)
         return ch["websockets"] if ch else set()
@@ -69,7 +69,7 @@ class BroadcastBus:
         if ch is not None:
             ch["websockets"].discard(websocket)
 
-    async def broadcast(self, channel: str, data: dict) -> None:
+    async def broadcast(self, channel: str, data: dict[str, Any]) -> None:
         """Send to all subscribers; queue for later if none are attached.
 
         Lock covers the whole send so concurrent broadcasts can't interleave:
@@ -82,7 +82,7 @@ class BroadcastBus:
             if not ch["websockets"]:
                 ch["message_queue"].append(message)
                 return
-            dead = []
+            dead: list[Any] = []
             for ws in list(ch["websockets"]):
                 try:
                     await ws.send_text(message)
@@ -113,7 +113,7 @@ class SessionRegistry[TSession]:
     def __contains__(self, session_id: str) -> bool:
         return session_id in self._sessions
 
-    async def close(self, session_id: str, final_message: dict | None = None) -> None:
+    async def close(self, session_id: str, final_message: dict[str, Any] | None = None) -> None:
         """Broadcast `final_message` (if any), kick subscribers, drop the session."""
         if session_id not in self._sessions:
             return
@@ -125,7 +125,7 @@ class SessionRegistry[TSession]:
         self._sessions.pop(session_id, None)
         self._bus.end(session_id)
 
-    async def broadcast(self, session_id: str, data: dict) -> None:
+    async def broadcast(self, session_id: str, data: dict[str, Any]) -> None:
         await self._bus.broadcast(session_id, data)
 
     async def attach(self, session_id: str, websocket: Any) -> None:

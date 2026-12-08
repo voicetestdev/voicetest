@@ -12,6 +12,7 @@ from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import NodeType
 from voicetest.models.agent import ToolDefinition
+from voicetest.models.agent import Transition
 from voicetest.services.settings import SettingsService
 
 
@@ -60,7 +61,7 @@ class RetellCFExporter:
 
 
 def _legacy_model_config(metadata: dict[str, Any], default_model: str) -> dict[str, Any]:
-    choice = metadata.get("model_choice") or {}
+    choice: dict[str, Any] = metadata.get("model_choice") or {}
     config: dict[str, Any] = {
         "type": choice.get("type") or "cascading",
         "primary": {"model": choice.get("model") or default_model},
@@ -81,6 +82,11 @@ def export_retell_cf(graph: AgentGraph, *, layout_enabled: bool = False) -> dict
     model_config = metadata.get("model_config") or _legacy_model_config(
         metadata, graph.default_model or DEFAULT_RETELL_MODEL
     )
+    if graph.default_model:
+        model_config = {
+            **model_config,
+            "primary": {**model_config.get("primary", {}), "model": graph.default_model},
+        }
 
     begin_message = metadata.get("begin_message", "")
 
@@ -322,7 +328,7 @@ def _convert_node(
     # Separate always-type transitions for logic/extract/function nodes
     # (else_edge — Retell's convention for non-speaking routers) and
     # conversation nodes (always_edge).
-    regular_transitions = []
+    regular_transitions: list[Transition] = []
     else_transition = None
     always_transition = None
     for t in node.transitions:
@@ -408,7 +414,9 @@ def _convert_node(
     return result
 
 
-def _convert_transition_to_edge(transition, source_node_id: str, index: int) -> dict[str, Any]:
+def _convert_transition_to_edge(
+    transition: Transition, source_node_id: str, index: int
+) -> dict[str, Any]:
     """Convert a Transition to a Retell Conversation Flow edge."""
     edge: dict[str, Any] = {
         "id": transition.id or f"edge_{source_node_id}_to_{transition.target_node_id}_{index}",

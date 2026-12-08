@@ -1,6 +1,7 @@
 """Rule-based judge for deterministic pattern matching evaluation."""
 
 import re
+from typing import cast
 
 from voicetest.judges.pattern import compile_pattern
 from voicetest.models.results import Message
@@ -24,7 +25,7 @@ class RuleJudge:
     ) -> list[MetricResult]:
         """Evaluate transcript against rules."""
         text = self._format_transcript(transcript, use_heard=use_heard)
-        results = []
+        results: list[MetricResult] = []
 
         for include in includes:
             passed = include.lower() in text.lower()
@@ -66,7 +67,7 @@ class RuleJudge:
                         metric=f"pattern: {pattern}",
                         passed=passed,
                         reasoning=(
-                            f"Pattern '{pattern}' matched: {match.group()}"
+                            f"Pattern '{pattern}' matched: {cast(re.Match[str], match).group()}"
                             if passed
                             else f"Pattern '{pattern}' not found in transcript"
                         ),
@@ -87,7 +88,7 @@ class RuleJudge:
 
     def _format_transcript(self, transcript: list[Message], use_heard: bool = False) -> str:
         """Format transcript for text matching."""
-        lines = []
+        lines: list[str] = []
         for msg in transcript:
             content = msg.content
             if use_heard and msg.role == "assistant":

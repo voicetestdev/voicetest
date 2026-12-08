@@ -113,7 +113,7 @@ def main() -> None:
 
         room = rtc.Room()
         observer_room: rtc.Room | None = None
-        observer_tasks: list[asyncio.Task] = []
+        observer_tasks: list[asyncio.Task[None]] = []
 
         try:
             print(f"[caller-worker] connecting to {args.url}", file=sys.stderr, flush=True)
@@ -154,7 +154,7 @@ def main() -> None:
 
             disconnect_event = asyncio.Event()
 
-            @room.on("disconnected")
+            @room.on("disconnected")  # pyright: ignore[reportUnknownMemberType, reportUntypedFunctionDecorator]
             def on_disconnect():
                 print("[caller-worker] room disconnected event", file=sys.stderr, flush=True)
                 disconnect_event.set()

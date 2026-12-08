@@ -62,7 +62,7 @@ def format_run_summary(run: TestRun) -> str:
 
 def format_run(run: TestRun) -> list[str]:
     """Format complete run output."""
-    lines = []
+    lines: list[str] = []
     for result in run.results:
         lines.extend(format_result_detail(result))
         lines.append("")

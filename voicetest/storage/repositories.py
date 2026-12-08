@@ -11,6 +11,9 @@ from pathlib import Path
 import secrets
 import threading
 import time
+from typing import Any
+from typing import cast
+from typing import overload
 from uuid import NAMESPACE_URL
 from uuid import UUID
 from uuid import uuid4
@@ -18,9 +21,11 @@ from uuid import uuid5
 import zlib
 
 from pydantic import ValidationError
+from sqlalchemy import ColumnElement
 from sqlalchemy import case
 from sqlalchemy import func
 from sqlalchemy import select
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.orm import Session
 
 from voicetest.exceptions import StaleGraphSchemaError
@@ -50,6 +55,25 @@ from voicetest.storage.models import Result
 from voicetest.storage.models import Run
 from voicetest.storage.models import SkillRevision
 from voicetest.storage.models import TestCase as TestCaseModel
+from voicetest.storage.records import AgentRow
+from voicetest.storage.records import AgentVersionRow
+from voicetest.storage.records import CallRow
+from voicetest.storage.records import FindingAnchorRow
+from voicetest.storage.records import FindingEvidenceRow
+from voicetest.storage.records import FindingRow
+from voicetest.storage.records import FixAttemptRow
+from voicetest.storage.records import FixLoopRow
+from voicetest.storage.records import GuidelineEvidenceRow
+from voicetest.storage.records import GuidelineRow
+from voicetest.storage.records import GuidelineUseRow
+from voicetest.storage.records import NewRunRow
+from voicetest.storage.records import NodeVisitRow
+from voicetest.storage.records import ResultRow
+from voicetest.storage.records import RunRow
+from voicetest.storage.records import RunSummaryRow
+from voicetest.storage.records import RunWithResultsRow
+from voicetest.storage.records import SkillRevisionRow
+from voicetest.storage.records import TestCaseRow
 from voicetest.util.pathutil import resolve_path
 
 
@@ -66,14 +90,22 @@ def _is_missing_node_type(err: ValidationError) -> bool:
     return bool(errs) and all(e["type"] == "missing" and e["loc"][-1] == "node_type" for e in errs)
 
 
+@overload
+def _serialize_datetime(dt: datetime) -> str: ...
+
+
+@overload
+def _serialize_datetime(dt: datetime | None) -> str | None: ...
+
+
 def _serialize_datetime(dt: datetime | None) -> str | None:
     """Convert datetime to ISO string."""
     return dt.isoformat() if dt else None
 
 
-def backfill_node_types(graph_data: dict) -> int:
+def backfill_node_types(graph_data: dict[str, Any]) -> int:
     touched = 0
-    for node in (graph_data.get("nodes") or {}).values():
+    for node in cast(dict[str, Any], graph_data.get("nodes") or {}).values():
         if "node_type" in node:
             continue
         transitions = [Transition.model_validate(t) for t in node.get("transitions", [])]
@@ -91,7 +123,7 @@ class AgentRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def list_all(self, user_id: str | None = None) -> list[dict]:
+    def list_all(self, user_id: str | None = None) -> list[AgentRow]:
         """List all agents, optionally filtered by user_id."""
         query = self.session.query(Agent)
         if user_id is not None:
@@ -99,7 +131,7 @@ class AgentRepository:
         agents = query.order_by(Agent.created_at.desc()).all()
         return [self._to_dict(a) for a in agents]
 
-    def get(self, agent_id: str, user_id: str | None = None) -> dict | None:
+    def get(self, agent_id: str, user_id: str | None = None) -> AgentRow | None:
         """Get agent by ID, optionally checking ownership."""
         agent = self.session.get(Agent, agent_id)
         if not agent:
@@ -117,7 +149,7 @@ class AgentRepository:
         graph_json: str | None = None,
         metrics_config: MetricsConfig | None = None,
         user_id: str | None = None,
-    ) -> dict:
+    ) -> AgentRow:
         """Create a new agent."""
         agent_id = str(uuid4())
         now = datetime.now(UTC)
@@ -138,9 +170,9 @@ class AgentRepository:
         self.session.commit()
 
         if metrics_config:
-            return self.update_metrics_config(agent_id, metrics_config)
+            return cast(AgentRow, self.update_metrics_config(agent_id, metrics_config))
 
-        return self.get(agent_id)
+        return cast(AgentRow, self.get(agent_id))
 
     def update(
         self,
@@ -149,7 +181,7 @@ class AgentRepository:
         source_path: str | None = None,
         tests_paths: list[str] | None = None,
         graph_json: str | None = None,
-    ) -> dict | None:
+    ) -> AgentRow | None:
         """Update an agent."""
         agent = self.session.get(Agent, agent_id)
         if not agent:
@@ -173,7 +205,7 @@ class AgentRepository:
         self,
         agent_id: str,
         metrics_config: MetricsConfig,
-    ) -> dict | None:
+    ) -> AgentRow | None:
         """Update an agent's metrics configuration."""
         agent = self.session.get(Agent, agent_id)
         if not agent:
@@ -195,7 +227,7 @@ class AgentRepository:
 
         return MetricsConfig()
 
-    def update_start_speaker(self, agent_id: str, start_speaker: str | None) -> dict | None:
+    def update_start_speaker(self, agent_id: str, start_speaker: str | None) -> AgentRow | None:
         agent = self.session.get(Agent, agent_id)
         if not agent:
             return None
@@ -248,10 +280,10 @@ class AgentRepository:
             self.session.rollback()
             raise
 
-    def _ids(self, column, criterion) -> list[str]:
+    def _ids(self, column: InstrumentedAttribute[str], criterion: ColumnElement[bool]) -> list[str]:
         return [row[0] for row in self.session.query(column).filter(criterion).all()]
 
-    def _delete_layers(self, layers: list[list]) -> None:
+    def _delete_layers(self, layers: list[list[ColumnElement[bool]]]) -> None:
         for layer in layers:
             for criterion in layer:
                 table = criterion.left.table
@@ -298,9 +330,9 @@ class AgentRepository:
             .filter(Agent.graph_json.isnot(None), Agent.source_path.is_(None))
             .all()
         )
-        return [(row[0], row[1]) for row in rows]
+        return [(row[0], cast(str, row[1])) for row in rows]
 
-    def _to_dict(self, agent: Agent) -> dict:
+    def _to_dict(self, agent: Agent) -> AgentRow:
         """Convert Agent model to dictionary for API responses.
 
         The graph payload is intentionally excluded — clients fetch it from
@@ -377,13 +409,13 @@ class AgentVersionRepository:
     def _is_postgres(self) -> bool:
         return self.session.get_bind().dialect.name == "postgresql"
 
-    def locked(self, agent_id: str) -> contextlib.AbstractContextManager:
+    def locked(self, agent_id: str) -> contextlib.AbstractContextManager[None]:
         return _agent_write_lock(self.session, agent_id)
 
-    def read_lock(self, agent_id: str) -> contextlib.AbstractContextManager:
+    def read_lock(self, agent_id: str) -> contextlib.AbstractContextManager[None]:
         return contextlib.nullcontext() if self._is_postgres else self.locked(agent_id)
 
-    def list_for_agent(self, agent_id: str) -> list[dict]:
+    def list_for_agent(self, agent_id: str) -> list[AgentVersionRow]:
         rows = (
             self.session.query(*_VERSION_COLUMNS, FixAttempt.finding_id)
             .outerjoin(FixAttempt, FixAttempt.id == AgentVersion.fix_attempt_id)
@@ -393,17 +425,17 @@ class AgentVersionRepository:
         )
         return [{**self._row_to_dict(row), "finding_id": row.finding_id} for row in rows]
 
-    def get(self, version_id: str) -> dict | None:
+    def get(self, version_id: str) -> AgentVersionRow | None:
         row = self.session.query(*_VERSION_COLUMNS).filter(AgentVersion.id == version_id).first()
         return self._row_to_dict(row) if row else None
 
-    def get_current(self, agent_id: str) -> dict | None:
+    def get_current(self, agent_id: str) -> AgentVersionRow | None:
         current_id = (
             self.session.query(Agent.current_version_id).filter(Agent.id == agent_id).scalar()
         )
         return self.get(current_id) if current_id else None
 
-    def find_by_content_hash(self, agent_id: str, content_hash: str) -> dict | None:
+    def find_by_content_hash(self, agent_id: str, content_hash: str) -> AgentVersionRow | None:
         row = (
             self.session.query(*_VERSION_COLUMNS)
             .filter(AgentVersion.agent_id == agent_id, AgentVersion.content_hash == content_hash)
@@ -438,7 +470,7 @@ class AgentVersionRepository:
         source_hash: str | None = None,
         fix_attempt_id: str | None = None,
         make_current: bool = True,
-    ) -> dict:
+    ) -> AgentVersionRow:
         number = (
             self.session.query(func.max(AgentVersion.number))
             .filter(AgentVersion.agent_id == agent_id)
@@ -464,7 +496,7 @@ class AgentVersionRepository:
         try:
             self.session.add(version)
             if make_current:
-                agent = self.session.get(Agent, agent_id)
+                agent = cast(Agent, self.session.get(Agent, agent_id))
                 agent.current_version_id = version.id
                 agent.graph_json = graph_json
                 agent.updated_at = now
@@ -475,9 +507,9 @@ class AgentVersionRepository:
         except Exception:
             self.session.rollback()
             raise
-        return self.get(version.id)
+        return cast(AgentVersionRow, self.get(version.id))
 
-    def _row_to_dict(self, row) -> dict:
+    def _row_to_dict(self, row: Any) -> AgentVersionRow:
         return {
             "id": row.id,
             "agent_id": row.agent_id,
@@ -499,7 +531,7 @@ class TestCaseRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def list_for_agent(self, agent_id: str) -> list[dict]:
+    def list_for_agent(self, agent_id: str) -> list[TestCaseRow]:
         """List all test cases for an agent."""
         test_cases = (
             self.session.query(TestCaseModel)
@@ -507,19 +539,19 @@ class TestCaseRepository:
             .order_by(TestCaseModel.created_at)
             .all()
         )
-        results = []
+        results: list[TestCaseRow] = []
         for index, tc in enumerate(test_cases):
             d = self._to_dict(tc)
             d["source_index"] = index
             results.append(d)
         return results
 
-    def get(self, test_id: str) -> dict | None:
+    def get(self, test_id: str) -> TestCaseRow | None:
         """Get test case by ID."""
         tc = self.session.get(TestCaseModel, test_id)
         return self._to_dict(tc) if tc else None
 
-    def create(self, agent_id: str, test_case: TestCase) -> dict:
+    def create(self, agent_id: str, test_case: TestCase) -> TestCaseRow:
         """Create a new test case."""
         test_id = str(uuid4())
         now = datetime.now(UTC)
@@ -543,9 +575,9 @@ class TestCaseRepository:
         self.session.add(tc)
         self.session.commit()
 
-        return self.get(test_id)
+        return cast(TestCaseRow, self.get(test_id))
 
-    def update(self, test_id: str, test_case: TestCase) -> dict | None:
+    def update(self, test_id: str, test_case: TestCase) -> TestCaseRow | None:
         """Update a test case."""
         tc = self.session.get(TestCaseModel, test_id)
         if not tc:
@@ -574,7 +606,7 @@ class TestCaseRepository:
             self.session.delete(tc)
             self.session.commit()
 
-    def to_model(self, record: dict) -> TestCase:
+    def to_model(self, record: TestCaseRow) -> TestCase:
         """Convert a database record to a TestCase model."""
         return TestCase(
             name=record["name"],
@@ -584,14 +616,14 @@ class TestCaseRepository:
             tool_mocks=record["tool_mocks"] if record["tool_mocks"] else [],
             type=record["type"] or "llm",
             llm_model=record["llm_model"],
-            includes=record["includes"] if record.get("includes") else [],
-            excludes=record["excludes"] if record.get("excludes") else [],
-            patterns=record["patterns"] if record.get("patterns") else [],
+            includes=cast(list[str], record["includes"]) if record.get("includes") else [],
+            excludes=cast(list[str], record["excludes"]) if record.get("excludes") else [],
+            patterns=cast(list[str], record["patterns"]) if record.get("patterns") else [],
         )
 
     def list_for_agent_with_linked(
         self, agent_id: str, tests_paths: list[str] | None
-    ) -> list[dict]:
+    ) -> list[TestCaseRow]:
         """List all test cases for an agent, merging DB and file-based tests.
 
         File-based tests get deterministic IDs via uuid5(NAMESPACE_URL, "{path}:{name}")
@@ -601,7 +633,7 @@ class TestCaseRepository:
         if not tests_paths:
             return db_tests
 
-        linked_tests = []
+        linked_tests: list[TestCaseRow] = []
         for path in tests_paths:
             try:
                 entries = read_json(path)
@@ -627,9 +659,9 @@ class TestCaseRepository:
         test_case: TestCase,
         source_path: str,
         source_index: int,
-    ) -> dict:
+    ) -> TestCaseRow:
         """Update a test case in a linked JSON file by index."""
-        entries = read_json(source_path)
+        entries = cast(list[dict[str, Any]], read_json(source_path))
         entries[source_index] = self._test_case_to_file_entry(test_case)
         write_json(source_path, entries)
 
@@ -644,7 +676,7 @@ class TestCaseRepository:
         source_index: int,
     ) -> None:
         """Delete a test case from a linked JSON file by index."""
-        entries = read_json(source_path)
+        entries = cast(list[dict[str, Any]], read_json(source_path))
         entries.pop(source_index)
         write_json(source_path, entries)
 
@@ -653,10 +685,10 @@ class TestCaseRepository:
         source_path: str,
         agent_id: str,
         test_case: TestCase,
-    ) -> dict:
+    ) -> TestCaseRow:
         """Append a test case to a linked JSON file."""
         try:
-            entries = read_json(source_path)
+            entries = cast(list[dict[str, Any]], read_json(source_path))
         except FileNotFoundError:
             entries = []
 
@@ -668,9 +700,9 @@ class TestCaseRepository:
         test_id = str(uuid5(NAMESPACE_URL, f"{source_path}:{test_case.name}"))
         return self._linked_entry_to_dict(entry, test_id, agent_id, source_path, source_index)
 
-    def _test_case_to_file_entry(self, test_case: TestCase) -> dict:
+    def _test_case_to_file_entry(self, test_case: TestCase) -> dict[str, Any]:
         """Convert a TestCase model to a file-storable dict."""
-        entry = {
+        entry: dict[str, Any] = {
             "name": test_case.name,
             "user_prompt": test_case.user_prompt,
             "type": test_case.type,
@@ -693,12 +725,12 @@ class TestCaseRepository:
 
     def _linked_entry_to_dict(
         self,
-        entry: dict,
+        entry: dict[str, Any],
         test_id: str,
         agent_id: str,
         source_path: str,
         source_index: int,
-    ) -> dict:
+    ) -> TestCaseRow:
         """Convert a file-based test entry to the standard API dict format."""
         return {
             "id": test_id,
@@ -719,7 +751,7 @@ class TestCaseRepository:
             "source_index": source_index,
         }
 
-    def _to_dict(self, tc: TestCaseModel) -> dict:
+    def _to_dict(self, tc: TestCaseModel) -> TestCaseRow:
         """Convert TestCase model to dictionary for API responses."""
         return {
             "id": tc.id,
@@ -747,7 +779,7 @@ class RunRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def _serialize_result_data(self, result: TestResult) -> dict:
+    def _serialize_result_data(self, result: TestResult) -> dict[str, Any]:
         """Serialize TestResult data for storage."""
         return {
             "transcript": [m.model_dump(mode="json") for m in result.transcript],
@@ -766,7 +798,7 @@ class RunRepository:
             "events": [e.model_dump() for e in result.events] if result.events else None,
         }
 
-    def list_all(self, limit: int = 50, user_id: str | None = None) -> list[dict]:
+    def list_all(self, limit: int = 50, user_id: str | None = None) -> list[RunRow]:
         """List all runs, optionally filtered by user_id."""
         query = self.session.query(Run)
         if user_id is not None:
@@ -776,7 +808,7 @@ class RunRepository:
 
     def list_for_agent(
         self, agent_id: str, limit: int = 50, user_id: str | None = None
-    ) -> list[dict]:
+    ) -> list[RunRow]:
         """List runs for a specific agent, optionally filtered by user_id."""
         query = self.session.query(Run).filter(Run.agent_id == agent_id)
         if user_id is not None:
@@ -801,7 +833,7 @@ class RunRepository:
         user_id: str | None = None,
         offset: int = 0,
         include_fix_runs: bool = True,
-    ) -> list[dict]:
+    ) -> list[RunSummaryRow]:
         """List runs for an agent with per-run result status counts.
 
         Uses a single grouped query to avoid N+1 on result-status counts. Without
@@ -834,11 +866,11 @@ class RunRepository:
             query.order_by(Run.started_at.desc(), Run.id.desc()).offset(offset).limit(limit).all()
         )
 
-        results = []
-        run_ids = []
+        results: list[RunSummaryRow] = []
+        run_ids: list[str] = []
         for row in rows:
             run = row[0]
-            d = self._run_to_dict(run)
+            d = cast(RunSummaryRow, self._run_to_dict(run))
             d["summary"] = {
                 "total": row.total or 0,
                 "passed": row.passed or 0,
@@ -868,7 +900,7 @@ class RunRepository:
 
         return results
 
-    def get_with_results(self, run_id: str, user_id: str | None = None) -> dict | None:
+    def get_with_results(self, run_id: str, user_id: str | None = None) -> RunWithResultsRow | None:
         """Get a run with all its results, optionally checking ownership."""
         run = self.session.get(Run, run_id)
         if not run:
@@ -876,7 +908,7 @@ class RunRepository:
         if user_id is not None and run.user_id != user_id:
             return None
 
-        result = self._run_to_dict(run)
+        result = cast(RunWithResultsRow, self._run_to_dict(run))
         results = [self._result_to_dict(r) for r in run.results]
         result["results"] = results
         return result
@@ -889,7 +921,7 @@ class RunRepository:
         agent_version_id: str | None = None,
         metrics_config_hash: str | None = None,
         purpose: str | None = None,
-    ) -> dict:
+    ) -> NewRunRow:
         """Create a new run."""
         run_id = str(uuid4())
         now = datetime.now(UTC)
@@ -914,7 +946,7 @@ class RunRepository:
             "agent_version_id": agent_version_id,
             "metrics_config_hash": metrics_config_hash,
             "purpose": purpose,
-            "started_at": now,
+            "started_at": _serialize_datetime(now),
             "completed_at": None,
         }
 
@@ -999,7 +1031,7 @@ class RunRepository:
         row = query.first()
         return (row[0], row[1]) if row else None
 
-    def create_pending_result(self, run_id: str, test_case_id: str, test_name: str) -> str:
+    def create_pending_result(self, run_id: str, test_case_id: str | None, test_name: str) -> str:
         """Create a pending result for an in-progress test."""
         result_id = str(uuid4())
         now = datetime.now(UTC)
@@ -1017,7 +1049,7 @@ class RunRepository:
         self.session.commit()
         return result_id
 
-    def update_transcript(self, result_id: str, transcript: list) -> None:
+    def update_transcript(self, result_id: str, transcript: list[Any]) -> None:
         """Update the transcript for an in-progress result."""
         result = self.session.get(Result, result_id)
         if result:
@@ -1070,11 +1102,13 @@ class RunRepository:
 
         self.session.commit()
 
-    def get_result(self, result_id: str) -> dict | None:
+    def get_result(self, result_id: str) -> ResultRow | None:
         db_result = self.session.get(Result, result_id)
         return self._result_to_dict(db_result) if db_result else None
 
-    def list_node_visits(self, agent_id: str, agent_version_id: str) -> tuple[int, list[dict]]:
+    def list_node_visits(
+        self, agent_id: str, agent_version_id: str
+    ) -> tuple[int, list[NodeVisitRow]]:
         rows = (
             self.session.query(Result.run_id, Result.nodes_visited, Result.test_case_id)
             .join(Run, Run.id == Result.run_id)
@@ -1085,7 +1119,7 @@ class RunRepository:
             )
             .all()
         )
-        visits = [
+        visits: list[NodeVisitRow] = [
             {
                 "nodes_visited": row.nodes_visited or [],
                 "test_case_id": row.test_case_id,
@@ -1094,11 +1128,13 @@ class RunRepository:
         ]
         return len({row.run_id for row in rows}), visits
 
-    def list_dynamic_variables(self, run_id: str) -> list[dict]:
+    def list_dynamic_variables(self, run_id: str) -> list[dict[str, Any]]:
         rows = self.session.query(Result.dynamic_variables).filter(Result.run_id == run_id).all()
-        return [row[0] for row in rows if row[0]]
+        return cast(list[dict[str, Any]], [row[0] for row in rows if row[0]])
 
-    def set_metrics(self, result_id: str, metrics: list, status: str) -> dict | None:
+    def set_metrics(
+        self, result_id: str, metrics: list[Any], status: str | None
+    ) -> ResultRow | None:
         db_result = self.session.get(Result, result_id)
         if not db_result:
             return None
@@ -1110,8 +1146,8 @@ class RunRepository:
     def update_audio_eval(
         self,
         result_id: str,
-        transcript: list,
-        audio_metrics: list,
+        transcript: list[Any],
+        audio_metrics: list[Any],
     ) -> None:
         """Update a result with audio evaluation data."""
         db_result = self.session.get(Result, result_id)
@@ -1205,7 +1241,7 @@ class RunRepository:
             run_ids.extend(frontier)
         return run_ids
 
-    def _run_to_dict(self, run: Run) -> dict:
+    def _run_to_dict(self, run: Run) -> RunRow:
         """Convert Run model to dictionary."""
         return {
             "id": run.id,
@@ -1218,7 +1254,7 @@ class RunRepository:
             "completed_at": _serialize_datetime(run.completed_at),
         }
 
-    def _result_to_dict(self, result: Result) -> dict:
+    def _result_to_dict(self, result: Result) -> ResultRow:
         """Convert Result model to dictionary."""
         return {
             "id": result.id,
@@ -1256,12 +1292,12 @@ class CallRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def get(self, call_id: str) -> dict | None:
+    def get(self, call_id: str) -> CallRow | None:
         """Get call by ID."""
         call = self.session.get(Call, call_id)
         return self._to_dict(call) if call else None
 
-    def list_for_agent(self, agent_id: str, limit: int = 50) -> list[dict]:
+    def list_for_agent(self, agent_id: str, limit: int = 50) -> list[CallRow]:
         """List calls for a specific agent."""
         calls = (
             self.session.query(Call)
@@ -1278,7 +1314,7 @@ class CallRepository:
         room_name: str,
         test_id: str | None = None,
         agent_version_id: str | None = None,
-    ) -> dict:
+    ) -> CallRow:
         """Create a new call."""
         call_id = str(uuid4())
         now = datetime.now(UTC)
@@ -1297,9 +1333,9 @@ class CallRepository:
         self.session.add(call)
         self.session.commit()
 
-        return self.get(call_id)
+        return cast(CallRow, self.get(call_id))
 
-    def update_status(self, call_id: str, status: str) -> dict | None:
+    def update_status(self, call_id: str, status: str) -> CallRow | None:
         """Update call status."""
         call = self.session.get(Call, call_id)
         if not call:
@@ -1309,14 +1345,14 @@ class CallRepository:
         self.session.commit()
         return self.get(call_id)
 
-    def update_transcript(self, call_id: str, transcript: list) -> None:
+    def update_transcript(self, call_id: str, transcript: list[dict[str, Any]]) -> None:
         """Update the transcript for a call."""
         call = self.session.get(Call, call_id)
         if call:
             call.transcript_json = transcript
             self.session.commit()
 
-    def end_call(self, call_id: str) -> dict | None:
+    def end_call(self, call_id: str) -> CallRow | None:
         """Mark a call as ended."""
         call = self.session.get(Call, call_id)
         if not call:
@@ -1334,7 +1370,7 @@ class CallRepository:
             self.session.delete(call)
             self.session.commit()
 
-    def _to_dict(self, call: Call) -> dict:
+    def _to_dict(self, call: Call) -> CallRow:
         """Convert Call model to dictionary."""
         return {
             "id": call.id,
@@ -1383,12 +1419,12 @@ class FindingRepository:
         *,
         status: str,
         root_cause: str | None,
-        anchors: list[dict],
-        evidence: list[dict],
+        anchors: list[dict[str, Any]],
+        evidence: list[dict[str, Any]],
         agent_version_id: str | None = None,
         judge_model: str | None = None,
         skill_revision_id: str | None = None,
-    ) -> dict:
+    ) -> FindingRow:
         now = datetime.now(UTC)
         finding = Finding(
             id=_ordered_id(),
@@ -1410,39 +1446,41 @@ class FindingRepository:
         except Exception:
             self.session.rollback()
             raise
-        return self.get(finding.id)
+        return cast(FindingRow, self.get(finding.id))
 
     def add_anchors(
-        self, finding_id: str, anchors: list[dict], agent_version_id: str | None
-    ) -> dict | None:
-        if not self.session.get(Finding, finding_id):
+        self, finding_id: str, anchors: list[dict[str, Any]], agent_version_id: str | None
+    ) -> FindingRow | None:
+        finding = self.session.get(Finding, finding_id)
+        if not finding:
             return None
         try:
             self._add_anchors(finding_id, anchors, agent_version_id)
-            self._touch(finding_id)
+            self._touch(finding)
             self.session.commit()
         except Exception:
             self.session.rollback()
             raise
         return self.get(finding_id)
 
-    def add_evidence(self, finding_id: str, evidence: list[dict]) -> dict | None:
-        if not self.session.get(Finding, finding_id):
+    def add_evidence(self, finding_id: str, evidence: list[dict[str, Any]]) -> FindingRow | None:
+        finding = self.session.get(Finding, finding_id)
+        if not finding:
             return None
         try:
             self._add_evidence(finding_id, evidence)
-            self._touch(finding_id)
+            self._touch(finding)
             self.session.commit()
         except Exception:
             self.session.rollback()
             raise
         return self.get(finding_id)
 
-    def get(self, finding_id: str) -> dict | None:
+    def get(self, finding_id: str) -> FindingRow | None:
         finding = self.session.get(Finding, finding_id)
         return self._to_dicts([finding])[0] if finding else None
 
-    def get_many(self, finding_ids: list[str]) -> list[dict]:
+    def get_many(self, finding_ids: list[str]) -> list[FindingRow]:
         findings = self.session.query(Finding).filter(Finding.id.in_(finding_ids)).all()
         by_id = {d["id"]: d for d in self._to_dicts(findings)}
         return [by_id[i] for i in finding_ids if i in by_id]
@@ -1456,11 +1494,11 @@ class FindingRepository:
         run_id: str | None = None,
         source_kind: str | None = None,
         anchor_kind: str | None = None,
-    ) -> list[dict]:
+    ) -> list[FindingRow]:
         query = self.session.query(Finding).filter(Finding.agent_id == agent_id)
         if statuses:
             query = query.filter(Finding.status.in_(statuses))
-        anchor_criteria = []
+        anchor_criteria: list[ColumnElement[bool]] = []
         if node_id is not None:
             anchor_criteria.append(FindingAnchor.node_id == node_id)
         if anchor_kind is not None:
@@ -1469,7 +1507,7 @@ class FindingRepository:
             query = query.filter(
                 Finding.id.in_(select(FindingAnchor.finding_id).where(*anchor_criteria))
             )
-        evidence_criteria = []
+        evidence_criteria: list[ColumnElement[bool]] = []
         if run_id is not None:
             evidence_criteria.append(Result.run_id == run_id)
         if source_kind is not None:
@@ -1491,9 +1529,12 @@ class FindingRepository:
         status: str,
         *,
         fixed_by_version_id: str | None | object = _UNSET,
-    ) -> list[dict]:
+    ) -> list[FindingRow]:
         now = datetime.now(UTC)
-        values: dict = {Finding.status: status, Finding.updated_at: now}
+        values: dict[Any, Any] = {
+            Finding.status: status,
+            Finding.updated_at: now,
+        }
         if fixed_by_version_id is not _UNSET:
             values[Finding.fixed_by_version_id] = fixed_by_version_id
         try:
@@ -1509,7 +1550,7 @@ class FindingRepository:
 
     def split(
         self, finding_id: str, evidence_ids: list[str], root_cause: str | None = None
-    ) -> dict | None:
+    ) -> FindingRow | None:
         source = self.session.get(Finding, finding_id)
         if source is None:
             return None
@@ -1554,11 +1595,11 @@ class FindingRepository:
         self.session.expire_all()
         return self.get(finding.id)
 
-    def _touch(self, finding_id: str) -> None:
-        self.session.get(Finding, finding_id).updated_at = datetime.now(UTC)
+    def _touch(self, finding: Finding) -> None:
+        finding.updated_at = datetime.now(UTC)
 
     def _add_anchors(
-        self, finding_id: str, anchors: list[dict], agent_version_id: str | None
+        self, finding_id: str, anchors: list[dict[str, Any]], agent_version_id: str | None
     ) -> None:
         for anchor in anchors:
             self.session.add(
@@ -1570,7 +1611,7 @@ class FindingRepository:
                 )
             )
 
-    def _add_evidence(self, finding_id: str, evidence: list[dict]) -> None:
+    def _add_evidence(self, finding_id: str, evidence: list[dict[str, Any]]) -> None:
         for row in evidence:
             self.session.add(
                 FindingEvidence(
@@ -1582,11 +1623,11 @@ class FindingRepository:
                 )
             )
 
-    def _to_dicts(self, findings: list[Finding]) -> list[dict]:
+    def _to_dicts(self, findings: list[Finding]) -> list[FindingRow]:
         if not findings:
             return []
         ids = [f.id for f in findings]
-        anchors: dict[str, list[dict]] = {i: [] for i in ids}
+        anchors: dict[str, list[FindingAnchorRow]] = {i: [] for i in ids}
         for anchor in (
             self.session.query(FindingAnchor)
             .filter(FindingAnchor.finding_id.in_(ids))
@@ -1594,7 +1635,7 @@ class FindingRepository:
             .all()
         ):
             anchors[anchor.finding_id].append(self._anchor_to_dict(anchor))
-        evidence: dict[str, list[dict]] = {i: [] for i in ids}
+        evidence: dict[str, list[FindingEvidenceRow]] = {i: [] for i in ids}
         rows = (
             self.session.query(FindingEvidence, Result.run_id, Result.source_kind, Result.test_name)
             .outerjoin(Result, Result.id == FindingEvidence.result_id)
@@ -1633,12 +1674,15 @@ class FindingRepository:
             for f in findings
         ]
 
-    def _anchor_to_dict(self, anchor: FindingAnchor) -> dict:
-        return {
-            "id": anchor.id,
-            "agent_version_id": anchor.agent_version_id,
-            **{field: getattr(anchor, field) for field in _ANCHOR_FIELDS},
-        }
+    def _anchor_to_dict(self, anchor: FindingAnchor) -> FindingAnchorRow:
+        return cast(
+            FindingAnchorRow,
+            {
+                "id": anchor.id,
+                "agent_version_id": anchor.agent_version_id,
+                **{field: getattr(anchor, field) for field in _ANCHOR_FIELDS},
+            },
+        )
 
 
 _FIX_LOOP_FIELDS = (
@@ -1682,7 +1726,7 @@ class FixLoopRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def create(self, loop_id: str, agent_id: str, finding_id: str, **fields) -> dict:
+    def create(self, loop_id: str, agent_id: str, finding_id: str, **fields: Any) -> FixLoopRow:
         loop = FixLoop(
             id=loop_id,
             agent_id=agent_id,
@@ -1696,9 +1740,9 @@ class FixLoopRepository:
         except Exception:
             self.session.rollback()
             raise
-        return self.get(loop_id)
+        return cast(FixLoopRow, self.get(loop_id))
 
-    def get(self, loop_id: str) -> dict | None:
+    def get(self, loop_id: str) -> FixLoopRow | None:
         loop = self.session.get(FixLoop, loop_id)
         if loop is None:
             return None
@@ -1709,17 +1753,19 @@ class FixLoopRepository:
         row = self.session.execute(select(FixLoop.status).where(FixLoop.id == loop_id)).first()
         return row[0] if row else None
 
-    def list_for_agent(self, agent_id: str, statuses: list[str] | None = None) -> list[dict]:
+    def list_for_agent(self, agent_id: str, statuses: list[str] | None = None) -> list[FixLoopRow]:
         query = self.session.query(FixLoop).filter(FixLoop.agent_id == agent_id)
         if statuses:
             query = query.filter(FixLoop.status.in_(statuses))
         loops = query.order_by(FixLoop.created_at.desc(), FixLoop.id.desc()).all()
         return [self._to_dict(loop) for loop in loops]
 
-    def update(self, loop_id: str, **fields) -> dict | None:
+    def update(self, loop_id: str, **fields: Any) -> FixLoopRow | None:
         return self.update_where(loop_id, None, **fields)
 
-    def update_where(self, loop_id: str, statuses: list[str] | None, **fields) -> dict | None:
+    def update_where(
+        self, loop_id: str, statuses: list[str] | None, **fields: Any
+    ) -> FixLoopRow | None:
         values = {getattr(FixLoop, k): v for k, v in fields.items() if k in _FIX_LOOP_FIELDS}
         query = self.session.query(FixLoop).filter(FixLoop.id == loop_id)
         if statuses is not None:
@@ -1733,23 +1779,26 @@ class FixLoopRepository:
         self.session.expire_all()
         return self.get(loop_id) if updated else None
 
-    def _to_dict(self, loop: FixLoop) -> dict:
-        return {
-            "id": loop.id,
-            "agent_id": loop.agent_id,
-            "finding_id": loop.finding_id,
-            **{k: getattr(loop, k) for k in _FIX_LOOP_FIELDS},
-            "heartbeat_at": _serialize_datetime(loop.heartbeat_at),
-            "completed_at": _serialize_datetime(loop.completed_at),
-            "created_at": _serialize_datetime(loop.created_at),
-        }
+    def _to_dict(self, loop: FixLoop) -> FixLoopRow:
+        return cast(
+            FixLoopRow,
+            {
+                "id": loop.id,
+                "agent_id": loop.agent_id,
+                "finding_id": loop.finding_id,
+                **{k: getattr(loop, k) for k in _FIX_LOOP_FIELDS},
+                "heartbeat_at": _serialize_datetime(loop.heartbeat_at),
+                "completed_at": _serialize_datetime(loop.completed_at),
+                "created_at": _serialize_datetime(loop.created_at),
+            },
+        )
 
 
 class FixAttemptRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def save(self, attempt_id: str, fix_loop_id: str, **fields) -> dict:
+    def save(self, attempt_id: str, fix_loop_id: str, **fields: Any) -> FixAttemptRow:
         values = {k: v for k, v in fields.items() if k in _FIX_ATTEMPT_FIELDS}
         try:
             attempt = self.session.get(FixAttempt, attempt_id)
@@ -1768,13 +1817,13 @@ class FixAttemptRepository:
         except Exception:
             self.session.rollback()
             raise
-        return self.get(attempt_id)
+        return cast(FixAttemptRow, self.get(attempt_id))
 
-    def get(self, attempt_id: str) -> dict | None:
+    def get(self, attempt_id: str) -> FixAttemptRow | None:
         attempt = self.session.get(FixAttempt, attempt_id)
         return self._to_dict(attempt) if attempt else None
 
-    def list_for_loop(self, fix_loop_id: str) -> list[dict]:
+    def list_for_loop(self, fix_loop_id: str) -> list[FixAttemptRow]:
         attempts = (
             self.session.query(FixAttempt)
             .filter(FixAttempt.fix_loop_id == fix_loop_id)
@@ -1783,7 +1832,7 @@ class FixAttemptRepository:
         )
         return [self._to_dict(a) for a in attempts]
 
-    def list_for_finding(self, finding_id: str) -> list[dict]:
+    def list_for_finding(self, finding_id: str) -> list[FixAttemptRow]:
         attempts = (
             self.session.query(FixAttempt)
             .filter(FixAttempt.finding_id == finding_id)
@@ -1792,13 +1841,16 @@ class FixAttemptRepository:
         )
         return [self._to_dict(a) for a in attempts]
 
-    def _to_dict(self, attempt: FixAttempt) -> dict:
-        return {
-            "id": attempt.id,
-            "fix_loop_id": attempt.fix_loop_id,
-            **{k: getattr(attempt, k) for k in _FIX_ATTEMPT_FIELDS},
-            "created_at": _serialize_datetime(attempt.created_at),
-        }
+    def _to_dict(self, attempt: FixAttempt) -> FixAttemptRow:
+        return cast(
+            FixAttemptRow,
+            {
+                "id": attempt.id,
+                "fix_loop_id": attempt.fix_loop_id,
+                **{k: getattr(attempt, k) for k in _FIX_ATTEMPT_FIELDS},
+                "created_at": _serialize_datetime(attempt.created_at),
+            },
+        )
 
 
 _GUIDELINE_FIELDS = ("kind", "scope", "cue", "action", "metric_wording", "status")
@@ -1808,7 +1860,9 @@ class GuidelineRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def create(self, agent_id: str, *, evidence: list[dict], **fields) -> dict:
+    def create(
+        self, agent_id: str, *, evidence: list[dict[str, Any]], **fields: Any
+    ) -> GuidelineRow:
         now = datetime.now(UTC)
         guideline = Guideline(
             id=_ordered_id(),
@@ -1825,25 +1879,29 @@ class GuidelineRepository:
         except Exception:
             self.session.rollback()
             raise
-        return self.get(guideline.id)
+        return cast(GuidelineRow, self.get(guideline.id))
 
-    def get(self, guideline_id: str) -> dict | None:
+    def get(self, guideline_id: str) -> GuidelineRow | None:
         guideline = self.session.get(Guideline, guideline_id)
         return self._to_dicts([guideline])[0] if guideline else None
 
-    def get_many(self, guideline_ids: list[str]) -> list[dict]:
+    def get_many(self, guideline_ids: list[str]) -> list[GuidelineRow]:
         rows = self.session.query(Guideline).filter(Guideline.id.in_(guideline_ids)).all()
         by_id = {d["id"]: d for d in self._to_dicts(rows)}
         return [by_id[i] for i in guideline_ids if i in by_id]
 
-    def list_for_agent(self, agent_id: str, statuses: list[str] | None = None) -> list[dict]:
+    def list_for_agent(
+        self, agent_id: str, statuses: list[str] | None = None
+    ) -> list[GuidelineRow]:
         query = self.session.query(Guideline).filter(Guideline.agent_id == agent_id)
         if statuses:
             query = query.filter(Guideline.status.in_(statuses))
         return self._to_dicts(query.order_by(Guideline.created_at, Guideline.id).all())
 
-    def update(self, guideline_ids: list[str], **fields) -> list[dict]:
-        values = {getattr(Guideline, k): v for k, v in fields.items() if k in _GUIDELINE_FIELDS}
+    def update(self, guideline_ids: list[str], **fields: Any) -> list[GuidelineRow]:
+        values: dict[Any, Any] = {
+            getattr(Guideline, k): v for k, v in fields.items() if k in _GUIDELINE_FIELDS
+        }
         values[Guideline.updated_at] = datetime.now(UTC)
         try:
             self.session.query(Guideline).filter(Guideline.id.in_(guideline_ids)).update(
@@ -1856,7 +1914,9 @@ class GuidelineRepository:
         self.session.expire_all()
         return self.get_many(guideline_ids)
 
-    def add_evidence(self, guideline_id: str, evidence: list[dict]) -> dict | None:
+    def add_evidence(
+        self, guideline_id: str, evidence: list[dict[str, Any]]
+    ) -> GuidelineRow | None:
         guideline = self.session.get(Guideline, guideline_id)
         if guideline is None:
             return None
@@ -1890,7 +1950,7 @@ class GuidelineRepository:
             raise
         return list(dict.fromkeys(row.guideline_id for row in rows))
 
-    def add_uses(self, uses: list[dict]) -> None:
+    def add_uses(self, uses: list[dict[str, Any]]) -> None:
         if not uses:
             return
         try:
@@ -1909,7 +1969,7 @@ class GuidelineRepository:
             self.session.rollback()
             raise
 
-    def list_uses(self, guideline_ids: list[str]) -> list[dict]:
+    def list_uses(self, guideline_ids: list[str]) -> list[GuidelineUseRow]:
         if not guideline_ids:
             return []
         rows = (
@@ -1931,7 +1991,7 @@ class GuidelineRepository:
             for use, verdict, iteration in rows
         ]
 
-    def _add_evidence(self, guideline_id: str, evidence: list[dict]) -> None:
+    def _add_evidence(self, guideline_id: str, evidence: list[dict[str, Any]]) -> None:
         for row in evidence:
             self.session.add(
                 GuidelineEvidence(
@@ -1942,11 +2002,11 @@ class GuidelineRepository:
                 )
             )
 
-    def _to_dicts(self, guidelines: list[Guideline]) -> list[dict]:
+    def _to_dicts(self, guidelines: list[Guideline]) -> list[GuidelineRow]:
         if not guidelines:
             return []
         ids = [g.id for g in guidelines]
-        evidence: dict[str, list[dict]] = {i: [] for i in ids}
+        evidence: dict[str, list[GuidelineEvidenceRow]] = {i: [] for i in ids}
         for row in (
             self.session.query(GuidelineEvidence)
             .filter(GuidelineEvidence.guideline_id.in_(ids))
@@ -1962,14 +2022,17 @@ class GuidelineRepository:
                 }
             )
         return [
-            {
-                "id": g.id,
-                "agent_id": g.agent_id,
-                **{k: getattr(g, k) for k in _GUIDELINE_FIELDS},
-                "created_at": _serialize_datetime(g.created_at),
-                "updated_at": _serialize_datetime(g.updated_at),
-                "evidence": evidence[g.id],
-            }
+            cast(
+                GuidelineRow,
+                {
+                    "id": g.id,
+                    "agent_id": g.agent_id,
+                    **{k: getattr(g, k) for k in _GUIDELINE_FIELDS},
+                    "created_at": _serialize_datetime(g.created_at),
+                    "updated_at": _serialize_datetime(g.updated_at),
+                    "evidence": evidence[g.id],
+                },
+            )
             for g in guidelines
         ]
 
@@ -1978,7 +2041,7 @@ class SkillRevisionRepository:
     def __init__(self, session: Session):
         self.session = session
 
-    def latest(self, agent_id: str) -> dict | None:
+    def latest(self, agent_id: str) -> SkillRevisionRow | None:
         row = (
             self.session.query(SkillRevision)
             .filter(SkillRevision.agent_id == agent_id)
@@ -1987,11 +2050,13 @@ class SkillRevisionRepository:
         )
         return self._to_dict(row) if row else None
 
-    def get(self, revision_id: str) -> dict | None:
+    def get(self, revision_id: str) -> SkillRevisionRow | None:
         row = self.session.get(SkillRevision, revision_id)
         return self._to_dict(row) if row else None
 
-    def create(self, agent_id: str, *, content_hash: str, files: dict, notes: str) -> dict:
+    def create(
+        self, agent_id: str, *, content_hash: str, files: dict[str, str], notes: str
+    ) -> SkillRevisionRow:
         with _agent_write_lock(self.session, agent_id):
             latest = self.latest(agent_id)
             if latest is not None and latest["content_hash"] == content_hash:
@@ -2013,7 +2078,7 @@ class SkillRevisionRepository:
                 raise
             return self._to_dict(revision)
 
-    def _to_dict(self, row: SkillRevision) -> dict:
+    def _to_dict(self, row: SkillRevision) -> SkillRevisionRow:
         return {
             "id": row.id,
             "agent_id": row.agent_id,

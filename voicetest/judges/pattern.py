@@ -16,7 +16,7 @@ import fnmatch
 import re
 
 
-def compile_pattern(pattern: str, engine: str = "fnmatch") -> re.Pattern:
+def compile_pattern(pattern: str, engine: str = "fnmatch") -> re.Pattern[str]:
     """Compile a user-supplied pattern into a regex Pattern object.
 
     For fnmatch: escapes regex metacharacters, then restores wildcard
@@ -30,7 +30,7 @@ def compile_pattern(pattern: str, engine: str = "fnmatch") -> re.Pattern:
     return _compile_fnmatch(pattern)
 
 
-def _compile_fnmatch(pattern: str) -> re.Pattern:
+def _compile_fnmatch(pattern: str) -> re.Pattern[str]:
     """Convert a glob/wildcard pattern to a case-insensitive partial-match regex.
 
     fnmatch.translate() produces an anchored regex (\\A...\\Z). We strip the
@@ -51,7 +51,7 @@ def _compile_fnmatch(pattern: str) -> re.Pattern:
     return re.compile(translated, re.IGNORECASE)
 
 
-def _compile_re2(pattern: str) -> re.Pattern:
+def _compile_re2(pattern: str) -> re.Pattern[str]:
     """Compile a regex pattern using google-re2 for linear-time matching.
 
     Uses inline (?i) flag for case-insensitivity since google-re2

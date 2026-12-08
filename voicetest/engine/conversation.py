@@ -4,12 +4,15 @@ This module provides ConversationEngine, used by BOTH the test runner AND live c
 If tests pass, real calls behave the same.
 """
 
+from collections.abc import Awaitable
+from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field
 import hashlib
 import json
 import logging
 from typing import Any
+from typing import cast
 
 import dspy
 
@@ -49,7 +52,7 @@ class ConversationEngine:
         graph: AgentGraph,
         model: str,
         options: RunOptions | None = None,
-        dynamic_variables: dict | None = None,
+        dynamic_variables: dict[str, Any] | None = None,
     ):
         self._template_graph = graph
         self.model = model
@@ -59,7 +62,7 @@ class ConversationEngine:
         self._render()
 
         self._no_cache = self.options.no_cache if self.options else False
-        self._on_turn = None
+        self._on_turn: Callable[[list[Message]], Awaitable[None] | None] | None = None
 
         self._current_node = graph.entry_node_id
         self._transcript: list[Message] = []
@@ -260,7 +263,7 @@ class ConversationEngine:
 
         transition_result = await call_llm(
             self.model,
-            self._module._transition_signature,
+            self._module._transition_signature,  # pyright: ignore[reportPrivateUsage]
             on_error=on_error,
             no_cache=self._no_cache,
             predictor_class=dspy.ChainOfThought,
@@ -350,12 +353,13 @@ class ConversationEngine:
             **response_kwargs,
         )
 
-        turn_result = TurnResult(response=result.response)
+        response = cast(str, result.response)
+        turn_result = TurnResult(response=response)
 
         await self._append_message(
             Message(
                 role="assistant",
-                content=result.response,
+                content=response,
                 metadata={"node_id": self._current_node},
             )
         )
@@ -474,7 +478,7 @@ class ConversationEngine:
         """Extract variables via LLM, then route via the centralized dispatcher."""
         user_message = self._last_user_message()
 
-        attrs: dict = {
+        attrs: dict[str, Any] = {
             "__doc__": state_module.instructions,
             "conversation_history": dspy.InputField(desc="Full conversation transcript"),
             "user_message": dspy.InputField(desc="Most recent user message"),
@@ -499,7 +503,7 @@ class ConversationEngine:
             user_message=user_message,
         )
 
-        extracted = {}
+        extracted: dict[str, str] = {}
         for var in node.variables_to_extract:
             value = getattr(result, var.name, None)
             if value is not None:
@@ -535,7 +539,7 @@ class ConversationEngine:
         if not transcript:
             return "(conversation just started)"
 
-        lines = []
+        lines: list[str] = []
         for msg in transcript:
             lines.append(f"{msg.role.upper()}: {msg.content}")
         return "\n".join(lines)

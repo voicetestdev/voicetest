@@ -77,7 +77,6 @@ def sample_graph():
         nodes={
             "greeting": AgentNode(
                 id="greeting",
-                name="Greeting",
                 state_prompt="Say hello",
                 transitions=[],
                 node_type=NodeType.CONVERSATION,
@@ -439,6 +438,16 @@ class TestRunRepository:
         assert record["started_at"] is not None
         assert record["completed_at"] is None
 
+    def test_create_returns_started_at_as_stored(self, run_repo, agent_repo, session):
+        agent = agent_repo.create(name="Agent", source_type="test", graph_json="{}")
+        record = run_repo.create(agent["id"])
+        session.expire_all()
+
+        run = run_repo.get_with_results(record["id"])
+
+        assert run is not None
+        assert record["started_at"] == run["started_at"]
+
     def test_timestamps_serialize_as_utc(self, run_repo, agent_repo, session):
         agent = agent_repo.create(name="Agent", source_type="test", graph_json="{}")
         record = run_repo.create(agent["id"])
@@ -449,7 +458,9 @@ class TestRunRepository:
 
         for field in ("started_at", "completed_at"):
             parsed = datetime.fromisoformat(run[field])
-            assert parsed.utcoffset().total_seconds() == 0
+            offset = parsed.utcoffset()
+            assert offset is not None
+            assert offset.total_seconds() == 0
             assert abs((datetime.now(UTC) - parsed).total_seconds()) < 60
 
     def test_results_store_hash_of_dynamic_variables(self, run_repo, agent_repo):

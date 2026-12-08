@@ -1,4 +1,6 @@
 import argparse
+from typing import Any
+from typing import cast
 
 from voicetest.livecall.worker_io import add_voice_args
 from voicetest.livecall.worker_io import build_stt
@@ -38,8 +40,8 @@ class TestLocalBackend:
         )
         args = _parse(["--backend", "local", "--audio-settings", audio.model_dump_json()])
 
-        stt = build_stt(args)
-        tts = build_tts(args)
+        stt = cast(Any, build_stt(args))
+        tts = cast(Any, build_tts(args))
 
         assert stt._opts.model == "stt-model"
         assert str(stt._client.base_url).rstrip("/") == "http://stt/v1"

@@ -240,6 +240,7 @@ TUI_SURFACED = {
 # Methods that intentionally have no direct transport surface.
 # Each MUST have a justification explaining why.
 INTERNAL_ONLY = {
+    "TestExecutionService.choose_models": "Model selection used by run_test and replays",
     "AgentService.get_start_speaker": "Read by RunRunner; clients get it from the agent record",
     "AgentService.register_linked_agent": "Called at server startup for VOICETEST_LINKED_AGENTS",
     "RunService.run_in_use": "Guard checked by the REST and CLI run delete paths",

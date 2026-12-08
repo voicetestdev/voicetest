@@ -1,6 +1,7 @@
 """Importer registry for discovering and selecting importers."""
 
 from pathlib import Path
+from typing import Any
 
 from voicetest.importers.base import ImporterInfo
 from voicetest.importers.base import SourceImporter
@@ -25,7 +26,7 @@ class ImporterRegistry:
         """List all registered importers."""
         return [imp.get_info() for imp in self._importers.values()]
 
-    def auto_detect(self, path_or_config: str | Path | dict) -> SourceImporter | None:
+    def auto_detect(self, path_or_config: str | Path | dict[str, Any]) -> SourceImporter | None:
         """Find the first importer that can handle the input."""
         for importer in self._importers.values():
             if importer.can_import(path_or_config):
@@ -34,7 +35,7 @@ class ImporterRegistry:
 
     def import_agent(
         self,
-        path_or_config: str | Path | dict,
+        path_or_config: str | Path | dict[str, Any],
         source_type: str | None = None,
     ) -> AgentGraph:
         """Import using specified or auto-detected importer."""

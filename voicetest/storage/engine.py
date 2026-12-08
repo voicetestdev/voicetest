@@ -1,7 +1,10 @@
 """SQLAlchemy engine factory for voicetest storage."""
 
 import logging
+from typing import Any
+from typing import cast
 
+from sqlalchemy import Connection
 from sqlalchemy import Engine
 from sqlalchemy import create_engine
 from sqlalchemy import text
@@ -158,7 +161,7 @@ _MIGRATIONS: list[tuple[int, str, str | list[str], str]] = [
 ]
 
 
-def _ensure_schema_version_table(conn) -> None:
+def _ensure_schema_version_table(conn: Connection) -> None:
     """Create the schema_version table if it doesn't exist."""
     conn.execute(
         text(
@@ -171,13 +174,13 @@ def _ensure_schema_version_table(conn) -> None:
     )
 
 
-def _get_current_version(conn) -> int:
+def _get_current_version(conn: Connection) -> int:
     """Get the highest applied migration version, or 0 if none."""
     result = conn.execute(text("SELECT COALESCE(MAX(version), 0) FROM schema_version"))
-    return result.scalar()
+    return cast(int, result.scalar())
 
 
-def _stamp_current(conn) -> None:
+def _stamp_current(conn: Connection) -> None:
     """Mark all migrations as applied without running them.
 
     Used on fresh databases where create_all already built the full schema."""
@@ -188,7 +191,7 @@ def _stamp_current(conn) -> None:
         )
 
 
-def _has_table(conn, table_name: str) -> bool:
+def _has_table(conn: Connection, table_name: str) -> bool:
     """Check if a table exists via INFORMATION_SCHEMA."""
     result = conn.execute(
         text("SELECT 1 FROM information_schema.tables WHERE table_name = :t"),
@@ -284,7 +287,7 @@ def create_db_engine(url: str | None = None) -> Engine:
     use_nullpool = "neon" in url.lower() or "pooler_mode" in url.lower()
     is_duckdb = is_duckdb_url(url)
 
-    pool_kwargs: dict = {"echo": False}
+    pool_kwargs: dict[str, Any] = {"echo": False}
     if use_nullpool:
         pool_kwargs["poolclass"] = NullPool
     elif is_duckdb:

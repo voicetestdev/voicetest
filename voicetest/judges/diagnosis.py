@@ -4,6 +4,8 @@ import ast
 import json
 import logging
 import re
+from typing import Any
+from typing import cast
 
 import dspy
 from pydantic import BaseModel
@@ -367,7 +369,7 @@ class DiagnosisJudge:
         )
 
     def _format_transcript_with_nodes(self, transcript: list[Message]) -> str:
-        lines = []
+        lines: list[str] = []
         for index, msg in enumerate(transcript):
             node_id = msg.metadata.get("node_id")
             node = f"[{node_id}] " if node_id else ""
@@ -375,7 +377,7 @@ class DiagnosisJudge:
         return "\n".join(lines)
 
     def _format_fault_locations(self, diagnosis: Diagnosis, graph: AgentGraph) -> str:
-        lines = []
+        lines: list[str] = []
         for loc in diagnosis.fault_locations:
             lines.append(f"  - [{_location_label(loc, graph)}] {loc.explanation}")
             if loc.relevant_text:
@@ -383,7 +385,7 @@ class DiagnosisJudge:
         return "\n".join(lines)
 
     def _format_attempts(self, attempts: list[FixAttemptResult], graph: AgentGraph) -> str:
-        blocks = []
+        blocks: list[str] = []
         for attempt in attempts:
             verdict = f" (verdict: {attempt.verdict.value})" if attempt.verdict else ""
             lines = [f"Attempt {attempt.iteration}{verdict}"]
@@ -414,7 +416,7 @@ class DiagnosisJudge:
         if not failed:
             return ""
 
-        lines = []
+        lines: list[str] = []
         for m in failed:
             lines.append(
                 f"FAILED: {m.metric}\n"
@@ -426,7 +428,7 @@ class DiagnosisJudge:
 
     def _format_all_metrics(self, metrics: list[MetricResult]) -> str:
         """Format all metrics (for revision context)."""
-        lines = []
+        lines: list[str] = []
         for m in metrics:
             status = "PASSED" if m.passed else "FAILED"
             lines.append(
@@ -454,24 +456,25 @@ def _partition(
         logger.warning("Failed to parse failure groups: %s", raw[:200])
         data = []
     seen: set[int] = set()
-    groups = []
+    groups: list[FailureGroup] = []
     for item in data:
         if not isinstance(item, dict):
             continue
-        members = []
-        for number in item.get("failures") or []:
+        entry = cast(dict[str, Any], item)
+        members: list[int] = []
+        for number in cast(list[Any], entry.get("failures") or []):
             index = int(number) - 1 if str(number).strip().lstrip("-").isdigit() else -1
             if 0 <= index < count and index not in seen:
                 seen.add(index)
                 members.append(index)
         if not members:
             continue
-        finding = item.get("finding")
+        finding = entry.get("finding")
         groups.append(
             FailureGroup(
                 failures=members,
                 finding=finding if finding in labels else None,
-                root_cause=str(item.get("root_cause") or "").strip()
+                root_cause=str(entry.get("root_cause") or "").strip()
                 or failures[members[0]].root_cause,
             )
         )
@@ -500,7 +503,7 @@ def _format_outcome(outcome: MetricOutcome) -> str:
         status = "pass" if passed else "fail"
         return f"{status} {value}" if value is not None else status
 
-    notes = []
+    notes: list[str] = []
     if outcome.target:
         notes.append("target")
     if outcome.diverged:
@@ -519,7 +522,7 @@ def _parse_evidence(raw: str) -> list[EvidenceQuote]:
         data = _load_list(raw)
     except (ValueError, SyntaxError):
         return [EvidenceQuote(quote=raw.strip())] if raw.strip() else []
-    quotes = []
+    quotes: list[EvidenceQuote] = []
     for item in data:
         if isinstance(item, str):
             quotes.append(EvidenceQuote(quote=item))
@@ -532,16 +535,17 @@ def _parse_evidence(raw: str) -> list[EvidenceQuote]:
 
 
 def _with_anchor(item: object, graph: AgentGraph | None) -> object:
-    if graph is None or not isinstance(item, dict) or not isinstance(item.get("anchor"), str):
-        return item
-    fields = dict(item)
+    mapping = cast(dict[str, Any], item)
+    if graph is None or not isinstance(item, dict) or not isinstance(mapping.get("anchor"), str):
+        return cast(object, item)
+    fields = dict(mapping)
     anchor = parse_label(fields.pop("anchor"), graph)
     if anchor is not None:
         fields["anchor"] = anchor
     return fields
 
 
-def _load_list(raw: str) -> list:
+def _load_list(raw: str) -> list[Any]:
     """Load a JSON array from LLM output, tolerating code fences and Python literals.
 
     Small models often answer with a Python repr (single quotes, None) instead
@@ -554,7 +558,7 @@ def _load_list(raw: str) -> list:
         data = json.loads(text)
     except json.JSONDecodeError:
         data = ast.literal_eval(text)
-    return data if isinstance(data, list) else [data]
+    return cast(list[Any], data) if isinstance(data, list) else [data]
 
 
 def _parse_items[T: BaseModel](
@@ -566,7 +570,7 @@ def _parse_items[T: BaseModel](
     except (ValueError, SyntaxError):
         logger.warning("Failed to parse %s: %s", label, raw[:200])
         return []
-    items = []
+    items: list[T] = []
     for item in data:
         try:
             items.append(model.model_validate(_with_anchor(item, graph)))

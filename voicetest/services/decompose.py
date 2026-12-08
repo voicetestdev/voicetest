@@ -9,8 +9,9 @@ from voicetest.models.decompose import DecompositionResult
 from voicetest.models.decompose import OrchestratorManifest
 from voicetest.models.decompose import SubAgentManifestEntry
 from voicetest.models.decompose import SubAgentSpec
+from voicetest.models.results import ModelRole
 from voicetest.services.settings import SettingsService
-from voicetest.settings import resolve_model
+from voicetest.settings import choose_model
 
 
 class DecomposeService:
@@ -30,17 +31,16 @@ class DecomposeService:
         _mock_node_prompts: dict[str, str] | None = None,
     ) -> DecompositionResult:
         """Full pipeline: analyze -> refine each sub-agent -> build graphs + manifest."""
-        if model is None:
-            model = resolve_model(self._settings.get_settings().models.judge)
+        model = choose_model(ModelRole.JUDGE, self._settings.get_settings(), override=model).model
         judge = DecomposeJudge(model)
 
         if _mock_plan is not None:
-            judge._mock_mode = True
-            judge._mock_plan = _mock_plan
+            judge._mock_mode = True  # pyright: ignore[reportPrivateUsage]
+            judge._mock_plan = _mock_plan  # pyright: ignore[reportPrivateUsage]
             if _mock_refined_prompt is not None:
-                judge._mock_refined_prompt = _mock_refined_prompt
+                judge._mock_refined_prompt = _mock_refined_prompt  # pyright: ignore[reportPrivateUsage]
             if _mock_node_prompts is not None:
-                judge._mock_node_prompts = _mock_node_prompts
+                judge._mock_node_prompts = _mock_node_prompts  # pyright: ignore[reportPrivateUsage]
 
         # Phase 1: Analyze
         plan = await judge.analyze_graph(graph, requested_num_agents=num_agents)

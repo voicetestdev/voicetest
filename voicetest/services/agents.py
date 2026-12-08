@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from typing import Any
+from typing import cast
 
 from voicetest.exceptions import AnchorNotFoundError
 from voicetest.exceptions import InvalidAnchorError
@@ -24,11 +25,13 @@ from voicetest.services.versions import ORIGIN_MIGRATION
 from voicetest.services.versions import AgentVersionService
 from voicetest.storage.linked_file import check_file
 from voicetest.storage.linked_file import compute_etag
+from voicetest.storage.records import AgentRow
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import backfill_node_types
 from voicetest.util.pathutil import resolve_file
 from voicetest.util.templating import extract_graph_variables
 from voicetest.util.templating import render_graph
+from voicetest.web.feeds import AgentFeed
 
 
 class AgentService:
@@ -40,15 +43,17 @@ class AgentService:
         importer_registry: ImporterRegistry,
         exporter_registry: ExporterRegistry,
         version_service: AgentVersionService,
+        agent_feed: AgentFeed,
     ):
         self._repo = agent_repo
+        self._feed = agent_feed
         self._importers = importer_registry
         self._exporters = exporter_registry
         self._versions = version_service
 
     async def import_agent(
         self,
-        config: str | Path | dict,
+        config: str | Path | dict[str, Any],
         source: str | None = None,
     ) -> AgentGraph:
         """Import agent config from any supported source."""
@@ -71,11 +76,11 @@ class AgentService:
 
         return content
 
-    def list_agents(self) -> list[dict]:
+    def list_agents(self) -> list[AgentRow]:
         """List all agents."""
         return self._repo.list_all()
 
-    def get_agent(self, agent_id: str) -> dict | None:
+    def get_agent(self, agent_id: str) -> AgentRow | None:
         """Get agent by ID."""
         return self._repo.get(agent_id)
 
@@ -85,7 +90,7 @@ class AgentService:
         config: dict[str, Any] | None = None,
         path: str | None = None,
         source: str | None = None,
-    ) -> dict:
+    ) -> AgentRow:
         if not config and not path:
             raise ValueError("Either config or path is required")
 
@@ -95,7 +100,7 @@ class AgentService:
             resolved.read_text()  # validates access  # nosec - path validated by resolve_file()
             absolute_path = str(resolved)
 
-        import_source = absolute_path if absolute_path else config
+        import_source = cast(str | dict[str, Any], absolute_path if absolute_path else config)
         graph = self._importers.import_agent(import_source, source_type=source)
 
         agent = self._repo.create(
@@ -106,7 +111,7 @@ class AgentService:
         )
         return self._record_import(agent["id"])
 
-    def create_agent_from_graph(self, name: str, graph: AgentGraph) -> dict:
+    def create_agent_from_graph(self, name: str, graph: AgentGraph) -> AgentRow:
         agent = self._repo.create(
             name=name,
             source_type=graph.source_type,
@@ -114,7 +119,9 @@ class AgentService:
         )
         return self._record_import(agent["id"])
 
-    def register_linked_agent(self, path: Path, tests_paths: list[str] | None = None) -> dict:
+    def register_linked_agent(
+        self, path: Path, tests_paths: list[str] | None = None
+    ) -> AgentRow | None:
         for agent in self._repo.list_all():
             if agent.get("source_path") == str(path):
                 if tests_paths and agent.get("tests_paths") != tests_paths:
@@ -129,9 +136,10 @@ class AgentService:
         )
         return self._record_import(agent["id"])
 
-    def _record_import(self, agent_id: str) -> dict:
+    def _record_import(self, agent_id: str) -> AgentRow:
         self._versions.commit(agent_id, None, lambda graph: graph, origin=ORIGIN_IMPORT)
-        return self._repo.get(agent_id)
+        self._feed.publish_changed()
+        return cast(AgentRow, self._repo.get(agent_id))
 
     def update_agent(
         self,
@@ -140,7 +148,7 @@ class AgentService:
         default_model: str | None = None,
         graph_json: str | None = None,
         base_version_id: str | None = None,
-    ) -> dict:
+    ) -> AgentRow | None:
         agent = self._repo.get(agent_id)
         if not agent:
             raise ValueError(f"Agent not found: {agent_id}")
@@ -157,19 +165,22 @@ class AgentService:
             self._versions.commit(agent_id, base_version_id, set_model)
 
         if name is not None:
-            return self._repo.update(agent_id, name=name)
+            updated = self._repo.update(agent_id, name=name)
+            self._feed.publish_changed()
+            return updated
         return self._repo.get(agent_id)
 
     def delete_agent(self, agent_id: str) -> None:
         """Delete an agent by ID."""
         self._repo.delete(agent_id)
+        self._feed.publish_changed()
 
-    def migrate_node_types(self) -> dict:
+    def migrate_node_types(self) -> dict[str, int]:
         stored = self._repo.list_stored_graphs()
         agents_updated = 0
         nodes_updated = 0
         for agent_id, graph_json in stored:
-            data = json.loads(graph_json)
+            data: dict[str, Any] = json.loads(graph_json)
             touched = backfill_node_types(data)
             if not touched:
                 continue
@@ -185,7 +196,7 @@ class AgentService:
             "nodes_updated": nodes_updated,
         }
 
-    def load_graph(self, agent_id: str) -> tuple[dict, AgentGraph]:
+    def load_graph(self, agent_id: str) -> tuple[AgentRow, AgentGraph]:
         agent, graph, _version = self._versions.load(agent_id)
         return agent, graph
 
@@ -204,7 +215,7 @@ class AgentService:
         if source_path:
             _mtime, etag = check_file(source_path, agent_id)
         else:
-            etag = compute_etag(agent_id, agent.get("updated_at", ""))
+            etag = compute_etag(agent_id, agent["updated_at"])
 
         if if_none_match and if_none_match == etag:
             return None, etag, True
@@ -288,7 +299,7 @@ class AgentService:
 
     def get_start_speaker(self, agent_id: str) -> StartSpeaker | None:
         agent = self._repo.get(agent_id)
-        return agent.get("start_speaker") if agent else None
+        return cast(StartSpeaker | None, agent.get("start_speaker")) if agent else None
 
     def update_start_speaker(
         self, agent_id: str, start_speaker: StartSpeaker | None

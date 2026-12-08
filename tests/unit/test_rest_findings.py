@@ -1,3 +1,4 @@
+from typing import Any
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 
@@ -14,12 +15,12 @@ from voicetest.models.results import TestResult
 from voicetest.storage.repositories import RunRepository
 
 
-TRANSCRIPT = [
+TRANSCRIPT: list[Any] = [
     {"role": "assistant", "content": "Hello!", "metadata": {"node_id": "greeting"}},
     {"role": "user", "content": "I want a refund"},
     {"role": "assistant", "content": "Cannot help.", "metadata": {"node_id": "greeting"}},
 ]
-FAILED = {"metric": "Resolves billing", "passed": False, "reasoning": "refused", "score": 0.2}
+FAILED: Any = {"metric": "Resolves billing", "passed": False, "reasoning": "refused", "score": 0.2}
 PASSED = {"metric": "Is polite", "passed": True, "reasoning": "yes"}
 
 DIAGNOSIS = DiagnosisResult(

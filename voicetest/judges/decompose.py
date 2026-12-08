@@ -2,6 +2,8 @@
 
 import json
 import logging
+from typing import Any
+from typing import cast
 
 import dspy
 
@@ -217,7 +219,7 @@ class DecomposeJudge:
             data = json.loads(raw)
             if not isinstance(data, list):
                 data = [data]
-            return [SubAgentSpec.model_validate(item) for item in data]
+            return [SubAgentSpec.model_validate(item) for item in cast(list[Any], data)]
         except (json.JSONDecodeError, Exception):
             logger.warning("Failed to parse sub-agent specs: %s", raw[:200])
             return []
@@ -228,7 +230,7 @@ class DecomposeJudge:
             data = json.loads(raw)
             if not isinstance(data, list):
                 data = [data]
-            return [HandoffRule.model_validate(item) for item in data]
+            return [HandoffRule.model_validate(item) for item in cast(list[Any], data)]
         except (json.JSONDecodeError, Exception):
             logger.warning("Failed to parse handoff rules: %s", raw[:200])
             return []
@@ -239,7 +241,7 @@ class DecomposeJudge:
             data = json.loads(raw)
             if not isinstance(data, dict):
                 return {}
-            return {str(k): str(v) for k, v in data.items()}
+            return {str(k): str(v) for k, v in cast(dict[Any, Any], data).items()}
         except (json.JSONDecodeError, Exception):
             logger.warning("Failed to parse node prompts: %s", raw[:200])
             return {}

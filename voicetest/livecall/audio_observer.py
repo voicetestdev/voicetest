@@ -13,10 +13,12 @@ import asyncio
 from collections.abc import AsyncIterable
 from collections.abc import Callable
 import contextlib
+from typing import Any
 
 from livekit import rtc
 from livekit.agents import stt as lk_stt
 
+from voicetest.livecall.observer import ObservedRole
 from voicetest.livecall.observer import ObserverTranscript
 
 
@@ -25,7 +27,7 @@ class AudioObserver:
 
     def __init__(
         self,
-        stt: lk_stt.STT,
+        stt: lk_stt.STT[Any],
         transcript: ObserverTranscript,
         turn_id_provider: Callable[[], int] | None = None,
     ):
@@ -37,7 +39,7 @@ class AudioObserver:
         return self._turn_id_provider() if self._turn_id_provider else None
 
     async def record_speech_events(
-        self, events: AsyncIterable[lk_stt.SpeechEvent], role: str
+        self, events: AsyncIterable[lk_stt.SpeechEvent], role: ObservedRole
     ) -> None:
         """Record each final transcript from a SpeechEvent stream.
 
@@ -53,7 +55,7 @@ class AudioObserver:
                 self._transcript.add_observed(role, event.alternatives[0].text, turn_id=turn_id)
                 pending_turn = None
 
-    async def observe_track(self, audio_stream: rtc.AudioStream, role: str) -> None:
+    async def observe_track(self, audio_stream: rtc.AudioStream, role: ObservedRole) -> None:
         """Pump a published audio track through STT, recording observed turns."""
         stream = self._stt.stream()
 

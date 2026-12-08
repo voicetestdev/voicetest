@@ -1,5 +1,7 @@
 """Discovery service for listing importers, exporters, and platforms."""
 
+from typing import Any
+
 from voicetest.exporters.registry import ExporterRegistry
 from voicetest.importers.base import ImporterInfo
 from voicetest.importers.registry import ImporterRegistry
@@ -35,7 +37,7 @@ class DiscoveryService:
             for info in self._exporters.list_formats()
         ]
 
-    def list_platforms(self) -> list[dict]:
+    def list_platforms(self) -> list[dict[str, Any]]:
         """List available platforms with configuration status."""
         return [
             {

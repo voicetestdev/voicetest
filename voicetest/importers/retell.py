@@ -159,17 +159,17 @@ class RetellConfig(BaseModel):
 
     @field_validator("tools", mode="before")
     @classmethod
-    def tools_default(cls, v):
+    def tools_default(cls, v: Any) -> Any:
         return v if v is not None else []
 
     @field_validator("knowledge_base_ids", mode="before")
     @classmethod
-    def kb_ids_default(cls, v):
+    def kb_ids_default(cls, v: Any) -> Any:
         return v if v is not None else []
 
     @field_validator("default_dynamic_variables", mode="before")
     @classmethod
-    def dyn_vars_default(cls, v):
+    def dyn_vars_default(cls, v: Any) -> Any:
         return v if v is not None else {}
 
 
@@ -203,7 +203,7 @@ class RetellImporter:
             file_patterns=["*.json"],
         )
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Detect Retell format by checking for characteristic fields."""
         try:
             config, _ = self._load_config(path_or_config)
@@ -211,7 +211,7 @@ class RetellImporter:
         except Exception:
             return False
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert Retell JSON to AgentGraph."""
         raw_config, agent_envelope = self._load_config(path_or_config)
         retell = RetellConfig.model_validate(raw_config)
@@ -244,7 +244,7 @@ class RetellImporter:
 
             global_setting = None
             if retell_node.global_node_setting:
-                go_backs = []
+                go_backs: list[GoBackCondition] = []
                 for gb in retell_node.global_node_setting.get("go_back_conditions", []):
                     tc = gb.get("transition_condition", {})
                     go_backs.append(
@@ -297,7 +297,9 @@ class RetellImporter:
         if agent_envelope:
             source_metadata["agent_envelope"] = agent_envelope
 
-        default_model = ((retell.retell_model_config or {}).get("primary") or {}).get("model")
+        model_config: dict[str, Any] = retell.retell_model_config or {}
+        primary_model: dict[str, Any] = model_config.get("primary") or {}
+        default_model = primary_model.get("model")
         if default_model is None and retell.model_choice and retell.model_choice.model:
             default_model = retell.model_choice.model
 
@@ -310,7 +312,7 @@ class RetellImporter:
         )
 
     def _load_config(
-        self, path_or_config: str | Path | dict
+        self, path_or_config: str | Path | dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """Load config from path or return dict directly.
 
@@ -343,7 +345,7 @@ class RetellImporter:
                     for eq in edge.transition_condition.equations
                 ]
                 joiner = " OR " if logical_operator == "or" else " AND "
-                parts = []
+                parts: list[str] = []
                 for eq in equation_clauses:
                     if eq.operator in ("exists", "not_exist"):
                         parts.append(f"{eq.left} {eq.operator}")

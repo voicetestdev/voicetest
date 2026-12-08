@@ -94,7 +94,7 @@ class RetellLLMImporter:
             file_patterns=["*.json"],
         )
 
-    def _unwrap_config(self, config: dict) -> dict:
+    def _unwrap_config(self, config: dict[str, Any]) -> dict[str, Any]:
         """Unwrap retellLlmData if present (dashboard export format).
 
         Supports both:
@@ -115,7 +115,7 @@ class RetellLLMImporter:
             return config["retellLlmData"]
         return config
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Detect Retell LLM format by checking for characteristic fields."""
         try:
             config = self._load_config(path_or_config)
@@ -129,7 +129,7 @@ class RetellLLMImporter:
         except Exception:
             return False
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert Retell LLM JSON to AgentGraph."""
         full_config = self._load_config(path_or_config)
         agent_envelope = _extract_agent_envelope(full_config)
@@ -244,7 +244,7 @@ class RetellLLMImporter:
         updated.update(synthetic)
         return updated
 
-    def _load_config(self, path_or_config: str | Path | dict) -> dict[str, Any]:
+    def _load_config(self, path_or_config: str | Path | dict[str, Any]) -> dict[str, Any]:
         """Load config from path or return dict directly."""
         if isinstance(path_or_config, dict):
             return path_or_config

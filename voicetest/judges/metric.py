@@ -1,5 +1,7 @@
 """Metric judge for evaluating conversation against success criteria."""
 
+from typing import Any
+from typing import cast
 from typing import get_args
 
 import dspy
@@ -107,7 +109,7 @@ class MetricJudge:
         use_heard: bool = False,
     ) -> list[MetricResult]:
         """Evaluate transcript against multiple criteria."""
-        results = []
+        results: list[MetricResult] = []
         for criterion in criteria:
             result = await self.evaluate(
                 transcript, criterion, threshold, on_error, use_heard=use_heard
@@ -152,7 +154,7 @@ class MetricJudge:
 
         Filters out internal tool messages (transitions, extractions) to keep
         the judge focused on the actual user/assistant conversation."""
-        lines = []
+        lines: list[str] = []
         for msg in transcript:
             if msg.role == "tool":
                 continue
@@ -166,16 +168,18 @@ class MetricJudge:
 
 def build_judge_call(
     conversation: Conversation, criterion: str, use_heard: bool = False
-) -> tuple[type[dspy.Signature], dict]:
+) -> tuple[type[dspy.Signature], dict[str, Any]]:
     """Select the judge signature and inputs from the conversation's element type."""
     if conversation and all(isinstance(item, JudgeEvent) for item in conversation):
         return MetricJudgeEventsSignature, {
-            "events": order_events(conversation),
+            "events": order_events(cast(list[JudgeEvent], conversation)),
             "criterion": criterion,
         }
     if all(isinstance(item, Message) for item in conversation):
         return MetricJudgeSignature, {
-            "transcript": MetricJudge._format_transcript(conversation, use_heard=use_heard),
+            "transcript": MetricJudge._format_transcript(  # pyright: ignore[reportPrivateUsage]
+                cast(list[Message], conversation), use_heard=use_heard
+            ),
             "criterion": criterion,
         }
     raise TypeError("Judge input must be all Message or all JudgeEvent items")

@@ -1,6 +1,7 @@
 """Dependency injection container using Punq."""
 
 import os
+from typing import cast
 
 import punq
 from sqlalchemy import Engine
@@ -119,7 +120,7 @@ def create_container() -> punq.Container:
     session_scope = punq.Scope.singleton if is_duckdb_url(db_url) else punq.Scope.transient
     container.register(
         Session,
-        factory=lambda: container.resolve(sessionmaker)(),
+        factory=lambda: cast("sessionmaker[Session]", container.resolve(sessionmaker))(),
         scope=session_scope,
     )
 
@@ -199,12 +200,14 @@ def create_container() -> punq.Container:
     from voicetest.web.calls import LiveKitConfig  # noqa: PLC0415
     from voicetest.web.chat import ChatManager  # noqa: PLC0415
     from voicetest.web.coordinator import RunCoordinator  # noqa: PLC0415
-    from voicetest.web.run_feed import RunFeed  # noqa: PLC0415
+    from voicetest.web.feeds import AgentFeed  # noqa: PLC0415
+    from voicetest.web.feeds import RunFeed  # noqa: PLC0415
 
     container.register(LiveKitConfig, instance=LiveKitConfig.from_env())
     container.register(CallManager, scope=punq.Scope.singleton)
     container.register(ChatManager, scope=punq.Scope.singleton)
     container.register(RunCoordinator, scope=punq.Scope.singleton)
     container.register(RunFeed, scope=punq.Scope.singleton)
+    container.register(AgentFeed, scope=punq.Scope.singleton)
 
     return container

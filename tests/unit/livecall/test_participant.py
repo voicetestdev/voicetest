@@ -1,9 +1,14 @@
 """Tests for voice participant builders."""
 
+from typing import Any
 from unittest.mock import patch
 
 from voicetest.livecall.participant import CascadeParticipant
 from voicetest.livecall.participant import VoiceParticipant
+
+
+def _component() -> Any:
+    return object()
 
 
 class TestCascadeParticipant:
@@ -11,7 +16,7 @@ class TestCascadeParticipant:
 
     @patch("voicetest.livecall.participant.AgentSession")
     def test_build_session_passes_components(self, mock_session):
-        stt, llm, tts, vad = object(), object(), object(), object()
+        stt, llm, tts, vad = _component(), _component(), _component(), _component()
         participant = CascadeParticipant(stt=stt, llm=llm, tts=tts, vad=vad)
 
         participant.build_session()
@@ -22,7 +27,9 @@ class TestCascadeParticipant:
 
     @patch("voicetest.livecall.participant.AgentSession")
     def test_allow_interruptions_defaults_false(self, mock_session):
-        participant = CascadeParticipant(stt=object(), llm=object(), tts=object(), vad=object())
+        participant = CascadeParticipant(
+            stt=_component(), llm=_component(), tts=_component(), vad=_component()
+        )
 
         participant.build_session()
 
@@ -32,7 +39,11 @@ class TestCascadeParticipant:
     @patch("voicetest.livecall.participant.AgentSession")
     def test_allow_interruptions_override(self, mock_session):
         participant = CascadeParticipant(
-            stt=object(), llm=object(), tts=object(), vad=object(), allow_interruptions=True
+            stt=_component(),
+            llm=_component(),
+            tts=_component(),
+            vad=_component(),
+            allow_interruptions=True,
         )
 
         participant.build_session()
@@ -41,7 +52,9 @@ class TestCascadeParticipant:
         assert kwargs["allow_interruptions"] is True
 
     def test_exposes_intended_text(self):
-        participant = CascadeParticipant(stt=object(), llm=object(), tts=object(), vad=object())
+        participant = CascadeParticipant(
+            stt=_component(), llm=_component(), tts=_component(), vad=_component()
+        )
         assert participant.intended_text_available is True
 
 
@@ -55,7 +68,7 @@ class TestVoiceParticipantContract:
         class FakeRealtimeParticipant:
             intended_text_available = False
 
-            def build_session(self):
+            def build_session(self) -> Any:
                 return "session"
 
         participant: VoiceParticipant = FakeRealtimeParticipant()

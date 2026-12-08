@@ -7,8 +7,9 @@ Requires the 'macos' optional dependency group:
 """
 
 import asyncio
-from dataclasses import dataclass
+import os
 import tempfile
+from typing import Any
 import uuid
 import wave
 
@@ -17,26 +18,25 @@ from livekit.agents import APIConnectOptions
 from livekit.agents import stt
 from livekit.agents import tts
 from livekit.agents import utils
+from livekit.agents.types import NotGivenOr
 from mlx_audio.stt.generate import generate_transcription
 from mlx_audio.tts.utils import load_model
 import numpy as np
 
 
 _DEFAULT_CONN_OPTIONS = APIConnectOptions()
+SAMPLE_RATE = 24000
 
 
-@dataclass
-class MlxSTTCapabilities:
-    streaming: bool = False
-    interim_results: bool = False
+def _generate_pcm(model: Any, text: str, voice: str, speed: float, lang_code: str) -> list[bytes]:
+    chunks: list[bytes] = []
+    for result in model.generate(text=text, voice=voice, speed=speed, lang_code=lang_code):
+        audio = np.array(result.audio)
+        chunks.append((audio * 32767).astype(np.int16).tobytes())
+    return chunks
 
 
-@dataclass
-class MlxTTSCapabilities:
-    streaming: bool = True
-
-
-class MlxWhisperSTT(stt.STT):
+class MlxWhisperSTT(stt.STT[Any]):
     """Speech-to-text using Whisper via mlx-audio.
 
     Runs on Apple Silicon with Metal acceleration."""
@@ -48,7 +48,7 @@ class MlxWhisperSTT(stt.STT):
         language: str = "en",
     ):
         super().__init__(
-            capabilities=MlxSTTCapabilities(),
+            capabilities=stt.STTCapabilities(streaming=False, interim_results=False),
         )
         self._model_name = model
         self._language = language
@@ -61,13 +61,13 @@ class MlxWhisperSTT(stt.STT):
         self,
         buffer: utils.AudioBuffer,
         *,
-        language: str | None = None,
+        language: NotGivenOr[str] | None = None,
         conn_options: APIConnectOptions = _DEFAULT_CONN_OPTIONS,
     ) -> stt.SpeechEvent:
         """Transcribe audio buffer using Whisper."""
 
         # Convert AudioBuffer to WAV file for mlx-audio
-        frames = list(buffer)
+        frames = buffer if isinstance(buffer, list) else [buffer]
         if not frames:
             return stt.SpeechEvent(
                 type=stt.SpeechEventType.FINAL_TRANSCRIPT,
@@ -107,10 +107,13 @@ class MlxWhisperSTT(stt.STT):
         # Run transcription in executor to avoid blocking
         loop = asyncio.get_event_loop()
         model_name = self._model_name
-        result = await loop.run_in_executor(
-            None,
-            lambda: generate_transcription(model=model_name, audio=wav_path),
-        )
+        try:
+            result = await loop.run_in_executor(
+                None,
+                lambda: generate_transcription(model=model_name, audio=wav_path),
+            )
+        finally:
+            os.unlink(wav_path)
 
         return stt.SpeechEvent(
             type=stt.SpeechEventType.FINAL_TRANSCRIPT,
@@ -129,7 +132,7 @@ class MlxWhisperSTT(stt.STT):
     def stream(
         self,
         *,
-        language: str | None = None,
+        language: NotGivenOr[str] | None = None,
         conn_options: APIConnectOptions | None = None,
     ) -> stt.RecognizeStream:
         """Whisper doesn't support streaming, use VAD + recognize instead."""
@@ -139,7 +142,7 @@ class MlxWhisperSTT(stt.STT):
         )
 
 
-class MlxKokoroTTS(tts.TTS):
+class MlxKokoroTTS(tts.TTS[Any]):
     """Text-to-speech using Kokoro via mlx-audio.
 
     Runs on Apple Silicon with Metal acceleration."""
@@ -153,21 +156,21 @@ class MlxKokoroTTS(tts.TTS):
         lang_code: str = "a",
     ):
         super().__init__(
-            capabilities=MlxTTSCapabilities(),
-            sample_rate=24000,
+            capabilities=tts.TTSCapabilities(streaming=True),
+            sample_rate=SAMPLE_RATE,
             num_channels=1,
         )
         self._model_name = model
         self._voice = voice
         self._speed = speed
         self._lang_code = lang_code
-        self._model = None
+        self._model: Any = None
 
     @property
     def label(self) -> str:
         return "mlx-kokoro"
 
-    def _ensure_model(self):
+    def _ensure_model(self) -> None:
         if self._model is None:
             self._model = load_model(self._model_name)
 
@@ -212,62 +215,39 @@ class MlxKokoroChunkedStream(tts.ChunkedStream):
         *,
         tts: MlxKokoroTTS,
         text: str,
-        model,
+        model: Any,
         voice: str,
         speed: float,
         lang_code: str,
         conn_options: APIConnectOptions = _DEFAULT_CONN_OPTIONS,
     ):
-        super().__init__(tts=tts, input_text=text, conn_options=conn_options)
+        super().__init__(tts=tts, input_text=text, conn_options=conn_options)  # pyright: ignore[reportUnknownMemberType]
         self._model = model
         self._voice = voice
         self._speed = speed
         self._lang_code = lang_code
         self._request_id = str(uuid.uuid4())
 
-    async def _run(self) -> None:
-        """Generate audio chunks from text."""
+    async def _run(self, output_emitter: tts.AudioEmitter) -> None:
         loop = asyncio.get_event_loop()
-
-        model = self._model
-        input_text = self.input_text
-        voice = self._voice
-        speed = self._speed
-        lang_code = self._lang_code
-
-        def generate():
-            results = []
-            for result in model.generate(
-                text=input_text,
-                voice=voice,
-                speed=speed,
-                lang_code=lang_code,
-            ):
-                audio_np = np.array(result.audio)
-                audio_int16 = (audio_np * 32767).astype(np.int16)
-                results.append(audio_int16.tobytes())
-            return results
-
-        audio_chunks = await loop.run_in_executor(None, generate)
-
-        segment_id = str(uuid.uuid4())
-        for i, chunk_data in enumerate(audio_chunks):
-            is_final = i == len(audio_chunks) - 1
-            frame = rtc.AudioFrame(
-                data=chunk_data,
-                sample_rate=24000,
-                num_channels=1,
-                samples_per_channel=len(chunk_data) // 2,
-            )
-            self._event_ch.send_nowait(
-                tts.SynthesizedAudio(
-                    frame=frame,
-                    request_id=self._request_id,
-                    is_final=is_final,
-                    segment_id=segment_id,
-                    delta_text=self.input_text if is_final else "",
-                )
-            )
+        audio_chunks = await loop.run_in_executor(
+            None,
+            _generate_pcm,
+            self._model,
+            self.input_text,
+            self._voice,
+            self._speed,
+            self._lang_code,
+        )
+        output_emitter.initialize(
+            request_id=self._request_id,
+            sample_rate=SAMPLE_RATE,
+            num_channels=1,
+            mime_type="audio/pcm",
+        )
+        for chunk in audio_chunks:
+            output_emitter.push(chunk)
+        output_emitter.flush()
 
 
 class MlxKokoroSynthesizeStream(tts.SynthesizeStream):
@@ -277,71 +257,48 @@ class MlxKokoroSynthesizeStream(tts.SynthesizeStream):
         self,
         *,
         tts: MlxKokoroTTS,
-        model,
+        model: Any,
         voice: str,
         speed: float,
         lang_code: str,
         conn_options: APIConnectOptions = _DEFAULT_CONN_OPTIONS,
     ):
-        super().__init__(tts=tts, conn_options=conn_options)
+        super().__init__(tts=tts, conn_options=conn_options)  # pyright: ignore[reportUnknownMemberType]
         self._model = model
         self._voice = voice
         self._speed = speed
         self._lang_code = lang_code
 
-    async def _run(self) -> None:
-        """Process incoming text and generate audio."""
-        loop = asyncio.get_event_loop()
-
+    async def _run(self, output_emitter: tts.AudioEmitter) -> None:
+        output_emitter.initialize(
+            request_id=str(uuid.uuid4()),
+            sample_rate=SAMPLE_RATE,
+            num_channels=1,
+            mime_type="audio/pcm",
+            stream=True,
+        )
+        text = ""
         async for input_data in self._input_ch:
             if isinstance(input_data, str):
-                text = input_data
-            elif hasattr(input_data, "text"):
-                text = input_data.text
-            else:
+                text += input_data
                 continue
+            if text:
+                await self._synthesize_segment(output_emitter, text)
+            text = ""
 
-            if not text.strip():
-                continue
-
-            request_id = str(uuid.uuid4())
-            segment_id = str(uuid.uuid4())
-
-            def generate(
-                model=self._model,
-                text_to_speak=text,
-                voice=self._voice,
-                speed=self._speed,
-                lang_code=self._lang_code,
-            ):
-                results = []
-                for result in model.generate(
-                    text=text_to_speak,
-                    voice=voice,
-                    speed=speed,
-                    lang_code=lang_code,
-                ):
-                    audio_np = np.array(result.audio)
-                    audio_int16 = (audio_np * 32767).astype(np.int16)
-                    results.append(audio_int16.tobytes())
-                return results
-
-            audio_chunks = await loop.run_in_executor(None, generate)
-
-            for i, chunk_data in enumerate(audio_chunks):
-                is_final = i == len(audio_chunks) - 1
-                frame = rtc.AudioFrame(
-                    data=chunk_data,
-                    sample_rate=24000,
-                    num_channels=1,
-                    samples_per_channel=len(chunk_data) // 2,
-                )
-                self._event_ch.send_nowait(
-                    tts.SynthesizedAudio(
-                        frame=frame,
-                        request_id=request_id,
-                        is_final=is_final,
-                        segment_id=segment_id,
-                        delta_text=text if is_final else "",
-                    )
-                )
+    async def _synthesize_segment(self, output_emitter: tts.AudioEmitter, text: str) -> None:
+        output_emitter.start_segment(segment_id=str(uuid.uuid4()))
+        if text.strip():
+            loop = asyncio.get_event_loop()
+            audio_chunks = await loop.run_in_executor(
+                None,
+                _generate_pcm,
+                self._model,
+                text,
+                self._voice,
+                self._speed,
+                self._lang_code,
+            )
+            for chunk in audio_chunks:
+                output_emitter.push(chunk)
+        output_emitter.end_segment()

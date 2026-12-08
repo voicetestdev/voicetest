@@ -10,6 +10,7 @@ from collections.abc import Callable
 import os
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import cast
 
 import telnyx
 
@@ -70,7 +71,7 @@ class TelnyxPlatformClient:
     def get_agent(self, client: telnyx.Telnyx, agent_id: str) -> dict[str, Any]:
         """Get an AI assistant configuration by ID."""
         response = client.ai.assistants.retrieve(agent_id)
-        assistant = response if not hasattr(response, "data") else response.data
+        assistant: Any = response if not hasattr(response, "data") else cast(Any, response).data
 
         result: dict[str, Any] = {}
         for field in [
@@ -113,7 +114,7 @@ class TelnyxPlatformClient:
                 create_params[field] = config[field]
 
         response = client.ai.assistants.create(**create_params)
-        assistant = response if not hasattr(response, "data") else response.data
+        assistant: Any = response if not hasattr(response, "data") else cast(Any, response).data
         assistant_id = getattr(assistant, "id", "")
 
         return {
@@ -147,7 +148,7 @@ class TelnyxPlatformClient:
                 update_params[field] = config[field]
 
         response = client.ai.assistants.update(agent_id, **update_params)
-        assistant = response if not hasattr(response, "data") else response.data
+        assistant: Any = response if not hasattr(response, "data") else cast(Any, response).data
         assistant_name = getattr(assistant, "name", "") or agent_id
 
         return {

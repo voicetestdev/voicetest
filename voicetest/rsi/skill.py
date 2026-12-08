@@ -143,7 +143,7 @@ def _scope_order(scope: GuidelineScope) -> tuple[int, str]:
 
 
 def _evidence_line(guideline: GuidelineRecord) -> str:
-    links = []
+    links: list[str] = []
     for row in guideline.live_evidence:
         link = f"finding `{row.finding_id}`"
         if row.fix_attempt_id:

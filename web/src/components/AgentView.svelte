@@ -20,7 +20,7 @@
   import { pushToast, SUCCESS_DISMISS_MS } from "../lib/toast";
   import {
     graphFingerprint,
-    describeAgentModel,
+    agentModelStatus,
     describeSourceFormat,
     sourceTypeName,
     describeStartSpeaker,
@@ -121,13 +121,13 @@
   let refreshing = $state(false);
 
   let modelInfo = $state<AgentModelInfo | null>(null);
-  let modelCaption = $derived(modelInfo ? describeAgentModel(modelInfo) : "");
+  let modelStatus = $derived(modelInfo ? agentModelStatus(modelInfo) : null);
 
   $effect(() => {
     const agentId = $currentAgentId;
     void $agentGraph?.default_model;
     void $settings?.models.agent;
-    void $settings?.run.test_model_precedence;
+    void $settings?.run.global_model_precedence;
     if (!agentId || !$agentGraph) {
       modelInfo = null;
       return;
@@ -988,12 +988,29 @@
             placeholder={modelInfo?.effective ?? "e.g. openai/gpt-4o"}
           />
         {:else}
-          <button class="editable mono model-value" onclick={startEditingModel} title="Click to set this agent's model">
-            {modelInfo?.effective ?? $agentGraph.default_model ?? "…"}
+          <button
+            class="editable mono model-value"
+            class:unused={modelStatus && !modelStatus.agentInUse}
+            class:unset={!$agentGraph.default_model}
+            onclick={startEditingModel}
+            title="Click to set this agent's model"
+          >
+            {$agentGraph.default_model || "not set"}
           </button>
         {/if}
       </dd>
-      <dd class="detail">{modelCaption}</dd>
+      <dd class="detail">
+        {#if modelStatus}
+          <span>{modelStatus.note}</span>
+          {#if modelStatus.other}
+            <span class="mono other-model" class:unused={!modelStatus.other.inUse}>{modelStatus.other.model}</span>
+          {/if}
+          {#if modelStatus.mentionsSettings}
+            <span aria-hidden="true">·</span>
+            <button class="inline-btn" onclick={() => currentView.set("settings")}>Settings</button>
+          {/if}
+        {/if}
+      </dd>
 
       <dt>Speaks first</dt>
       <dd>
@@ -1360,6 +1377,21 @@
   .mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.95em;
+  }
+
+  .model-value.unset {
+    color: var(--text-muted);
+    font-style: italic;
+  }
+
+  .model-value.unused:not(.unset),
+  .other-model.unused {
+    text-decoration: line-through;
+    color: var(--text-muted);
+  }
+
+  .other-model:not(.unused) {
+    color: var(--text-primary);
   }
 
   .model-input {

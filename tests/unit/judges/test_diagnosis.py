@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 
@@ -627,7 +628,7 @@ class TestReviseInputs:
         assert "Attempt 2 (verdict: regressed)" in previous
         assert "regressed: Stays polite: pass 0.9 -> fail 0.4" in previous
         assert "diverged" in previous
-        assert "relative to this base graph" in ReviseFixSignature.__doc__
+        assert "relative to this base graph" in cast(str, ReviseFixSignature.__doc__)
 
 
 class TestGuidelinesInput:
@@ -713,4 +714,6 @@ class TestProposeGuideline:
 
         assert wording == ProposedGuideline(cue="When X", action="Check Y")
         assert llm.call_args.kwargs["anchors"] == "node a"
-        assert "Never describe how the agent should behave" in ProposeGuidelineSignature.__doc__
+        assert "Never describe how the agent should behave" in cast(
+            str, ProposeGuidelineSignature.__doc__
+        )

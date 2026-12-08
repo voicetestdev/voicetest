@@ -501,6 +501,7 @@ class TestMigrateSchema:
             result = conn.execute(text("SELECT COUNT(*) FROM schema_version"))
             count = result.scalar()
             # Each migration recorded exactly once, not duplicated
+            assert count is not None
             assert count >= 1
 
     def test_logs_migration_activity(self, tmp_path, caplog):

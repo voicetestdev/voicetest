@@ -1,5 +1,7 @@
 """Tests for voicetest.services.diagnosis module."""
 
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 
@@ -76,7 +78,7 @@ def service():
     class StubExecution:
         pass
 
-    return DiagnosisService(StubExecution(), SettingsService())
+    return DiagnosisService(cast(Any, StubExecution()), SettingsService())
 
 
 class TestApplyFixToGraph:
@@ -208,7 +210,7 @@ class TestDiagnoseFailure:
         class StubExec:
             pass
 
-        svc = DiagnosisService(StubExec(), SettingsService())
+        svc = DiagnosisService(cast(Any, StubExec()), SettingsService())
 
         # Monkey-patch the judge creation to use mock mode
 
@@ -228,7 +230,7 @@ class TestDiagnoseFailure:
                 confidence=0.5,
             )
 
-        DiagnosisJudge.__init__ = mock_init
+        cast(Any, DiagnosisJudge).__init__ = mock_init
         try:
             result = await svc.diagnose_failure(
                 graph=graph,
@@ -254,7 +256,7 @@ class TestDiagnoseFailure:
 
     @pytest.mark.asyncio
     async def test_passes_dynamic_variables_to_diagnosis_and_fix(self, graph):
-        svc = DiagnosisService(None, SettingsService())
+        svc = DiagnosisService(cast(Any, None), SettingsService())
         context = DynamicVariableContext(values={"policy": "No refunds."})
         diagnosis = Diagnosis(fault_locations=[], root_cause="r")
         fix = FixSuggestion(changes=[], summary="s", confidence=0.5)
@@ -292,7 +294,7 @@ class TestApplyAndRerun:
     @pytest.mark.asyncio
     async def test_lists_only_applied_changes_and_compares_each_metric(self, graph):
         execution = RecordingExecution([_metric("Handles refunds", 0.9), _metric("Polite", 0.85)])
-        service = DiagnosisService(execution, SettingsService())
+        service = DiagnosisService(cast(Any, execution), SettingsService())
         applied = PromptChange(
             anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="billing"),
             original_text="Help with billing.",
@@ -329,7 +331,7 @@ class TestApplyAndRerun:
     @pytest.mark.asyncio
     async def test_text_from_test_case_dynamic_variable_is_skipped(self, graph):
         execution = RecordingExecution([_metric("Handles refunds", 0.2)])
-        service = DiagnosisService(execution, SettingsService())
+        service = DiagnosisService(cast(Any, execution), SettingsService())
         change = PromptChange(
             anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="billing"),
             original_text="Refunds are never allowed.",
@@ -357,7 +359,7 @@ class TestApplyAndRerun:
     @pytest.mark.asyncio
     async def test_regression_on_another_metric_is_not_improvement(self, graph):
         execution = RecordingExecution([_metric("Handles refunds", 0.9), _metric("Polite", 0.65)])
-        service = DiagnosisService(execution, SettingsService())
+        service = DiagnosisService(cast(Any, execution), SettingsService())
 
         attempt = await service.apply_and_rerun(
             graph,

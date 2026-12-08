@@ -102,17 +102,17 @@ Test cases define simulated conversations to run against an agent. Two types are
 }
 ```
 
-| Field               | Applies to | Description                                                                     |
-| ------------------- | ---------- | ------------------------------------------------------------------------------- |
-| `name`              | both       | Display name, also used to select tests via `--test`                            |
-| `user_prompt`       | both       | Persona and goal description for the simulated user                             |
-| `dynamic_variables` | both       | Key-value pairs injected into `{{var}}` placeholders before the conversation    |
-| `tool_mocks`        | both       | Stub tool responses for tools the agent calls during the conversation           |
-| `llm_model`         | both       | Per-test agent model override (only honored when `test_model_precedence` is on) |
-| `metrics`           | LLM        | List of natural-language criteria the judge scores (0–1) against the transcript |
-| `includes`          | rule       | Substrings that **must** appear in the transcript                               |
-| `excludes`          | rule       | Substrings that **must not** appear in the transcript                           |
-| `patterns`          | rule       | Regex patterns that must match somewhere in the transcript                      |
+| Field               | Applies to | Description                                                                                           |
+| ------------------- | ---------- | ----------------------------------------------------------------------------------------------------- |
+| `name`              | both       | Display name, also used to select tests via `--test`                                                  |
+| `user_prompt`       | both       | Persona and goal description for the simulated user                                                   |
+| `dynamic_variables` | both       | Key-value pairs injected into `{{var}}` placeholders before the conversation                          |
+| `tool_mocks`        | both       | Stub tool responses for tools the agent calls during the conversation                                 |
+| `llm_model`         | both       | Per-test simulator model; wins over the global simulator model unless `global_model_precedence` is on |
+| `metrics`           | LLM        | List of natural-language criteria the judge scores (0–1) against the transcript                       |
+| `includes`          | rule       | Substrings that **must** appear in the transcript                                                     |
+| `excludes`          | rule       | Substrings that **must not** appear in the transcript                                                 |
+| `patterns`          | rule       | Regex patterns that must match somewhere in the transcript                                            |
 
 Legacy values `"simulation"` and `"unit"` are accepted and mapped to `"llm"` and `"rule"` respectively, but new test cases should use the canonical names.
 

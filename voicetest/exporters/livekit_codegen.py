@@ -3,6 +3,7 @@
 from voicetest.exporters.base import ExporterInfo
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
+from voicetest.models.agent import Transition
 
 
 class LiveKitExporter:
@@ -131,10 +132,10 @@ def _generate_logic_routing(
     return lines
 
 
-def _equation_to_python(transition) -> str:
+def _equation_to_python(transition: Transition) -> str:
     """Convert equation transition to a Python condition expression."""
     if transition.condition.equations:
-        parts = []
+        parts: list[str] = []
         for eq in transition.condition.equations:
             parts.append(f"variables.get('{eq.left}') {eq.operator} '{eq.right}'")
         return " and ".join(parts)

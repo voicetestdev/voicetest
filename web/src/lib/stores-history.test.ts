@@ -31,6 +31,7 @@ vi.mock("./api", () => ({
 import { api } from "./api";
 import {
   applyHash,
+  cancelPending,
   clearCurrentRun,
   currentRunId,
   currentRunWithResults,
@@ -40,6 +41,7 @@ import {
   initStores,
   openHistory,
   now,
+  retryStatus,
   selectFinding,
   selectResult,
   selectRun,
@@ -215,6 +217,26 @@ describe("browser history", () => {
     expect(window.location.hash).toBe("#/agent/a1/runs/new");
     await goBack();
     expect(get(currentView)).toBe("tests");
+  });
+
+  it("starting a run while another runs drops the previous run's cancel and retry state", async () => {
+    await selectRun("a1", "r4");
+    cancelPending.set({ run: true, tests: new Set(["res-of-r4"]) });
+    retryStatus.set({
+      "res-of-r4": {
+        result_id: "res-of-r4",
+        error_type: "rate_limit",
+        message: "slow down",
+        attempt: 1,
+        max_attempts: 3,
+        retry_after: 1,
+      },
+    });
+
+    await startRun("a1");
+
+    expect(get(cancelPending)).toEqual({ run: false, tests: new Set() });
+    expect(get(retryStatus)).toEqual({});
   });
 
   it("changing run clears the previous run's selected result", async () => {

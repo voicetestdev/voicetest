@@ -205,6 +205,7 @@ class TestUserSimulatorGenerate:
                 ]
             )
 
+        assert response is not None
         assert response.message == "Thanks, bye!"
 
     @pytest.mark.asyncio
@@ -259,6 +260,7 @@ class TestUserSimulatorGenerate:
         with patch("voicetest.simulator.user_sim.call_llm", side_effect=mock_call_llm):
             response = await simulator.generate([Message(role="assistant", content="Hi there!")])
 
+        assert response is not None
         assert response.message == "ok"
 
     @pytest.mark.asyncio
@@ -298,6 +300,7 @@ class TestUserSimulatorGenerate:
         ):
             response = await simulator.generate([Message(role="assistant", content="Hi there!")])
 
+        assert response is not None
         assert response.message == "good"
         # Eviction was called exactly once — for the first (poisoned) call's LM
         assert len(evicted) == 1

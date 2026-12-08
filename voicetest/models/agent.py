@@ -3,6 +3,8 @@
 from enum import StrEnum
 from typing import Any
 from typing import Literal
+from typing import Protocol
+from typing import cast
 
 from pydantic import BaseModel
 from pydantic import Field
@@ -55,7 +57,7 @@ class TransitionCondition(BaseModel):
     logical_operator: Literal["and", "or"] = "and"
 
     def equations_text(self) -> str:
-        clauses = []
+        clauses: list[str] = []
         for eq in self.equations:
             if eq.operator in ("exists", "not_exist"):
                 clauses.append(f"{eq.left} {eq.operator}")
@@ -183,6 +185,17 @@ class MetricsConfig(BaseModel):
     global_metrics: list[GlobalMetric] = Field(default_factory=list)
 
 
+class GlobalAgentNode(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def metadata(self) -> dict[str, Any]: ...
+
+    @property
+    def global_node_setting(self) -> GlobalNodeSetting: ...
+
+
 class AgentGraph(BaseModel):
     """Complete agent workflow graph."""
 
@@ -212,9 +225,12 @@ class AgentGraph(BaseModel):
         return None
 
     @property
-    def global_nodes(self) -> list[AgentNode]:
+    def global_nodes(self) -> list[GlobalAgentNode]:
         """Return all nodes that have a global_node_setting."""
-        return [n for n in self.nodes.values() if n.global_node_setting is not None]
+        return cast(
+            list[GlobalAgentNode],
+            [n for n in self.nodes.values() if n.global_node_setting is not None],
+        )
 
     def get_entry_node(self) -> AgentNode:
         """Return the entry node of the graph."""
@@ -226,7 +242,7 @@ class AgentGraph(BaseModel):
 
     def format_graph(self) -> str:
         """Format the agent graph as a human-readable string for LLM input."""
-        lines = []
+        lines: list[str] = []
 
         general_prompt = self.source_metadata.get("general_prompt")
         if general_prompt:

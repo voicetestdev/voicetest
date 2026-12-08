@@ -4,6 +4,8 @@ import asyncio
 import json
 import threading
 import time
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 
@@ -284,7 +286,7 @@ class TestTranscriptUpdate:
             Message(role="user", content="Hi there"),
         ]
 
-        message = {
+        message: dict[str, Any] = {
             "type": "transcript_update",
             "result_id": "result-123",
             "transcript": [m.model_dump() for m in transcript],
@@ -597,15 +599,18 @@ class TestDiagnosisEndpoints:
             test_id="Billing test",
             test_name="Billing test",
             status="fail",
-            transcript=[
-                {"role": "assistant", "content": "Hello!", "metadata": {"node_id": "greeting"}},
-                {"role": "user", "content": "I want a refund"},
-                {
-                    "role": "assistant",
-                    "content": "Cannot help.",
-                    "metadata": {"node_id": "greeting"},
-                },
-            ],
+            transcript=cast(
+                Any,
+                [
+                    {"role": "assistant", "content": "Hello!", "metadata": {"node_id": "greeting"}},
+                    {"role": "user", "content": "I want a refund"},
+                    {
+                        "role": "assistant",
+                        "content": "Cannot help.",
+                        "metadata": {"node_id": "greeting"},
+                    },
+                ],
+            ),
             metric_results=[
                 MetricResult(
                     metric="Agent resolves billing issue",

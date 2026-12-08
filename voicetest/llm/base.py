@@ -1,15 +1,18 @@
 """Centralized LLM call handling."""
 
+from collections.abc import AsyncIterator
 from collections.abc import Awaitable
 from collections.abc import Callable
 import json
+from typing import Any
+from typing import cast
 
 import dspy
 from dspy.adapters.baml_adapter import BAMLAdapter
 from dspy.streaming import StreamListener
 from dspy.streaming import streamify
 from dspy.utils.exceptions import AdapterParseError
-import litellm
+from litellm.exceptions import Timeout as LiteLLMTimeout
 import openai
 
 from voicetest.llm.claudecode import ClaudeCodeLM
@@ -24,7 +27,7 @@ from voicetest.util.retry import with_retry
 # fail fast), so we cap them tightly to bound worst-case wallclock. Other
 # retryable errors keep the default budget.
 _MAX_ATTEMPTS_BY_EXCEPTION: dict[type, int] = {
-    litellm.Timeout: 2,
+    LiteLLMTimeout: 2,
     openai.APITimeoutError: 2,
 }
 
@@ -39,13 +42,13 @@ def _create_lm(model: str, cache_salt: str | None = None, no_cache: bool = False
     cache key without appearing in the prompt, used by split-mode response
     calls to bust the cache when outbound edges change."""
     if model.startswith("claudecode/"):
-        extra_cc: dict = {}
+        extra_cc: dict[str, Any] = {}
         if cache_salt:
             extra_cc["metadata"] = {"_cache_salt": cache_salt}
         if no_cache:
             extra_cc["cache"] = False
         return ClaudeCodeLM(model, **extra_cc)
-    extra: dict = {}
+    extra: dict[str, Any] = {}
     if cache_salt:
         extra["metadata"] = {"_cache_salt": cache_salt}
     if no_cache:
@@ -53,7 +56,7 @@ def _create_lm(model: str, cache_salt: str | None = None, no_cache: bool = False
     return dspy.LM(model, engine="litellm", **extra)
 
 
-async def _invoke_callback(callback: Callable, *args) -> None:
+async def _invoke_callback(callback: Callable[..., Any], *args: Any) -> None:
     """Invoke callback, handling both sync and async."""
     result = callback(*args)
     if result is not None and hasattr(result, "__await__"):
@@ -62,15 +65,15 @@ async def _invoke_callback(callback: Callable, *args) -> None:
 
 async def call_llm(
     model: str,
-    signature_class: type,
+    signature_class: type[dspy.Signature],
     on_token: OnTokenCallback | None = None,
     stream_field: str | None = None,
     on_error: OnErrorCallback | None = None,
     *,
     cache_salt: str | None = None,
     no_cache: bool = False,
-    predictor_class: type,
-    **kwargs,
+    predictor_class: Callable[[type[dspy.Signature]], dspy.Module],
+    **kwargs: Any,
 ) -> dspy.Prediction:
     """Call an LLM and return its Prediction.
 
@@ -106,7 +109,9 @@ async def call_llm(
     return result
 
 
-def _unwrap_json_wrapped_fields(result: dspy.Prediction, signature_class: type) -> None:
+def _unwrap_json_wrapped_fields(
+    result: dspy.Prediction, signature_class: type[dspy.Signature]
+) -> None:
     output_names = set(signature_class.output_fields)
     for name in output_names:
         value = getattr(result, name, None)
@@ -119,23 +124,24 @@ def _unwrap_json_wrapped_fields(result: dspy.Prediction, signature_class: type) 
             parsed = json.loads(stripped)
         except ValueError:
             continue
+        fields = cast(dict[str, Any], parsed)
         if (
             isinstance(parsed, dict)
-            and isinstance(parsed.get(name), str)
-            and set(parsed) <= output_names
+            and isinstance(fields.get(name), str)
+            and set(fields) <= output_names
         ):
-            setattr(result, name, parsed[name])
+            setattr(result, name, fields[name])
 
 
 async def _call_llm_sync(
     model: str,
-    signature_class: type,
+    signature_class: type[dspy.Signature],
     on_error: OnErrorCallback | None = None,
     *,
     cache_salt: str | None = None,
     no_cache: bool = False,
-    predictor_class: type,
-    **kwargs,
+    predictor_class: Callable[[type[dspy.Signature]], dspy.Module],
+    **kwargs: Any,
 ) -> dspy.Prediction:
     """Non-streaming LLM call with structured output adapter."""
     lm = _create_lm(model, cache_salt=cache_salt, no_cache=no_cache)
@@ -152,10 +158,13 @@ async def _call_llm_sync(
                 raise
 
     try:
-        result = await with_retry(
-            run_predictor,
-            on_error=on_error,
-            max_attempts_by_exception=_MAX_ATTEMPTS_BY_EXCEPTION,
+        result = cast(
+            dspy.Prediction,
+            await with_retry(
+                run_predictor,
+                on_error=on_error,
+                max_attempts_by_exception=_MAX_ATTEMPTS_BY_EXCEPTION,
+            ),
         )
     finally:
         record_lm_call(lm, mark)
@@ -165,15 +174,15 @@ async def _call_llm_sync(
 
 async def _call_llm_streaming(
     model: str,
-    signature_class: type,
+    signature_class: type[dspy.Signature],
     on_token: OnTokenCallback,
     stream_field: str,
     on_error: OnErrorCallback | None = None,
     *,
     cache_salt: str | None = None,
     no_cache: bool = False,
-    predictor_class: type,
-    **kwargs,
+    predictor_class: Callable[[type[dspy.Signature]], dspy.Module],
+    **kwargs: Any,
 ) -> dspy.Prediction:
     """Streaming LLM call with token callbacks."""
 
@@ -183,10 +192,13 @@ async def _call_llm_streaming(
         predictor = predictor_class(signature_class)
         stream_listeners = [StreamListener(signature_field_name=stream_field)]
 
-        streaming_predictor = streamify(
-            predictor,
-            stream_listeners=stream_listeners,
-            is_async_program=True,
+        streaming_predictor = cast(
+            Callable[..., AsyncIterator[Any]],
+            streamify(
+                predictor,
+                stream_listeners=stream_listeners,
+                is_async_program=True,
+            ),
         )
 
         result = None
@@ -211,10 +223,13 @@ async def _call_llm_streaming(
         return result
 
     try:
-        return await with_retry(
-            stream,
-            on_error=on_error,
-            max_attempts_by_exception={**_MAX_ATTEMPTS_BY_EXCEPTION, AdapterParseError: 1},
+        return cast(
+            dspy.Prediction,
+            await with_retry(
+                stream,
+                on_error=on_error,
+                max_attempts_by_exception={**_MAX_ATTEMPTS_BY_EXCEPTION, AdapterParseError: 1},
+            ),
         )
     except AdapterParseError:
         result = await _call_llm_sync(

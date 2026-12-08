@@ -25,6 +25,7 @@ def minimal_xlsform(tmp_path: Path) -> Path:
     """Create a minimal XLSForm for testing."""
     wb = Workbook()
     survey = wb.active
+    assert survey is not None
     survey.title = "survey"
     survey.append(["type", "name", "label"])
     survey.append(["text", "q1", "What is your name?"])
@@ -65,7 +66,9 @@ class TestXLSFormImporterDetection:
 
     def test_cannot_import_excel_without_survey_sheet(self, importer, tmp_path):
         wb = Workbook()
-        wb.active.title = "data"
+        sheet = wb.active
+        assert sheet is not None
+        sheet.title = "data"
         path = tmp_path / "no_survey.xlsx"
         wb.save(path)
         assert not importer.can_import(path)
@@ -73,6 +76,7 @@ class TestXLSFormImporterDetection:
     def test_cannot_import_excel_without_required_columns(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["question", "answer"])
         path = tmp_path / "wrong_columns.xlsx"
@@ -156,6 +160,7 @@ class TestXLSFormImporterChoices:
     def test_select_one_lists_all_options(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["type", "name", "label"])
         survey.append(["select_one colors", "fav_color", "What is your favorite color?"])
@@ -179,6 +184,7 @@ class TestXLSFormImporterChoices:
     def test_select_multiple_allows_multiple(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["type", "name", "label"])
         survey.append(["select_multiple symptoms", "symptoms", "What symptoms do you have?"])
@@ -203,6 +209,7 @@ class TestXLSFormImporterRelevance:
     def test_relevance_creates_conditional_transition(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["type", "name", "label", "relevant"])
         survey.append(["select_one yn", "has_pet", "Do you have a pet?", ""])
@@ -225,6 +232,7 @@ class TestXLSFormImporterRelevance:
     def test_numeric_relevance_parsed(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["type", "name", "label", "relevant"])
         survey.append(["integer", "age", "How old are you?", ""])
@@ -246,6 +254,7 @@ class TestXLSFormImporterGroups:
     def test_groups_tracked_in_metadata(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["type", "name", "label"])
         survey.append(["begin_group", "personal_info", "Personal Information"])
@@ -268,6 +277,7 @@ class TestXLSFormImporterEdgeCases:
     def test_empty_survey_creates_minimal_graph(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["type", "name", "label"])
 
@@ -281,6 +291,7 @@ class TestXLSFormImporterEdgeCases:
     def test_note_type_creates_informational_node(self, importer, tmp_path):
         wb = Workbook()
         survey = wb.active
+        assert survey is not None
         survey.title = "survey"
         survey.append(["type", "name", "label"])
         survey.append(["note", "welcome", "Welcome to this survey!"])

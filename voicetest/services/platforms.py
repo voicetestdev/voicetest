@@ -21,7 +21,7 @@ class PlatformService:
         self._agents = agent_service
         self._settings = settings_service
 
-    def list_platforms(self) -> list[dict]:
+    def list_platforms(self) -> list[dict[str, Any]]:
         """List all platforms with configuration status."""
         settings = self._settings.get_settings()
         return [
@@ -34,7 +34,7 @@ class PlatformService:
             for name in self._registry.list_platforms()
         ]
 
-    def get_status(self, platform: str) -> dict:
+    def get_status(self, platform: str) -> dict[str, Any]:
         """Check if a platform API key is configured."""
         self._validate_platform(platform)
         return {
@@ -42,7 +42,9 @@ class PlatformService:
             "platform": platform,
         }
 
-    def configure(self, platform: str, api_key: str, api_secret: str | None = None) -> dict:
+    def configure(
+        self, platform: str, api_key: str, api_secret: str | None = None
+    ) -> dict[str, Any]:
         """Configure platform credentials."""
         self._validate_platform(platform)
 
@@ -67,7 +69,7 @@ class PlatformService:
 
         return {"configured": True, "platform": platform}
 
-    def list_remote_agents(self, platform: str) -> list[dict]:
+    def list_remote_agents(self, platform: str) -> list[dict[str, Any]]:
         """List agents from a remote platform."""
         platform_client, client = self._get_configured_client(platform)
         return platform_client.list_agents(client)
@@ -81,7 +83,9 @@ class PlatformService:
             raise ValueError(f"No importer for platform: {platform}")
         return importer.import_agent(config)
 
-    def export_to_platform(self, platform: str, graph: AgentGraph, name: str | None = None) -> dict:
+    def export_to_platform(
+        self, platform: str, graph: AgentGraph, name: str | None = None
+    ) -> dict[str, Any]:
         """Export an agent graph to a remote platform."""
         platform_client, client = self._get_configured_client(platform)
         exporter = self._registry.get_exporter(platform)
@@ -92,7 +96,7 @@ class PlatformService:
         result = platform_client.create_agent(client, config, name)
         return {"id": result["id"], "name": result["name"], "platform": platform}
 
-    def get_sync_status(self, agent_id: str) -> dict:
+    def get_sync_status(self, agent_id: str) -> dict[str, Any]:
         """Check if an agent can be synced to its source platform."""
         try:
             _agent, graph = self._agents.load_graph(agent_id)
@@ -142,7 +146,7 @@ class PlatformService:
 
         return {"can_sync": True, "platform": source_type, "remote_id": remote_id}
 
-    def sync_to_platform(self, agent_id: str, graph: AgentGraph) -> dict:
+    def sync_to_platform(self, agent_id: str, graph: AgentGraph) -> dict[str, Any]:
         """Sync an agent to its source platform."""
         source_metadata = graph.source_metadata or {}
         source_type = graph.source_type

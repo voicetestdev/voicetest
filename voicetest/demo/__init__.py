@@ -30,7 +30,7 @@ def get_showcase_agents() -> list[tuple[str, dict[str, Any]]]:
         ("Skyline Travel", "travel-agent.json"),
         ("TechCorp IT Support", "helpdesk-agent.json"),
     ]
-    result = []
+    result: list[tuple[str, dict[str, Any]]] = []
     for name, filename in agents:
         config = json.loads(demo_files.joinpath(filename).read_text())
         result.append((name, config))

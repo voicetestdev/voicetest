@@ -290,6 +290,7 @@ class TestRenderGraph:
         assert "{%" not in dumped
         assert rendered.source_metadata["general_prompt"] == "blue snippet"
         assert rendered.nodes["a"].variables_to_extract[0].choices == ["blue snippet"]
+        assert rendered.nodes["g"].global_node_setting is not None
         assert rendered.nodes["g"].global_node_setting.go_back_conditions[0].condition.value == (
             "blue snippet"
         )

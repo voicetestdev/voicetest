@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Final
 from typing import Literal
 
 from pydantic import BaseModel
@@ -17,10 +18,10 @@ if TYPE_CHECKING:
 
 EventKind = Literal["speech", "keypad_input", "tool_call", "tool_result", "transition"]
 
-JUDGE_INPUT_TRANSCRIPT = "transcript"
-JUDGE_INPUT_EVENTS = "events"
+JUDGE_INPUT_TRANSCRIPT: Final = "transcript"
+JUDGE_INPUT_EVENTS: Final = "events"
 
-JudgeInput = Literal[JUDGE_INPUT_TRANSCRIPT, JUDGE_INPUT_EVENTS]
+JudgeInput = Literal["transcript", "events"]
 
 ROUTE_TOOL_PREFIX = "route_to_"
 EXTRACT_TOOL_NAME = "extract_variables"

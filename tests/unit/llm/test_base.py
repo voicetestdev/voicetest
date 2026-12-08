@@ -5,6 +5,8 @@ and no-cache integration with RunOptions.
 """
 
 import asyncio
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 from unittest.mock import patch
@@ -97,7 +99,7 @@ class TwoFieldSignature(dspy.Signature):
 
 def _chat_lm(*outputs: dict) -> DummyLM:
     lm = DummyLM(list(outputs), adapter=ChatAdapter())
-    lm.preferred_adapter = ChatAdapter()
+    cast(Any, lm).preferred_adapter = ChatAdapter()
     return lm
 
 

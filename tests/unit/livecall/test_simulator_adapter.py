@@ -1,5 +1,8 @@
 """Tests for the UserSimulator -> LiveKit LLM adapter."""
 
+from typing import Any
+from typing import cast
+
 from livekit.agents import llm as lk_llm
 import pytest
 
@@ -18,7 +21,7 @@ def _ctx(*messages):
 class FakeSimulator:
     def __init__(self, message):
         self._message = message
-        self.received = None
+        self.received: Any = None
 
     async def generate(self, transcript, on_token=None, on_error=None):
         self.received = transcript
@@ -50,7 +53,7 @@ class TestSimulatorLLM:
     @pytest.mark.asyncio
     async def test_generates_from_flipped_transcript_and_emits_chunk(self):
         simulator = FakeSimulator("I need to book a flight")
-        sim_llm = SimulatorLLM(simulator)
+        sim_llm = SimulatorLLM(cast(Any, simulator))
         emitted = []
         sim_llm.set_on_response(emitted.append)
         ctx = _ctx(("user", "How can I help?"))
@@ -67,7 +70,7 @@ class TestSimulatorLLM:
 
     @pytest.mark.asyncio
     async def test_exhausted_simulator_emits_no_chunk(self):
-        sim_llm = SimulatorLLM(FakeSimulator(None))
+        sim_llm = SimulatorLLM(cast(Any, FakeSimulator(None)))
         emitted = []
         sim_llm.set_on_response(emitted.append)
         ctx = _ctx(("user", "How can I help?"))

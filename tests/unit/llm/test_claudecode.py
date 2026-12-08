@@ -2,6 +2,8 @@
 
 import json
 import subprocess
+from typing import Any
+from typing import cast
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
@@ -432,7 +434,7 @@ class TestClaudeCodeLMCaching:
         """Use a fresh temporary DSPy cache so tests don't pollute each other."""
 
         original_cache = dspy.cache
-        dspy.cache = dspy.clients.cache.Cache(
+        dspy.cache = cast(Any, dspy).clients.cache.Cache(
             enable_disk_cache=True,
             enable_memory_cache=True,
             disk_cache_dir=str(tmp_path / "dspy_cache"),

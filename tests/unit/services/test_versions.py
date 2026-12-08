@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import shutil
 import threading
 
 import pytest
@@ -103,6 +104,22 @@ def _cf_nodes(path: Path) -> dict:
     data = json.loads(path.read_text())
     flow = data.get("conversationFlow", data)
     return {node["id"]: node for node in flow["nodes"]}
+
+
+_FIXTURES = Path(__file__).parents[2] / "fixtures"
+_WRITABLE_FIXTURES = [
+    *sorted((_FIXTURES / "retell").glob("sample_config*.json")),
+    *sorted((_FIXTURES / "retell").glob("sample_llm_*.json")),
+    *sorted((_FIXTURES / "telnyx").glob("*.json")),
+]
+
+
+def _leaf_paths(data, prefix: str = "") -> set[str]:
+    if isinstance(data, dict) and data:
+        return {p for key, value in data.items() for p in _leaf_paths(value, f"{prefix}.{key}")}
+    if isinstance(data, list) and data:
+        return {p for value in data for p in _leaf_paths(value, f"{prefix}[]")}
+    return {prefix}
 
 
 def _origins(versions, agent_id) -> list[str]:
@@ -524,6 +541,19 @@ class TestLinkedFiles:
         assert path.read_bytes() == before
         assert _origins(versions, agent_id) == ["import"]
 
+    def test_voicetest_graph_file_with_retell_source_type_is_read_only(self, agents, tmp_path):
+        path = tmp_path / "graph.json"
+        shutil.copy(_FIXTURES / "graphs" / "graph_with_logic_split.json", path)
+        agent_id = agents.create_agent(name="Graph", path=str(path))["id"]
+        before = path.read_bytes()
+
+        with pytest.raises(ReadOnlyAgentError, match="read-only"):
+            agents.update_prompt(
+                agent_id, "Changed.", anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting")
+            )
+
+        assert path.read_bytes() == before
+
     def test_file_changed_during_save_is_refused(self, agents, versions, tmp_path, monkeypatch):
         path = _write_linked(tmp_path, _RETELL_CF)
         agent_id = agents.create_agent(name="Linked", path=str(path))["id"]
@@ -562,3 +592,48 @@ class TestLinkedFiles:
 
         assert path.read_bytes() == before
         assert _origins(versions, agent_id) == ["import"]
+
+
+class TestLinkedWriteBackPreservesFile:
+    @pytest.fixture(params=_WRITABLE_FIXTURES, ids=lambda p: f"{p.parent.name}/{p.name}")
+    def linked(self, request, agents, versions, tmp_path):
+        path = tmp_path / request.param.name
+        shutil.copy(request.param, path)
+        agent_id = agents.create_agent(name="Linked", path=str(path))["id"]
+        _agent, graph, _version = versions.load(agent_id)
+        node_id = next(n for n, node in graph.nodes.items() if node.state_prompt)
+        return path, agent_id, node_id, graph.nodes[node_id].state_prompt
+
+    def test_prompt_edit_keeps_every_field(self, agents, versions, linked):
+        path, agent_id, node_id, _prompt = linked
+        original = json.loads(path.read_text())
+        anchor = Anchor(kind=AnchorKind.NODE_PROMPT, node_id=node_id)
+
+        agents.update_prompt(agent_id, "Edited prompt.", anchor=anchor)
+
+        edited = json.loads(path.read_text())
+        assert _leaf_paths(original) <= _leaf_paths(edited)
+        assert set(original) <= set(edited)
+        assert versions.load(agent_id)[1].nodes[node_id].state_prompt == "Edited prompt."
+
+    def test_undoing_an_edit_restores_the_file(self, agents, linked):
+        path, agent_id, node_id, prompt = linked
+        original = json.loads(path.read_text())
+        anchor = Anchor(kind=AnchorKind.NODE_PROMPT, node_id=node_id)
+
+        agents.update_prompt(agent_id, "Edited prompt.", anchor=anchor)
+        agents.update_prompt(agent_id, prompt, anchor=anchor)
+
+        assert json.loads(path.read_text()) == original
+
+    def test_model_edit_is_written(self, agents, versions, linked):
+        path, agent_id, _node_id, _prompt = linked
+        original = json.loads(path.read_text())
+
+        agents.update_agent(agent_id, default_model="openai/gpt-4.1")
+
+        assert versions.load(agent_id)[1].default_model == "openai/gpt-4.1"
+        assert _leaf_paths(original) - _leaf_paths(json.loads(path.read_text())) <= {
+            ".model_choice.model",
+            ".conversationFlow.model_choice.model",
+        }

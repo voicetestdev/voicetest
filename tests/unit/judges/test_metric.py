@@ -1,5 +1,7 @@
 """Tests for voicetest.judges.metric module."""
 
+from typing import Any
+from typing import cast
 from typing import get_args
 
 from dspy.adapters.baml_adapter import BAMLAdapter
@@ -226,7 +228,11 @@ class TestBuildJudgeCall:
     def test_mixed_input_is_rejected(self):
         with pytest.raises(TypeError):
             build_judge_call(
-                [Message(role="user", content="Hi"), JudgeEvent(kind="speech", content="Hi")], "c"
+                cast(
+                    Any,
+                    [Message(role="user", content="Hi"), JudgeEvent(kind="speech", content="Hi")],
+                ),
+                "c",
             )
 
     def test_events_signature_keeps_output_fields(self):

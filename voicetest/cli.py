@@ -1,6 +1,7 @@
 """Command-line interface for voicetest."""
 
 import asyncio
+from collections.abc import Mapping
 import contextlib
 import dataclasses
 import difflib
@@ -12,6 +13,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from typing import Any
+from typing import cast
 from uuid import uuid4
 
 import click
@@ -37,6 +40,7 @@ from voicetest.importers.transcripts.retell import parse_retell_file
 from voicetest.models.agent import AgentGraph
 from voicetest.models.anchor import Anchor
 from voicetest.models.anchor import AnchorKind
+from voicetest.models.diagnosis import AttemptVerdict
 from voicetest.models.diagnosis import DiagnosisResult
 from voicetest.models.diagnosis import FaultLocation
 from voicetest.models.diagnosis import PromptChange
@@ -49,7 +53,9 @@ from voicetest.models.fix_loop import LoopVerdict
 from voicetest.models.guideline import GuidelineDecision
 from voicetest.models.guideline import GuidelineStatus
 from voicetest.models.results import Message
+from voicetest.models.results import ModelRole
 from voicetest.models.results import TestResult
+from voicetest.models.results import TestRun
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
 from voicetest.rsi.anchors import complete_anchor
@@ -67,6 +73,7 @@ from voicetest.rsi.metrics import external_metrics_by_call
 from voicetest.runner import TestRunContext
 from voicetest.services import AppServices
 from voicetest.services import build_app_services
+from voicetest.services.fix_loops import FixLoopJob
 from voicetest.services.fix_loops import loop_params
 from voicetest.services.replay import Replayer
 from voicetest.services.replay import ReplayParams
@@ -76,6 +83,8 @@ from voicetest.services.versions import ACTOR
 from voicetest.services.versions import CREATED_BY_CLI
 from voicetest.services.versions import AgentVersionService
 from voicetest.settings import Settings
+from voicetest.settings import choose_model
+from voicetest.storage.records import AgentRow
 from voicetest.tui import VoicetestApp
 from voicetest.tui import VoicetestShell
 from voicetest.util.cache import setup_cache_from_settings
@@ -141,7 +150,7 @@ def _start_server(host: str, port: int, reload: bool = False) -> None:
 @click.version_option(version="0.1.0", prog_name="voicetest")
 @click.option("--json", "json_mode", is_flag=True, help="Output as JSON (for programmatic use)")
 @click.pass_context
-def main(ctx, json_mode):
+def main(ctx: click.Context, json_mode: bool):
     """voicetest - Voice agent test harness.
 
     Test voice agents from multiple platforms using a unified
@@ -191,7 +200,7 @@ def main(ctx, json_mode):
 )
 @click.pass_context
 def run(
-    ctx,
+    ctx: click.Context,
     agent: Path,
     tests: Path,
     source: str | None,
@@ -241,9 +250,6 @@ def _run_tui(
     settings = svc.settings.get_settings()
     setup_cache_from_settings(settings.cache)
     options = RunOptions(
-        agent_model=settings.models.agent,
-        simulator_model=settings.models.simulator,
-        judge_model=settings.models.judge,
         max_turns=settings.run.max_turns,
         verbose=verbose or settings.run.verbose,
     )
@@ -278,7 +284,10 @@ async def _run_cli(
     settings = svc.settings.get_settings()
     setup_cache_from_settings(settings.cache)
     options = resolve_run_options(None, svc.settings)
-    updates = {"verbose": verbose or options.verbose, "no_cache": no_cache or options.no_cache}
+    updates: dict[str, Any] = {
+        "verbose": verbose or options.verbose,
+        "no_cache": no_cache or options.no_cache,
+    }
     if max_turns is not None:
         updates["max_turns"] = max_turns
     metrics_config = None
@@ -298,9 +307,9 @@ async def _run_cli(
     # Load
     _echo("[bold]Importing agent definition...[/bold]")
     await run_ctx.load()
-    _echo(f"  Source: {run_ctx.graph.source_type}")
-    _echo(f"  Nodes: {len(run_ctx.graph.nodes)}")
-    _echo(f"  Entry: {run_ctx.graph.entry_node_id}")
+    _echo(f"  Source: {cast(AgentGraph, run_ctx.graph).source_type}")
+    _echo(f"  Nodes: {len(cast(AgentGraph, run_ctx.graph).nodes)}")
+    _echo(f"  Entry: {cast(AgentGraph, run_ctx.graph).entry_node_id}")
     _echo("")
 
     # Filter tests if specific ones requested
@@ -326,7 +335,7 @@ async def _run_cli(
     if save_run and agent_id:
         run_svc = svc.runs
         test_ids = {t["name"]: t["id"] for t in svc.test_cases.list_tests(agent_id)}
-        version = svc.versions.find_version(agent_id, run_ctx.graph)
+        version = svc.versions.find_version(agent_id, cast(AgentGraph, run_ctx.graph))
         db_run = run_svc.create_run(
             agent_id, purpose=PURPOSE_TEST, agent_version_id=version["id"] if version else None
         )
@@ -351,7 +360,7 @@ async def _run_cli(
         raise SystemExit(1)
 
 
-def _display_results(run_result) -> None:
+def _display_results(run_result: TestRun) -> None:
     """Display test results using rich."""
     for line in format_run(run_result):
         console.print(line)
@@ -383,18 +392,18 @@ def _get_export_format_ids() -> list[str]:
     return [f["id"] for f in _services().discovery.list_export_formats()]
 
 
-class LazyExportChoice(click.Choice):
+class LazyExportChoice(click.Choice[str]):
     """Choice type that reads export formats from registry at validation time."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__([])
 
     @property
-    def choices(self):
+    def choices(self) -> list[str]:
         return _get_export_format_ids()
 
     @choices.setter
-    def choices(self, value):
+    def choices(self, value: object) -> None:  # pyright: ignore[reportIncompatibleVariableOverride]
         pass
 
 
@@ -415,7 +424,7 @@ class LazyExportChoice(click.Choice):
 )
 @click.option("--output", "-o", default=None, type=click.Path(path_type=Path), help="Output file")
 @click.pass_context
-def export(ctx, agent: Path, format: str, output: Path | None):
+def export(ctx: click.Context, agent: Path, format: str, output: Path | None):
     """Export agent to different formats."""
     json_mode = ctx.obj.get("json", False)
     asyncio.run(_export(agent, format, output, json_mode=json_mode))
@@ -464,7 +473,7 @@ async def _export(
 
 @main.command()
 @click.pass_context
-def importers(ctx):
+def importers(ctx: click.Context):
     """List available importers."""
     svc = _services().discovery
     importer_list = svc.list_importers()
@@ -490,7 +499,7 @@ def importers(ctx):
 
 @main.command()
 @click.pass_context
-def exporters(ctx):
+def exporters(ctx: click.Context):
     """List available export formats."""
     svc = _services().discovery
     format_list = svc.list_export_formats()
@@ -581,7 +590,7 @@ def demo(serve: bool, host: str, port: int):
     help="Override the agent, simulator, and judge model (e.g. a local ollama model)",
 )
 @click.pass_context
-def smoke_test(ctx, max_turns: int, model: str | None):
+def smoke_test(ctx: click.Context, max_turns: int, model: str | None):
     """Run a quick smoke test using bundled demo data.
 
     Runs 1 test with limited turns to verify voicetest works.
@@ -613,9 +622,9 @@ async def _smoke_test(max_turns: int, *, model: str | None = None, json_mode: bo
     graph = await agent_svc.import_agent(demo_agent)
     test_case = TestCase.model_validate(first_test)
     options = RunOptions(
-        agent_model=model or settings.models.agent,
-        simulator_model=model or settings.models.simulator,
-        judge_model=model or settings.models.judge,
+        agent_model=model,
+        simulator_model=model,
+        judge_model=model,
         max_turns=max_turns,
     )
 
@@ -633,6 +642,8 @@ async def _smoke_test(max_turns: int, *, model: str | None = None, json_mode: bo
         status_color = "green" if result.status == "pass" else "red"
         console.print(f"[{status_color}]Status: {result.status.upper()}[/{status_color}]")
         console.print(f"Turns: {len(result.transcript)}")
+        if result.error_message:
+            console.print(f"Error: {escape(result.error_message)}")
 
     if result.status == "error":
         raise SystemExit(1)
@@ -652,7 +663,7 @@ async def _smoke_test(max_turns: int, *, model: str | None = None, json_mode: bo
 @click.option("--timeout", type=int, default=300, help="Max seconds to wait for the call to finish")
 @click.pass_context
 def call(
-    ctx,
+    ctx: click.Context,
     agent_id: str,
     tests: Path,
     test_name: str,
@@ -900,7 +911,9 @@ _TRANSCRIPT_FORMATS = {"retell"}
     help="JSON file of externally judged metric results keyed by call ID",
 )
 @click.pass_context
-def import_call(ctx, agent_id: str, transcript: Path, format_: str, metrics_path: Path | None):
+def import_call(
+    ctx: click.Context, agent_id: str, transcript: Path, format_: str, metrics_path: Path | None
+):
     """Import call transcripts from a platform export and persist as a Run.
 
     Each conversation in the transcript file becomes a Result inside the
@@ -952,7 +965,7 @@ def import_call(ctx, agent_id: str, transcript: Path, format_: str, metrics_path
 
 @main.command("migrate-node-types")
 @click.pass_context
-def migrate_node_types(ctx):
+def migrate_node_types(ctx: click.Context):
     """Backfill `node_type` on stored graphs that predate the required field.
 
     Walks every agent with a stored `graph_json`, applies structural inference
@@ -977,7 +990,7 @@ def migrate_node_types(ctx):
 @main.command("replay")
 @click.argument("source_run_id")
 @click.pass_context
-def replay(ctx, source_run_id: str):
+def replay(ctx: click.Context, source_run_id: str):
     """Replay a source Run against the agent's current graph.
 
     Drives a fresh conversation per source Result using the source's recorded
@@ -994,14 +1007,8 @@ def replay(ctx, source_run_id: str):
         _echo(f"[red]Source run not found: {source_run_id}[/red]")
         raise SystemExit(1)
 
-    options = RunOptions(
-        agent_model=settings.models.agent,
-        simulator_model=settings.models.simulator,
-        judge_model=settings.models.judge,
-    )
-
     try:
-        new_run = asyncio.run(run_svc.replay_run(source_run_id, options))
+        new_run = asyncio.run(run_svc.replay_run(source_run_id, RunOptions()))
     except FileNotFoundError as e:
         _echo(f"[red]Failed to load agent graph: {e}[/red]")
         raise SystemExit(1) from None
@@ -1030,7 +1037,7 @@ def agent():
 
 @agent.command("list")
 @click.pass_context
-def agent_list(ctx):
+def agent_list(ctx: click.Context):
     """List all agents."""
     svc = _services().agents
     agents = svc.list_agents()
@@ -1059,7 +1066,7 @@ def agent_list(ctx):
 @agent.command("get")
 @click.argument("agent_id")
 @click.pass_context
-def agent_get(ctx, agent_id):
+def agent_get(ctx: click.Context, agent_id: str):
     """Get agent details by ID."""
     svc = _services().agents
     result = svc.get_agent(agent_id)
@@ -1087,7 +1094,7 @@ def agent_get(ctx, agent_id):
 )
 @click.option("--name", default=None, help="Agent name")
 @click.pass_context
-def agent_create(ctx, agent_path, name):
+def agent_create(ctx: click.Context, agent_path: Path, name: str | None):
     """Create an agent from a definition file."""
     svc = _services().agents
 
@@ -1117,7 +1124,7 @@ def agent_create(ctx, agent_path, name):
 @click.option("--name", default=None, help="Agent name")
 @click.option("--model", default=None, help="Default model")
 @click.pass_context
-def agent_update(ctx, agent_id, name, model):
+def agent_update(ctx: click.Context, agent_id: str, name: str | None, model: str | None):
     """Update an agent's properties."""
     svc = _services().agents
     try:
@@ -1137,7 +1144,7 @@ def agent_update(ctx, agent_id, name, model):
 @click.argument("agent_id")
 @click.option("--yes", is_flag=True, help="Skip confirmation")
 @click.pass_context
-def agent_delete(ctx, agent_id, yes):
+def agent_delete(ctx: click.Context, agent_id: str, yes: bool):
     """Delete an agent."""
     if not yes:
         click.confirm(f"Delete agent {agent_id}?", abort=True)
@@ -1155,7 +1162,7 @@ def agent_delete(ctx, agent_id, yes):
 @agent.command("graph")
 @click.argument("agent_id")
 @click.pass_context
-def agent_graph(ctx, agent_id):
+def agent_graph(ctx: click.Context, agent_id: str):
     """Display agent graph structure."""
     svc = _services().agents
     _agent_dict, graph = svc.load_graph(agent_id)
@@ -1181,7 +1188,7 @@ def agent_graph(ctx, agent_id):
 @agent.command("versions")
 @click.argument("agent_id")
 @click.pass_context
-def agent_versions(ctx, agent_id):
+def agent_versions(ctx: click.Context, agent_id: str):
     """List an agent's versions, newest first."""
     try:
         versions = _services().versions.list_versions(agent_id)
@@ -1193,7 +1200,7 @@ def agent_versions(ctx, agent_id):
         click.echo(json.dumps(versions, indent=2))
         return
 
-    current_id = _services().agents.get_agent(agent_id).get("current_version_id")
+    current_id = cast(AgentRow, _services().agents.get_agent(agent_id)).get("current_version_id")
     table = Table(title="Versions")
     table.add_column("#", justify="right")
     table.add_column("ID", style="cyan")
@@ -1217,7 +1224,7 @@ def agent_versions(ctx, agent_id):
 @agent.command("version")
 @click.argument("version_id")
 @click.pass_context
-def agent_version(ctx, version_id):
+def agent_version(ctx: click.Context, version_id: str):
     """Show one agent version, including its graph."""
     try:
         version = _services().versions.get_version(version_id)
@@ -1240,7 +1247,7 @@ def agent_version(ctx, version_id):
 @click.argument("from_version_id")
 @click.argument("to_version_id")
 @click.pass_context
-def agent_diff(ctx, agent_id, from_version_id, to_version_id):
+def agent_diff(ctx: click.Context, agent_id: str, from_version_id: str, to_version_id: str):
     """Show what changed between two of an agent's versions."""
     try:
         changes = _services().versions.diff(agent_id, from_version_id, to_version_id)
@@ -1276,7 +1283,7 @@ def agent_diff(ctx, agent_id, from_version_id, to_version_id):
 @agent.command("revert")
 @click.argument("version_id")
 @click.pass_context
-def agent_revert(ctx, version_id):
+def agent_revert(ctx: click.Context, version_id: str):
     """Make an earlier version current again, as a new version."""
     versions = _services().versions
     try:
@@ -1310,7 +1317,7 @@ def agent_skill():
     help="Zip file to write (default: <skill name>.zip in the current directory)",
 )
 @click.pass_context
-def agent_skill_export(ctx, agent_ref: str, output: Path | None):
+def agent_skill_export(ctx: click.Context, agent_ref: str, output: Path | None):
     """Export an agent's improvement skill as an Agent Skills zip. AGENT_REF is an ID or name."""
     agent_id = _resolve_agent_id(agent_ref)
     try:
@@ -1340,7 +1347,7 @@ def test_group():
 @test_group.command("list")
 @click.argument("agent_id")
 @click.pass_context
-def test_list(ctx, agent_id):
+def test_list(ctx: click.Context, agent_id: str):
     """List test cases for an agent."""
     svc = _services().test_cases
     tests = svc.list_tests(agent_id)
@@ -1369,7 +1376,7 @@ def test_list(ctx, agent_id):
 @test_group.command("get")
 @click.argument("test_id")
 @click.pass_context
-def test_get(ctx, test_id):
+def test_get(ctx: click.Context, test_id: str):
     """Get test case details."""
     svc = _services().test_cases
     result = svc.get_test(test_id)
@@ -1396,7 +1403,7 @@ def test_get(ctx, test_id):
     help="Test case JSON file",
 )
 @click.pass_context
-def test_create(ctx, agent_id, file):
+def test_create(ctx: click.Context, agent_id: str, file: Path):
     """Create a test case from a JSON file."""
     svc = _services().test_cases
     test_data = json.loads(file.read_text())
@@ -1420,7 +1427,7 @@ def test_create(ctx, agent_id, file):
     help="Test case JSON file",
 )
 @click.pass_context
-def test_update(ctx, test_id, file):
+def test_update(ctx: click.Context, test_id: str, file: Path):
     """Update a test case from a JSON file."""
     svc = _services().test_cases
     test_data = json.loads(file.read_text())
@@ -1438,7 +1445,7 @@ def test_update(ctx, test_id, file):
 @click.argument("test_id")
 @click.option("--yes", is_flag=True, help="Skip confirmation")
 @click.pass_context
-def test_delete(ctx, test_id, yes):
+def test_delete(ctx: click.Context, test_id: str, yes: bool):
     """Delete a test case."""
     if not yes:
         click.confirm(f"Delete test {test_id}?", abort=True)
@@ -1457,7 +1464,7 @@ def test_delete(ctx, test_id, yes):
 @click.argument("agent_id")
 @click.argument("path", type=click.Path(exists=True, path_type=Path))
 @click.pass_context
-def test_link(ctx, agent_id, path):
+def test_link(ctx: click.Context, agent_id: str, path: Path):
     """Link an external test file to an agent."""
     svc = _services().test_cases
     result = svc.link_test_file(agent_id, str(path))
@@ -1473,7 +1480,7 @@ def test_link(ctx, agent_id, path):
 @click.argument("agent_id")
 @click.argument("path", type=click.Path(path_type=Path))
 @click.pass_context
-def test_unlink(ctx, agent_id, path):
+def test_unlink(ctx: click.Context, agent_id: str, path: Path):
     """Unlink an external test file from an agent."""
     svc = _services().test_cases
     result = svc.unlink_test_file(agent_id, str(path))
@@ -1490,7 +1497,7 @@ def test_unlink(ctx, agent_id, path):
 @click.option("--ids", default=None, help="Comma-separated test IDs to export")
 @click.option("--format", "-f", "fmt", default="json", help="Export format")
 @click.pass_context
-def test_export(ctx, agent_id, ids, fmt):
+def test_export(ctx: click.Context, agent_id: str, ids: str | None, fmt: str):
     """Export test cases for an agent."""
     svc = _services().test_cases
     test_ids = ids.split(",") if ids else None
@@ -1520,7 +1527,7 @@ def runs():
     "--include-fix-runs", is_flag=True, help="Also list fix-loop baseline and attempt runs"
 )
 @click.pass_context
-def runs_list(ctx, agent_id, limit, include_fix_runs):
+def runs_list(ctx: click.Context, agent_id: str, limit: int, include_fix_runs: bool):
     """List test runs for an agent."""
     svc = _services().runs
     run_list = svc.list_runs(agent_id, limit, include_fix_runs=include_fix_runs)
@@ -1549,7 +1556,7 @@ def runs_list(ctx, agent_id, limit, include_fix_runs):
 @runs.command("get")
 @click.argument("run_id")
 @click.pass_context
-def runs_get(ctx, run_id):
+def runs_get(ctx: click.Context, run_id: str):
     """Get run details with results."""
     svc = _services().runs
     result = svc.get_run(run_id)
@@ -1582,7 +1589,7 @@ def runs_get(ctx, run_id):
 @click.argument("run_id")
 @click.option("--yes", is_flag=True, help="Skip confirmation")
 @click.pass_context
-def runs_delete(ctx, run_id, yes):
+def runs_delete(ctx: click.Context, run_id: str, yes: bool):
     """Delete a test run."""
     if not yes:
         click.confirm(f"Delete run {run_id}?", abort=True)
@@ -1610,7 +1617,7 @@ def runs_delete(ctx, run_id, yes):
     help="Most failing results to diagnose (default: [diagnosis] max_calls)",
 )
 @click.pass_context
-def runs_diagnose(ctx, run_id: str, model: str | None, max_calls: int | None):
+def runs_diagnose(ctx: click.Context, run_id: str, model: str | None, max_calls: int | None):
     """Diagnose a run's failing results into findings, merging shared root causes.
 
     No fixes are suggested; start a fix loop for a finding to get one."""
@@ -1655,14 +1662,14 @@ def results():
     help="JSON list of externally judged metric results",
 )
 @click.pass_context
-def results_set_metrics(ctx, result_id: str, metrics_path: Path):
+def results_set_metrics(ctx: click.Context, result_id: str, metrics_path: Path):
     """Store externally judged metric results on a result, replacing its metrics.
 
     Each metric needs `metric` and `passed` (or `score` and `threshold`). The
     result becomes pass or fail."""
     try:
         raw = json.loads(metrics_path.read_text())
-        raw = raw.get("metrics", []) if isinstance(raw, dict) else raw
+        raw = cast(dict[str, Any], raw).get("metrics", []) if isinstance(raw, dict) else raw
         metrics = [external_metric(m) for m in raw]
         updated = _services().runs.set_result_metrics(result_id, metrics)
     except ValueError as e:
@@ -1687,11 +1694,11 @@ def _resolve_agent_id(agent_ref: str) -> str:
     return matches[0]
 
 
-def _anchor_summary(anchor: dict) -> str:
+def _anchor_summary(anchor: Mapping[str, Any]) -> str:
     label = Anchor.model_validate(
         {k: anchor.get(k) for k in Anchor.model_fields if anchor.get(k) is not None}
     ).label
-    resolution = anchor.get("resolution") or {}
+    resolution: Mapping[str, Any] = anchor.get("resolution") or {}
     return f"{label} (stale)" if resolution.get("status") == "stale" else label
 
 
@@ -1723,7 +1730,15 @@ def findings():
     help="Only findings with an anchor of this kind",
 )
 @click.pass_context
-def findings_list(ctx, agent_ref, statuses, node_id, run_id, source_kind, anchor_kind):
+def findings_list(
+    ctx: click.Context,
+    agent_ref: str,
+    statuses: tuple[str, ...],
+    node_id: str | None,
+    run_id: str | None,
+    source_kind: str | None,
+    anchor_kind: str | None,
+):
     """List an agent's findings, newest first. AGENT_REF is an agent ID or name."""
     agent_id = _resolve_agent_id(agent_ref)
     found = _services().findings.list_for_agent(
@@ -1762,7 +1777,7 @@ def findings_list(ctx, agent_ref, statuses, node_id, run_id, source_kind, anchor
 @click.argument("finding_id")
 @click.option("--version", "version_id", help="Resolve anchors against this agent version")
 @click.pass_context
-def findings_show(ctx, finding_id, version_id):
+def findings_show(ctx: click.Context, finding_id: str, version_id: str | None):
     """Show a finding with its anchors and evidence."""
     try:
         finding = _services().findings.get(finding_id, version_id)
@@ -1798,7 +1813,7 @@ def findings_show(ctx, finding_id, version_id):
 @click.argument("status", type=click.Choice(sorted(s.value for s in PERSON_STATUSES)))
 @click.argument("finding_ids", nargs=-1, required=True)
 @click.pass_context
-def findings_set_status(ctx, status, finding_ids):
+def findings_set_status(ctx: click.Context, status: str, finding_ids: tuple[str, ...]):
     """Set the status of one or more findings: open (reopen), false_positive or wont_fix."""
     svc = _services()
     try:
@@ -1833,7 +1848,7 @@ def guidelines():
     help="Only guidelines with this status (repeatable)",
 )
 @click.pass_context
-def guidelines_list(ctx, agent_ref: str, statuses):
+def guidelines_list(ctx: click.Context, agent_ref: str, statuses: tuple[str, ...]):
     """List an agent's guidelines with their outcomes. AGENT_REF is an agent ID or name."""
     agent_id = _resolve_agent_id(agent_ref)
     found = _services().guidelines.list_for_agent(agent_id, list(statuses) or None)
@@ -1864,7 +1879,9 @@ def guidelines_list(ctx, agent_ref: str, statuses):
     console.print(table)
 
 
-def _decide_guidelines(ctx, guideline_ids: tuple[str, ...], decision: GuidelineDecision) -> None:
+def _decide_guidelines(
+    ctx: click.Context, guideline_ids: tuple[str, ...], decision: GuidelineDecision
+) -> None:
     try:
         updated = _services().guidelines.decide(list(guideline_ids), decision.value)
     except (NotFoundError, InvalidTransitionError) as e:
@@ -1880,7 +1897,7 @@ def _decide_guidelines(ctx, guideline_ids: tuple[str, ...], decision: GuidelineD
 @guidelines.command("accept")
 @click.argument("guideline_ids", nargs=-1, required=True)
 @click.pass_context
-def guidelines_accept(ctx, guideline_ids):
+def guidelines_accept(ctx: click.Context, guideline_ids: tuple[str, ...]):
     """Accept proposed guidelines, adding them to the agent's improvement skill."""
     _decide_guidelines(ctx, guideline_ids, GuidelineDecision.ACCEPT)
 
@@ -1888,7 +1905,7 @@ def guidelines_accept(ctx, guideline_ids):
 @guidelines.command("retire")
 @click.argument("guideline_ids", nargs=-1, required=True)
 @click.pass_context
-def guidelines_retire(ctx, guideline_ids):
+def guidelines_retire(ctx: click.Context, guideline_ids: tuple[str, ...]):
     """Retire guidelines, or reject proposed ones; retired guidelines leave the skill."""
     _decide_guidelines(ctx, guideline_ids, GuidelineDecision.RETIRE)
 
@@ -1899,7 +1916,7 @@ def guidelines_retire(ctx, guideline_ids):
 @click.option("--max-iterations", default=3, type=click.IntRange(1, 10), help="Most attempts")
 @click.option("--save", is_flag=True, help="Make a fixed attempt the agent's current version")
 @click.pass_context
-def fix_loop(ctx, agent_ref: str, finding_id: str, max_iterations: int, save: bool):
+def fix_loop(ctx: click.Context, agent_ref: str, finding_id: str, max_iterations: int, save: bool):
     """Run a fix loop for a stored finding in the foreground. AGENT_REF is an agent ID or name.
 
     Replays the finding's calls (and others from the same runs) against the agent's
@@ -1914,7 +1931,9 @@ def fix_loop(ctx, agent_ref: str, finding_id: str, max_iterations: int, save: bo
     params = loop_params(svc.settings, max_iterations=max_iterations, save_on_fixed=save)
 
     async def run() -> str:
-        job = await svc.fix_loops.start(agent_id, finding_id=finding_id, params=params)
+        job = cast(
+            FixLoopJob, await svc.fix_loops.start(agent_id, finding_id=finding_id, params=params)
+        )
         _echo(f"[bold]Fix loop {job.loop_id}: checking {len(job.input.calls)} call(s)...[/bold]")
         await svc.fix_loop_runner.execute(job)
         return job.loop_id
@@ -1964,7 +1983,7 @@ def _print_fix_loop(loop: FixLoopRecord) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _require_agent_source(agent_id, agent_path):
+def _require_agent_source(agent_id: str | None, agent_path: Path | None) -> None:
     """Validate that exactly one of --agent-id or --agent is provided."""
     if agent_id and agent_path:
         raise click.UsageError("Provide either --agent-id or --agent, not both.")
@@ -1988,7 +2007,7 @@ def snippet():
     help="Agent file path",
 )
 @click.pass_context
-def snippet_list(ctx, agent_id, agent_path):
+def snippet_list(ctx: click.Context, agent_id: str | None, agent_path: Path | None):
     """List snippets for an agent."""
     _require_agent_source(agent_id, agent_path)
 
@@ -1997,7 +2016,7 @@ def snippet_list(ctx, agent_id, agent_path):
         snippets = svc.get_snippets(agent_id)
     else:
         svc = _services().agents
-        graph = asyncio.run(svc.import_agent(agent_path))
+        graph = asyncio.run(svc.import_agent(cast(Path, agent_path)))
         snippets = graph.snippets
 
     if ctx.find_root().obj.get("json"):
@@ -2028,7 +2047,9 @@ def snippet_list(ctx, agent_id, agent_path):
     help="Agent file path",
 )
 @click.pass_context
-def snippet_set(ctx, name, text, agent_id, agent_path):
+def snippet_set(
+    ctx: click.Context, name: str, text: str, agent_id: str | None, agent_path: Path | None
+):
     """Create or update a snippet."""
     _require_agent_source(agent_id, agent_path)
 
@@ -2037,7 +2058,7 @@ def snippet_set(ctx, name, text, agent_id, agent_path):
         snippets = svc.update_snippet(agent_id, name, text)
     else:
         agent_svc = _services().agents
-        graph = asyncio.run(agent_svc.import_agent(agent_path))
+        graph = asyncio.run(agent_svc.import_agent(cast(Path, agent_path)))
         graph.snippets[name] = text
         asyncio.run(agent_svc.export_agent(graph, format=graph.source_type, output=agent_path))
         snippets = graph.snippets
@@ -2062,7 +2083,9 @@ def snippet_set(ctx, name, text, agent_id, agent_path):
 )
 @click.option("--yes", is_flag=True, help="Skip confirmation")
 @click.pass_context
-def snippet_delete(ctx, name, agent_id, agent_path, yes):
+def snippet_delete(
+    ctx: click.Context, name: str, agent_id: str | None, agent_path: Path | None, yes: bool
+):
     """Delete a snippet."""
     _require_agent_source(agent_id, agent_path)
 
@@ -2074,7 +2097,7 @@ def snippet_delete(ctx, name, agent_id, agent_path, yes):
         snippets = svc.delete_snippet(agent_id, name)
     else:
         agent_svc = _services().agents
-        graph = asyncio.run(agent_svc.import_agent(agent_path))
+        graph = asyncio.run(agent_svc.import_agent(cast(Path, agent_path)))
         if name not in graph.snippets:
             raise click.ClickException(f"Snippet not found: {name}")
         del graph.snippets[name]
@@ -2101,16 +2124,23 @@ def snippet_delete(ctx, name, agent_id, agent_path, yes):
 @click.option("--threshold", default=0.8, type=float, help="Similarity threshold")
 @click.option("--min-length", default=50, type=int, help="Minimum text length")
 @click.pass_context
-def snippet_analyze(ctx, agent_id, agent_path, threshold, min_length):
+def snippet_analyze(
+    ctx: click.Context,
+    agent_id: str | None,
+    agent_path: Path | None,
+    threshold: float,
+    min_length: int,
+):
     """Analyze agent prompts for repeated text (DRY analysis)."""
     _require_agent_source(agent_id, agent_path)
 
+    result: dict[str, Any]
     if agent_id:
         svc = _services().snippets
         result = svc.analyze_dry(agent_id)
     else:
         agent_svc = _services().agents
-        graph = asyncio.run(agent_svc.import_agent(agent_path))
+        graph = asyncio.run(agent_svc.import_agent(cast(Path, agent_path)))
         analysis = suggest_snippets(graph, threshold=threshold, min_length=min_length)
         result = {
             "exact": [{"text": m.text, "locations": m.locations} for m in analysis.exact],
@@ -2164,7 +2194,7 @@ def snippet_analyze(ctx, agent_id, agent_path, threshold, min_length):
 )
 @click.option("--snippets", required=True, help="JSON array of {name, text} objects")
 @click.pass_context
-def snippet_apply(ctx, agent_id, agent_path, snippets):
+def snippet_apply(ctx: click.Context, agent_id: str | None, agent_path: Path | None, snippets: str):
     """Apply snippets to agent prompts."""
     _require_agent_source(agent_id, agent_path)
 
@@ -2175,7 +2205,7 @@ def snippet_apply(ctx, agent_id, agent_path, snippets):
         graph = svc.apply_snippets(agent_id, snippets_list)
     else:
         agent_svc = _services().agents
-        graph = asyncio.run(agent_svc.import_agent(agent_path))
+        graph = asyncio.run(agent_svc.import_agent(cast(Path, agent_path)))
 
         for s in snippets_list:
             name = s["name"]
@@ -2209,7 +2239,7 @@ def snippet_apply(ctx, agent_id, agent_path, snippets):
 @click.option("--set", "set_values", multiple=True, help="Set value: section.key=value")
 @click.option("--defaults", is_flag=True, help="Show defaults")
 @click.pass_context
-def settings(ctx, set_values, defaults):
+def settings(ctx: click.Context, set_values: tuple[str, ...], defaults: bool):
     """Show or edit .voicetest.toml settings."""
     svc = _services().settings
 
@@ -2249,7 +2279,7 @@ def settings(ctx, set_values, defaults):
     _display_settings(s)
 
 
-def _display_settings(s) -> None:
+def _display_settings(s: Settings) -> None:
     """Render settings as a Rich table."""
     table = Table(title="Settings")
     table.add_column("Section", style="cyan")
@@ -2258,7 +2288,7 @@ def _display_settings(s) -> None:
 
     for section_name, section in s.model_dump().items():
         if isinstance(section, dict):
-            for key, value in section.items():
+            for key, value in cast(dict[str, Any], section).items():
                 table.add_row(section_name, key, str(value))
         else:
             table.add_row("", section_name, str(section))
@@ -2273,7 +2303,7 @@ def _display_settings(s) -> None:
 
 @main.command()
 @click.pass_context
-def platforms(ctx):
+def platforms(ctx: click.Context):
     """List available platforms with configuration status."""
     svc = _services().platforms
     platform_list = svc.list_platforms()
@@ -2301,7 +2331,7 @@ def platforms(ctx):
 
 @main.group()
 @click.pass_context
-def platform(ctx):
+def platform(ctx: click.Context):
     """Platform integration operations."""
 
 
@@ -2310,7 +2340,7 @@ def platform(ctx):
 @click.option("--api-key", required=True, help="Platform API key")
 @click.option("--api-secret", default=None, help="Platform API secret (if required)")
 @click.pass_context
-def platform_configure(ctx, name, api_key, api_secret):
+def platform_configure(ctx: click.Context, name: str, api_key: str, api_secret: str | None):
     """Configure platform credentials."""
     svc = _services().platforms
     result = svc.configure(name, api_key, api_secret)
@@ -2325,7 +2355,7 @@ def platform_configure(ctx, name, api_key, api_secret):
 @platform.command("list-agents")
 @click.argument("name")
 @click.pass_context
-def platform_list_agents(ctx, name):
+def platform_list_agents(ctx: click.Context, name: str):
     """List agents from a remote platform."""
     svc = _services().platforms
     agents = svc.list_remote_agents(name)
@@ -2349,7 +2379,7 @@ def platform_list_agents(ctx, name):
 @click.argument("agent_id")
 @click.option("--output", "-o", default=None, type=click.Path(path_type=Path), help="Output file")
 @click.pass_context
-def platform_import(ctx, name, agent_id, output):
+def platform_import(ctx: click.Context, name: str, agent_id: str, output: Path | None):
     """Import an agent from a remote platform."""
     services = _services()
     graph = services.platforms.import_from_platform(name, agent_id)
@@ -2376,7 +2406,7 @@ def platform_import(ctx, name, agent_id, output):
 )
 @click.option("--agent-name", default=None, help="Name for the remote agent")
 @click.pass_context
-def platform_push(ctx, name, agent_path, agent_name):
+def platform_push(ctx: click.Context, name: str, agent_path: Path, agent_name: str | None):
     """Push an agent to a remote platform."""
     services = _services()
     graph = asyncio.run(services.agents.import_agent(agent_path))
@@ -2412,7 +2442,13 @@ def platform_push(ctx, name, agent_path, agent_name):
 @click.option("--metrics", "-m", multiple=True, required=True, help="Metric criteria")
 @click.option("--judge-model", default=None, help="LLM model for evaluation")
 @click.pass_context
-def evaluate(ctx, transcript, events, metrics, judge_model):
+def evaluate(
+    ctx: click.Context,
+    transcript: Path | None,
+    events: Path | None,
+    metrics: tuple[str, ...],
+    judge_model: str | None,
+):
     """Evaluate a transcript or event timeline against metrics (no simulation)."""
     if (transcript is None) == (events is None):
         raise click.UsageError("Provide exactly one of --transcript or --events")
@@ -2433,7 +2469,7 @@ async def _evaluate(
         events_data = json.loads(events_path.read_text())
         conversation = [JudgeEvent.model_validate(e) for e in events_data]
     else:
-        transcript_data = json.loads(transcript_path.read_text())
+        transcript_data = json.loads(cast(Path, transcript_path).read_text())
         conversation = [Message.model_validate(m) for m in transcript_data]
 
     svc = _services().eval
@@ -2499,7 +2535,17 @@ async def _evaluate(
     help="Save fixed agent to file",
 )
 @click.pass_context
-def diagnose(ctx, agent, tests, results, test_name, run_all, max_iterations, auto_fix, save):
+def diagnose(
+    ctx: click.Context,
+    agent: Path,
+    tests: Path,
+    results: Path | None,
+    test_name: str | None,
+    run_all: bool,
+    max_iterations: int,
+    auto_fix: bool,
+    save: Path | None,
+):
     """Diagnose test failures and suggest prompt fixes."""
     json_mode = ctx.obj.get("json", False)
     asyncio.run(
@@ -2541,7 +2587,7 @@ async def _diagnose(
     test_cases = svc.test_cases.load_test_cases(tests_path)
 
     options = resolve_run_options(None, svc.settings)
-    judge_model = settings.models.judge or "groq/llama-3.1-8b-instant"
+    judge_model = choose_model(ModelRole.JUDGE, settings).model
 
     # Run tests or load previous results
     if results_path:
@@ -2599,7 +2645,7 @@ async def _diagnose(
         dynamic_variables=dynamic_variables,
     )
 
-    output = {"diagnosis": diagnosis_result.model_dump()}
+    output: dict[str, Any] = {"diagnosis": diagnosis_result.model_dump()}
 
     fixed_graph = None
     if auto_fix:
@@ -2654,7 +2700,7 @@ async def _diagnose(
             _echo(f"[red]{escape(str(e))}[/red]")
             raise SystemExit(1) from None
         for attempt in outcome.results:
-            _echo(f"Attempt {attempt.iteration}: {attempt.verdict.value}")
+            _echo(f"Attempt {attempt.iteration}: {cast(AttemptVerdict, attempt.verdict).value}")
         if outcome.verdict:
             _echo(f"Verdict: {outcome.verdict.value}")
         fixed_graph = store.saved_graph
@@ -2684,7 +2730,9 @@ async def _diagnose(
         raise SystemExit(1)
 
 
-def _result_call(index: int, result: TestResult, cases_by_name: dict[str, TestCase]) -> dict:
+def _result_call(
+    index: int, result: TestResult, cases_by_name: dict[str, TestCase]
+) -> dict[str, Any]:
     case = cases_by_name.get(result.test_name)
     return {
         "id": result.test_id or f"result-{index}",
@@ -2766,7 +2814,7 @@ def _print_diagnosis(result: DiagnosisResult, graph: AgentGraph) -> None:
 )
 @click.option("--model", "-m", default=None, help="LLM model override")
 @click.pass_context
-def decompose(ctx, agent, output, num_agents, model):
+def decompose(ctx: click.Context, agent: Path, output: Path, num_agents: int, model: str | None):
     """Decompose an agent into sub-agents with orchestrator manifest."""
     json_mode = ctx.obj.get("json", False)
     asyncio.run(
@@ -2797,7 +2845,7 @@ async def _decompose(
 
     graph = await agent_svc.import_agent(agent_path)
 
-    judge_model = model_override or settings.models.judge or "groq/llama-3.1-8b-instant"
+    judge_model = choose_model(ModelRole.JUDGE, settings, override=model_override).model
 
     result = await decompose_svc.decompose(graph, judge_model, num_agents)
 
@@ -2837,7 +2885,7 @@ async def _decompose(
 @click.option("--model", default=None, help="LLM model for agent responses")
 @click.option("--var", "variables", multiple=True, help="Dynamic variable: name=value")
 @click.pass_context
-def chat(ctx, agent, model, variables):
+def chat(ctx: click.Context, agent: Path, model: str | None, variables: tuple[str, ...]):
     """Interactive text chat with an agent."""
     json_mode = ctx.obj.get("json", False)
     asyncio.run(_chat(agent, model, variables, json_mode=json_mode))
@@ -2857,10 +2905,12 @@ async def _chat(
     agent_svc = svc.agents
     graph = await agent_svc.import_agent(agent_path)
 
-    agent_model = model or settings.models.agent or "groq/llama-3.1-8b-instant"
+    agent_model = choose_model(
+        ModelRole.AGENT, settings, own=graph.default_model, override=model
+    ).model
     options = RunOptions(agent_model=agent_model)
 
-    dynamic_vars = {}
+    dynamic_vars: dict[str, str] = {}
     for var in variables:
         key, _, value = var.partition("=")
         dynamic_vars[key] = value

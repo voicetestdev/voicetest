@@ -1,4 +1,5 @@
 from collections.abc import Collection
+from typing import cast
 
 from voicetest.models.agent import MetricsConfig
 from voicetest.models.diagnosis import AttemptVerdict
@@ -17,7 +18,7 @@ def compare_metric(
     baseline: MetricResult, patched: MetricResult, tolerance: float = DEFAULT_SCORE_TOLERANCE
 ) -> MetricOutcomeKind:
     scored = baseline.score is not None and patched.score is not None
-    delta = patched.score - baseline.score if scored else 0.0
+    delta = cast(float, patched.score) - cast(float, baseline.score) if scored else 0.0
     if (baseline.passed and not patched.passed) or delta < -tolerance - _EPSILON:
         return MetricOutcomeKind.REGRESSED
     if (not baseline.passed and patched.passed) or delta > tolerance + _EPSILON:
@@ -35,7 +36,7 @@ def _outcome(
 ) -> MetricOutcome:
     return MetricOutcome(
         source_result_id=source_result_id,
-        key=baseline.key,
+        key=cast(str, baseline.key),
         metric=baseline.metric,
         target=target,
         outcome=kind,
@@ -63,7 +64,7 @@ def compare_call(
     patched_by_key = (
         {m.key: m for m in (with_identity(r) for r in patched)} if patched is not None else None
     )
-    outcomes = []
+    outcomes: list[MetricOutcome] = []
     for raw in baseline:
         metric = with_identity(raw)
         target = metric.key in target_keys
@@ -83,7 +84,7 @@ def compare_call(
 
 
 def failed_keys(metrics: list[MetricResult]) -> set[str]:
-    return {with_identity(m).key for m in metrics if not m.passed}
+    return {cast(str, with_identity(m).key) for m in metrics if not m.passed}
 
 
 def attempt_verdict(outcomes: list[MetricOutcome]) -> AttemptVerdict:

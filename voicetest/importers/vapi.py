@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 from typing import Any
+from typing import cast
 
 from pydantic import BaseModel
 from pydantic import ConfigDict
@@ -76,7 +77,7 @@ class VapiModel(BaseModel):
 
     @field_validator("tools", "tool_ids", "messages", mode="before")
     @classmethod
-    def list_default(cls, v):
+    def list_default(cls, v: Any) -> Any:
         return v if v is not None else []
 
 
@@ -152,7 +153,7 @@ class VapiImporter:
             file_patterns=["*.json"],
         )
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Detect VAPI format by checking for characteristic fields."""
         try:
             config = self._load_config(path_or_config)
@@ -164,7 +165,7 @@ class VapiImporter:
         except Exception:
             return False
 
-    def _is_vapi_squad(self, config: dict) -> bool:
+    def _is_vapi_squad(self, config: dict[str, Any]) -> bool:
         """Check if config is a VAPI squad."""
         members = config.get("members", [])
         if not members:
@@ -173,7 +174,7 @@ class VapiImporter:
         first_member = members[0]
         return "assistant" in first_member or "assistantId" in first_member
 
-    def _is_vapi_assistant(self, config: dict) -> bool:
+    def _is_vapi_assistant(self, config: dict[str, Any]) -> bool:
         """Check if config is a VAPI assistant."""
         has_model = "model" in config and isinstance(config.get("model"), dict)
         has_messages = has_model and "messages" in config.get("model", {})
@@ -181,10 +182,13 @@ class VapiImporter:
         has_vapi_tools = "tools" in config and isinstance(config.get("tools"), list)
 
         if has_vapi_tools and config.get("tools"):
-            first_tool = config["tools"][0]
+            first_tool: Any = config["tools"][0]
             has_vapi_tool_structure = isinstance(first_tool, dict) and (
-                ("function" in first_tool and isinstance(first_tool.get("function"), dict))
-                or first_tool.get("type") == "handoff"
+                (
+                    "function" in first_tool
+                    and isinstance(cast(dict[str, Any], first_tool).get("function"), dict)
+                )
+                or cast(dict[str, Any], first_tool).get("type") == "handoff"
             )
         else:
             has_vapi_tool_structure = True
@@ -199,7 +203,7 @@ class VapiImporter:
             and is_not_retell_cf
         )
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert VAPI assistant or squad JSON to AgentGraph."""
         raw_config = self._load_config(path_or_config)
 
@@ -208,7 +212,7 @@ class VapiImporter:
 
         return self._import_assistant(raw_config)
 
-    def _import_assistant(self, raw_config: dict) -> AgentGraph:
+    def _import_assistant(self, raw_config: dict[str, Any]) -> AgentGraph:
         """Import a single VAPI assistant."""
         assistant = VapiAssistant.model_validate(raw_config)
 
@@ -240,7 +244,7 @@ class VapiImporter:
             source_metadata=source_metadata,
         )
 
-    def _import_squad(self, raw_config: dict) -> AgentGraph:
+    def _import_squad(self, raw_config: dict[str, Any]) -> AgentGraph:
         """Import a VAPI squad as multi-node graph."""
         squad = VapiSquad.model_validate(raw_config)
 
@@ -396,7 +400,7 @@ class VapiImporter:
             metadata["transcriber_language"] = assistant.transcriber.language
         return metadata
 
-    def _load_config(self, path_or_config: str | Path | dict) -> dict[str, Any]:
+    def _load_config(self, path_or_config: str | Path | dict[str, Any]) -> dict[str, Any]:
         """Load config from path or return dict directly."""
         if isinstance(path_or_config, dict):
             return path_or_config

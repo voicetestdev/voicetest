@@ -93,10 +93,39 @@ function describeInheritedFrom(source: string): string {
   return source === "default" ? "default" : `from ${settingSourceName(source)}`;
 }
 
-export function describeAgentModel(info: AgentModelInfo): string {
-  if (info.source === "agent") return "";
-  if (info.source === "global" && info.agent) return `global setting overrides ${info.agent}`;
-  return describeInheritedFrom(info.source);
+export interface AgentModelStatus {
+  agentInUse: boolean;
+  note: string;
+  other: { model: string; inUse: boolean } | null;
+  mentionsSettings: boolean;
+}
+
+export function agentModelStatus(info: AgentModelInfo): AgentModelStatus {
+  const otherGlobal = info.global && info.global !== info.agent ? info.global : null;
+  if (info.source === "agent") {
+    return otherGlobal
+      ? {
+          agentInUse: true,
+          note: "in use, takes precedence over global setting",
+          other: { model: otherGlobal, inUse: false },
+          mentionsSettings: true,
+        }
+      : { agentInUse: true, note: "in use", other: null, mentionsSettings: false };
+  }
+  if (info.source === "global") {
+    return {
+      agentInUse: false,
+      note: info.agent ? "overridden because global models take precedence" : "using global setting",
+      other: { model: info.effective, inUse: true },
+      mentionsSettings: true,
+    };
+  }
+  return {
+    agentInUse: false,
+    note: "using default",
+    other: { model: info.effective, inUse: true },
+    mentionsSettings: false,
+  };
 }
 
 export const SOURCE_TYPE_NAMES: Record<string, string> = {
@@ -301,7 +330,7 @@ export interface Settings {
     verbose: boolean;
     flow_judge: boolean;
     streaming: boolean;
-    test_model_precedence: boolean;
+    global_model_precedence: boolean;
     audio_eval: boolean;
     start_speaker?: StartSpeaker | null;
   };

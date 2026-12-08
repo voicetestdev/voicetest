@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 import json
 from pathlib import Path
+from typing import cast
 import uuid
 
 from voicetest.models.agent import AgentGraph
@@ -110,7 +111,7 @@ class TestRunContext:
 
         run_id = str(uuid.uuid4())
         started_at = datetime.now()
-        results = []
+        results: list[TestResult] = []
 
         async for result in self.run_streaming(on_error=on_error):
             results.append(result)
@@ -130,7 +131,7 @@ class TestRunContext:
             await self.load()
         async for result in run_tests_streaming(
             self.services,
-            self.graph,
+            cast(AgentGraph, self.graph),
             self.test_cases,
             self.options,
             self.mock_mode,

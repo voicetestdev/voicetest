@@ -1,6 +1,7 @@
 """REST API for voicetest."""
 
 from collections.abc import AsyncGenerator
+from collections.abc import Mapping
 import contextlib
 from datetime import UTC
 from datetime import datetime
@@ -12,6 +13,7 @@ from pathlib import Path
 import tempfile
 from typing import Annotated
 from typing import Any
+from typing import cast
 
 from fastapi import APIRouter
 from fastapi import BackgroundTasks
@@ -28,6 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+import punq
 from pydantic import BaseModel
 from pydantic import Field
 from pydantic import ValidationError
@@ -51,6 +54,7 @@ from voicetest.exceptions import RoundTripError
 from voicetest.exceptions import StaleGraphSchemaError
 from voicetest.exceptions import VersionConflictError
 from voicetest.importers.transcripts.retell import parse_retell_file
+from voicetest.judges.metric import Conversation
 from voicetest.llm.usage import UsageReport
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import GlobalMetric
@@ -61,7 +65,9 @@ from voicetest.models.diagnosis import Diagnosis as DiagnosisModel
 from voicetest.models.diagnosis import FixAttemptResult
 from voicetest.models.diagnosis import FixSuggestion
 from voicetest.models.diagnosis import PromptChange as PromptChangeModel
+from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
 from voicetest.models.events import JudgeEvent
+from voicetest.models.events import JudgeInput
 from voicetest.models.finding import FindingRecord
 from voicetest.models.finding import FindingSplit
 from voicetest.models.finding import FindingStatus
@@ -78,6 +84,8 @@ from voicetest.models.plot import AgentCoverage
 from voicetest.models.plot import AgentPlot
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
+from voicetest.models.results import ModelRole
+from voicetest.models.results import ModelSource
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
 from voicetest.models.test_case import RunOptions
@@ -113,9 +121,13 @@ from voicetest.services.versions import CREATED_BY_API
 from voicetest.services.versions import CREATED_BY_UI
 from voicetest.services.versions import AgentVersionService
 from voicetest.settings import Settings
-from voicetest.settings import resolve_model_with_source
+from voicetest.settings import choose_model
 from voicetest.storage.models import Result as ResultModel
 from voicetest.storage.models import Run as RunModel
+from voicetest.storage.records import AgentRow
+from voicetest.storage.records import CallRow
+from voicetest.storage.records import FindingRow
+from voicetest.storage.records import ResultRow
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import CallRepository
 from voicetest.storage.repositories import FindingRepository
@@ -126,7 +138,9 @@ from voicetest.util.pathutil import resolve_within
 from voicetest.web.calls import CallManager
 from voicetest.web.chat import ChatManager
 from voicetest.web.coordinator import RunCoordinator
-from voicetest.web.run_feed import RunFeed
+from voicetest.web.feeds import AgentFeed
+from voicetest.web.feeds import PushFeed
+from voicetest.web.feeds import RunFeed
 
 
 # Configure logging from env var set by CLI (carries across uvicorn --reload workers).
@@ -180,7 +194,7 @@ _UPDATE_RESULTS_ORPHANED = text(
 ).bindparams(bindparam("rids", expanding=True))
 
 
-def init_storage(container) -> None:
+def init_storage(container: punq.Container) -> None:
     """Initialize storage (touches Session to create engine) and register linked agents."""
     container.resolve(Session)
 
@@ -548,7 +562,7 @@ class CallStatusResponse(BaseModel):
     agent_id: str
     room_name: str
     status: str
-    transcript: list[dict]
+    transcript: list[dict[str, Any]]
     started_at: str
     ended_at: str | None = None
 
@@ -683,7 +697,10 @@ async def evaluate_transcript(
 ) -> list[MetricResult]:
     """Evaluate a transcript against metrics."""
     return await _resolve(http_request, EvaluationService).evaluate_transcript(
-        request.events if request.events is not None else request.transcript,
+        cast(
+            Conversation,
+            request.events if request.events is not None else request.transcript,
+        ),
         request.metrics,
     )
 
@@ -707,15 +724,15 @@ async def update_settings(settings: Settings, http_request: Request) -> Settings
 
 
 @router.get("/agents")
-async def list_agents(http_request: Request) -> list[dict]:
+async def list_agents(http_request: Request) -> list[dict[str, Any]]:
     """List all agents."""
-    return _resolve(http_request, AgentService).list_agents()
+    return cast(list[dict[str, Any]], _resolve(http_request, AgentService).list_agents())
 
 
 @router.get("/agents/{agent_id}")
-async def get_agent(agent_id: str, http_request: Request) -> dict:
+async def get_agent(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Get agent by ID."""
-    return _require_agent(http_request, agent_id)
+    return cast(dict[str, Any], _require_agent(http_request, agent_id))
 
 
 @router.get("/agents/{agent_id}/graph", response_model=None)
@@ -746,11 +763,11 @@ async def get_agent_graph(
         response.headers["ETag"] = etag
         response.headers["Cache-Control"] = "private, must-revalidate"
 
-    return graph
+    return cast(AgentGraph, graph)
 
 
 @router.get("/agents/{agent_id}/variables")
-async def get_agent_variables(agent_id: str, http_request: Request) -> dict:
+async def get_agent_variables(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Extract dynamic variable names from agent prompts.
 
     Scans general_prompt and all node state_prompt values for {{var}} placeholders.
@@ -763,7 +780,7 @@ async def get_agent_variables(agent_id: str, http_request: Request) -> dict:
     return {"variables": variables}
 
 
-def _require_agent(http_request: Request, agent_id: str) -> dict:
+def _require_agent(http_request: Request, agent_id: str) -> AgentRow:
     """Get agent or raise 404."""
     agent = _resolve(http_request, AgentService).get_agent(agent_id)
     if not agent:
@@ -789,7 +806,7 @@ async def _saved_upload(file: UploadFile) -> AsyncGenerator[Path, None]:
         tmp_path.unlink(missing_ok=True)
 
 
-def _load_agent_graph(http_request: Request, agent_id: str) -> tuple[dict, AgentGraph]:
+def _load_agent_graph(http_request: Request, agent_id: str) -> tuple[AgentRow, AgentGraph]:
     """Load agent record and its graph. Raises HTTPException on failure."""
     try:
         return _resolve(http_request, AgentService).load_graph(agent_id)
@@ -800,7 +817,7 @@ def _load_agent_graph(http_request: Request, agent_id: str) -> tuple[dict, Agent
 
 
 @router.get("/agents/{agent_id}/snippets")
-async def get_snippets(agent_id: str, http_request: Request) -> dict:
+async def get_snippets(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Get all snippets defined for an agent."""
     svc = _resolve(http_request, SnippetService)
     try:
@@ -810,7 +827,9 @@ async def get_snippets(agent_id: str, http_request: Request) -> dict:
 
 
 @router.put("/agents/{agent_id}/snippets")
-async def update_all_snippets(agent_id: str, body: dict, http_request: Request) -> dict:
+async def update_all_snippets(
+    agent_id: str, body: dict[str, Any], http_request: Request
+) -> dict[str, Any]:
     """Replace all snippets for an agent."""
     svc = _resolve(http_request, SnippetService)
     try:
@@ -822,7 +841,7 @@ async def update_all_snippets(agent_id: str, body: dict, http_request: Request) 
 @router.put("/agents/{agent_id}/snippets/{name}")
 async def update_snippet(
     agent_id: str, name: str, request: UpdateSnippetRequest, http_request: Request
-) -> dict:
+) -> dict[str, Any]:
     """Create or update a single snippet."""
     svc = _resolve(http_request, SnippetService)
     try:
@@ -832,7 +851,7 @@ async def update_snippet(
 
 
 @router.delete("/agents/{agent_id}/snippets/{name}")
-async def delete_snippet(agent_id: str, name: str, http_request: Request) -> dict:
+async def delete_snippet(agent_id: str, name: str, http_request: Request) -> dict[str, Any]:
     """Delete a single snippet."""
     svc = _resolve(http_request, SnippetService)
     try:
@@ -842,7 +861,7 @@ async def delete_snippet(agent_id: str, name: str, http_request: Request) -> dic
 
 
 @router.post("/agents/{agent_id}/analyze-dry")
-async def analyze_dry(agent_id: str, http_request: Request) -> dict:
+async def analyze_dry(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Run auto-DRY analysis on an agent's prompts."""
     svc = _resolve(http_request, SnippetService)
     try:
@@ -873,7 +892,7 @@ async def import_call(
     http_request: Request,
     format: str = "retell",
     metrics: UploadFile | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Import call transcripts as a new Run with imported Results.
 
     The uploaded file's content is parsed by a platform-specific adapter
@@ -905,7 +924,10 @@ async def import_call(
         metrics_by_call = (
             external_metrics_by_call(json.loads(await metrics.read())) if metrics else None
         )
-        return _resolve(http_request, RunService).import_calls(agent_id, results, metrics_by_call)
+        return cast(
+            dict[str, Any],
+            _resolve(http_request, RunService).import_calls(agent_id, results, metrics_by_call),
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
 
@@ -917,7 +939,7 @@ class SetMetricsRequest(BaseModel):
 @router.post("/results/{result_id}/metrics")
 async def set_result_metrics(
     result_id: str, request: SetMetricsRequest, http_request: Request
-) -> dict:
+) -> dict[str, Any]:
     """Store externally judged metric results on a result, replacing its metrics.
 
     Each metric needs `metric` and `passed` (or `score` and `threshold`); `criterion`
@@ -927,28 +949,34 @@ async def set_result_metrics(
     except (ValueError, ValidationError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
     try:
-        return _resolve(http_request, RunService).set_result_metrics(result_id, metrics)
+        return cast(
+            dict[str, Any],
+            _resolve(http_request, RunService).set_result_metrics(result_id, metrics),
+        )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
 
 @router.post("/agents")
-async def create_agent(request: CreateAgentRequest, http_request: Request) -> dict:
+async def create_agent(request: CreateAgentRequest, http_request: Request) -> dict[str, Any]:
     """Create an agent from config dict or file path."""
     svc = _resolve(http_request, AgentService)
     try:
-        return svc.create_agent(
-            name=request.name,
-            config=request.config,
-            path=request.path,
-            source=request.source,
+        return cast(
+            dict[str, Any],
+            svc.create_agent(
+                name=request.name,
+                config=request.config,
+                path=request.path,
+                source=request.source,
+            ),
         )
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}") from None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
     except FileNotFoundError:
         raise HTTPException(status_code=400, detail=f"File not found: {request.path}") from None
-    except json.JSONDecodeError as e:
-        raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}") from None
     except PermissionError:
         raise HTTPException(status_code=400, detail=f"Permission denied: {request.path}") from None
 
@@ -959,7 +987,7 @@ async def create_agent_from_file(
     http_request: Request,
     name: str | None = None,
     source: str | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Create an agent from an uploaded file (XLSForm, JSON, etc.)."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
@@ -973,20 +1001,25 @@ async def create_agent_from_file(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
 
-    return agent_svc.create_agent_from_graph(agent_name, graph)
+    return cast(dict[str, Any], agent_svc.create_agent_from_graph(agent_name, graph))
 
 
 @router.put("/agents/{agent_id}")
-async def update_agent(agent_id: str, request: UpdateAgentRequest, http_request: Request) -> dict:
+async def update_agent(
+    agent_id: str, request: UpdateAgentRequest, http_request: Request
+) -> dict[str, Any]:
     """Update an agent. Graph and model changes become a new agent version."""
     _require_agent(http_request, agent_id)
     try:
-        return _resolve(http_request, AgentService).update_agent(
-            agent_id,
-            name=request.name,
-            default_model=request.default_model,
-            graph_json=request.graph_json,
-            base_version_id=request.base_version_id,
+        return cast(
+            dict[str, Any],
+            _resolve(http_request, AgentService).update_agent(
+                agent_id,
+                name=request.name,
+                default_model=request.default_model,
+                graph_json=request.graph_json,
+                base_version_id=request.base_version_id,
+            ),
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
@@ -1064,14 +1097,16 @@ async def update_metadata(
 
 
 @router.get("/agents/{agent_id}/versions")
-async def list_agent_versions(agent_id: str, http_request: Request) -> list[dict]:
+async def list_agent_versions(agent_id: str, http_request: Request) -> list[dict[str, Any]]:
     """List an agent's versions, newest first, without their graphs."""
     _require_agent(http_request, agent_id)
-    return _resolve(http_request, AgentVersionService).list_versions(agent_id)
+    return cast(
+        list[dict[str, Any]], _resolve(http_request, AgentVersionService).list_versions(agent_id)
+    )
 
 
 @router.get("/agent-versions/{version_id}")
-async def get_agent_version(version_id: str, http_request: Request) -> dict:
+async def get_agent_version(version_id: str, http_request: Request) -> dict[str, Any]:
     """Get one agent version with its graph."""
     try:
         return _resolve(http_request, AgentVersionService).get_version(version_id)
@@ -1112,7 +1147,7 @@ async def get_agent_coverage(
 @router.get("/agents/{agent_id}/versions/{from_version_id}/diff/{to_version_id}")
 async def diff_agent_versions(
     agent_id: str, from_version_id: str, to_version_id: str, http_request: Request
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """List the prompt, condition, snippet, node and edge changes between two versions."""
     _require_agent(http_request, agent_id)
     try:
@@ -1124,7 +1159,7 @@ async def diff_agent_versions(
 
 
 @router.post("/agent-versions/{version_id}/revert")
-async def revert_agent_version(version_id: str, http_request: Request) -> dict:
+async def revert_agent_version(version_id: str, http_request: Request) -> dict[str, Any]:
     """Make an earlier version's content current again, as a new version."""
     svc = _resolve(http_request, AgentVersionService)
     try:
@@ -1134,18 +1169,18 @@ async def revert_agent_version(version_id: str, http_request: Request) -> dict:
         raise HTTPException(status_code=404, detail=str(e)) from None
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
-    return current
+    return cast(dict[str, Any], current)
 
 
 @router.delete("/agents/{agent_id}")
-async def delete_agent(agent_id: str, http_request: Request) -> dict:
+async def delete_agent(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Delete an agent."""
     _resolve(http_request, AgentService).delete_agent(agent_id)
     return {"status": "deleted", "id": agent_id}
 
 
 @router.get("/agents/{agent_id}/metrics-config")
-async def get_metrics_config(agent_id: str, http_request: Request) -> dict:
+async def get_metrics_config(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Get an agent's metrics configuration."""
     _require_agent(http_request, agent_id)
     config = _resolve(http_request, AgentService).get_metrics_config(agent_id)
@@ -1155,7 +1190,7 @@ async def get_metrics_config(agent_id: str, http_request: Request) -> dict:
 @router.put("/agents/{agent_id}/metrics-config")
 async def update_metrics_config(
     agent_id: str, request: UpdateMetricsConfigRequest, http_request: Request
-) -> dict:
+) -> dict[str, Any]:
     """Update an agent's metrics configuration."""
     _require_agent(http_request, agent_id)
     config = MetricsConfig(
@@ -1167,7 +1202,7 @@ async def update_metrics_config(
 
 
 @router.get("/agents/{agent_id}/model")
-async def get_agent_model(agent_id: str, http_request: Request) -> dict:
+async def get_agent_model(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Get the model an agent's responses will use, and where that choice comes from."""
     _require_agent(http_request, agent_id)
     try:
@@ -1176,21 +1211,19 @@ async def get_agent_model(agent_id: str, http_request: Request) -> dict:
     except (FileNotFoundError, ValueError):
         agent_model = None
     settings = _resolve(http_request, SettingsService).get_settings()
-    effective, source = resolve_model_with_source(
-        settings.models.agent, agent_model, settings.run.test_model_precedence
-    )
+    choice = choose_model(ModelRole.AGENT, settings, own=agent_model)
     return {
         "agent": agent_model,
         "global": settings.models.agent,
-        "effective": effective,
-        "source": "agent" if source == "role" else source,
+        "effective": choice.model,
+        "source": "agent" if choice.source == ModelSource.OWN else choice.source,
     }
 
 
 @router.put("/agents/{agent_id}/start-speaker")
 async def update_start_speaker(
     agent_id: str, request: UpdateStartSpeakerRequest, http_request: Request
-) -> dict:
+) -> dict[str, Any]:
     """Set or clear an agent's start speaker override."""
     _require_agent(http_request, agent_id)
     start_speaker = _resolve(http_request, AgentService).update_start_speaker(
@@ -1200,15 +1233,15 @@ async def update_start_speaker(
 
 
 @router.get("/agents/{agent_id}/tests")
-async def list_tests_for_agent(agent_id: str, http_request: Request) -> list[dict]:
+async def list_tests_for_agent(agent_id: str, http_request: Request) -> list[dict[str, Any]]:
     """List all test cases for an agent, including file-based linked tests."""
-    return _resolve(http_request, TestCaseService).list_tests(agent_id)
+    return cast(list[dict[str, Any]], _resolve(http_request, TestCaseService).list_tests(agent_id))
 
 
 @router.post("/agents/{agent_id}/tests-paths")
 async def link_test_file(
     agent_id: str, request: LinkTestFileRequest, http_request: Request
-) -> dict:
+) -> dict[str, Any]:
     """Link a JSON test file to an agent.
 
     The file must exist, contain valid JSON, and be a JSON array.
@@ -1224,7 +1257,7 @@ async def link_test_file(
 
 
 @router.delete("/agents/{agent_id}/tests-paths")
-async def unlink_test_file(agent_id: str, path: str, http_request: Request) -> dict:
+async def unlink_test_file(agent_id: str, path: str, http_request: Request) -> dict[str, Any]:
     """Unlink a test file from an agent.
 
     Removes the path from tests_paths. The file itself is not deleted."""
@@ -1237,7 +1270,7 @@ async def unlink_test_file(agent_id: str, path: str, http_request: Request) -> d
 @router.post("/agents/{agent_id}/tests/export")
 async def export_tests_for_agent(
     agent_id: str, request: ExportTestsRequest, http_request: Request
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """Export test cases for an agent to a specified format."""
     try:
         return _resolve(http_request, TestCaseService).export_tests(
@@ -1250,7 +1283,7 @@ async def export_tests_for_agent(
 @router.post("/agents/{agent_id}/tests")
 async def create_test_case(
     agent_id: str, request: CreateTestCaseRequest, http_request: Request
-) -> dict:
+) -> dict[str, Any]:
     """Create a test case for an agent.
 
     If the agent has linked test files, the test is appended to the first file.
@@ -1268,13 +1301,15 @@ async def create_test_case(
         patterns=request.patterns,
     )
 
-    return _resolve(http_request, TestCaseService).create_test(agent_id, test_case)
+    return cast(
+        dict[str, Any], _resolve(http_request, TestCaseService).create_test(agent_id, test_case)
+    )
 
 
 @router.put("/tests/{test_id}")
 async def update_test_case(
     test_id: str, request: CreateTestCaseRequest, http_request: Request
-) -> dict:
+) -> dict[str, Any]:
     """Update a test case (DB or linked file)."""
     test_case = TestCase(
         name=request.name,
@@ -1290,13 +1325,15 @@ async def update_test_case(
     )
 
     try:
-        return _resolve(http_request, TestCaseService).update_test(test_id, test_case)
+        return cast(
+            dict[str, Any], _resolve(http_request, TestCaseService).update_test(test_id, test_case)
+        )
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
 
 @router.delete("/tests/{test_id}")
-async def delete_test_case(test_id: str, http_request: Request) -> dict:
+async def delete_test_case(test_id: str, http_request: Request) -> dict[str, Any]:
     """Delete a test case (DB or linked file)."""
     try:
         _resolve(http_request, TestCaseService).delete_test(test_id)
@@ -1355,13 +1392,13 @@ async def load_demo(http_request: Request) -> LoadDemoResponse:
 
 
 @router.get("/gallery")
-async def list_gallery() -> list[dict]:
+async def list_gallery() -> list[dict[str, Any]]:
     """List available test gallery fixtures."""
     gallery_dir = Path(__file__).parent / "fixtures" / "test_gallery"
     if not gallery_dir.exists():
         return []
 
-    fixtures = []
+    fixtures: list[dict[str, Any]] = []
     for file in gallery_dir.glob("*.json"):
         try:
             data = json.loads(file.read_text())
@@ -1386,17 +1423,20 @@ async def list_runs_for_agent(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     include_fix_runs: bool = False,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """List an agent's runs, newest first, one page at a time; fix-loop runs only on request."""
-    return _resolve(http_request, RunService).list_runs(
-        agent_id, limit, offset, include_fix_runs=include_fix_runs
+    return cast(
+        list[dict[str, Any]],
+        _resolve(http_request, RunService).list_runs(
+            agent_id, limit, offset, include_fix_runs=include_fix_runs
+        ),
     )
 
 
 @router.get("/agents/{agent_id}/runs/count")
 async def count_runs_for_agent(
     agent_id: str, http_request: Request, include_fix_runs: bool = False
-) -> dict:
+) -> dict[str, Any]:
     """Count an agent's runs; fix-loop runs only on request."""
     _require_agent(http_request, agent_id)
     return {
@@ -1407,7 +1447,7 @@ async def count_runs_for_agent(
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: str, http_request: Request) -> dict:
+async def get_run(run_id: str, http_request: Request) -> dict[str, Any]:
     """Get a run with all results."""
     run_svc = _resolve(http_request, RunService)
     run = run_svc.get_run(run_id)
@@ -1436,7 +1476,7 @@ async def get_run(run_id: str, http_request: Request) -> dict:
             if owns:
                 _cleanup_orphaned_run(http_request, run_id, orphaned_result_ids)
 
-    return run
+    return cast(dict[str, Any], run)
 
 
 def _cleanup_orphaned_run(http_request: Request, run_id: str, result_ids: list[str]) -> None:
@@ -1466,7 +1506,7 @@ def _cleanup_orphaned_run(http_request: Request, run_id: str, result_ids: list[s
 
 
 @router.delete("/runs/{run_id}")
-async def delete_run(run_id: str, http_request: Request) -> dict:
+async def delete_run(run_id: str, http_request: Request) -> dict[str, Any]:
     """Delete a run and all its results."""
     run_svc = _resolve(http_request, RunService)
     if not run_svc.get_run(run_id):
@@ -1488,7 +1528,7 @@ async def replay_run(
     background_tasks: BackgroundTasks,
     http_request: Request,
     request: ReplayRunRequest | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Replay a source Run against the agent's current version, in the background.
 
     Each source Result's recorded user turns are sent to the agent with its dynamic
@@ -1519,7 +1559,7 @@ async def replay_run(
 
 
 @router.post("/results/{result_id}/audio-eval")
-async def audio_eval_result(result_id: str, http_request: Request) -> dict:
+async def audio_eval_result(result_id: str, http_request: Request) -> dict[str, Any]:
     """Run audio evaluation on an existing test result.
 
     Performs TTS->STT round-trip on assistant messages and re-evaluates
@@ -1559,7 +1599,7 @@ async def audio_eval_result(result_id: str, http_request: Request) -> dict:
         transcript,
         test_case,
         metrics_config=metrics_config,
-        judge_input=db_result.judge_input,
+        judge_input=cast(JudgeInput, db_result.judge_input or JUDGE_INPUT_TRANSCRIPT),
     )
 
     # Update stored result with audio eval data
@@ -1567,12 +1607,12 @@ async def audio_eval_result(result_id: str, http_request: Request) -> dict:
 
     # Return updated result
     session.refresh(db_result)
-    return run_svc.result_to_dict(db_result)
+    return cast(dict[str, Any], run_svc.result_to_dict(db_result))
 
 
 def _load_result_context(
     http_request: Request, result_id: str
-) -> tuple[dict, "TestCase", AgentGraph]:
+) -> tuple[ResultRow, "TestCase", AgentGraph]:
     """Load result, test case, and agent graph for diagnosis endpoints."""
     run_svc = _resolve(http_request, RunService)
     tc_svc = _resolve(http_request, TestCaseService)
@@ -1604,7 +1644,7 @@ def _load_result_context(
     return result_dict, test_case, graph
 
 
-def _parse_changes(raw: list, graph: AgentGraph) -> list[PromptChangeModel]:
+def _parse_changes(raw: list[Any], graph: AgentGraph) -> list[PromptChangeModel]:
     try:
         changes = [PromptChangeModel.model_validate(c) for c in raw]
     except ValidationError as e:
@@ -1615,12 +1655,12 @@ def _parse_changes(raw: list, graph: AgentGraph) -> list[PromptChangeModel]:
     ]
 
 
-def _result_dynamic_variables(result_dict: dict, test_case: "TestCase") -> dict[str, str]:
+def _result_dynamic_variables(result_dict: ResultRow, test_case: "TestCase") -> dict[str, str]:
     return variable_values(result_dict.get("dynamic_variables") or test_case.dynamic_variables)
 
 
 def _dynamic_variable_context(
-    http_request: Request, result_dict: dict, test_case: "TestCase"
+    http_request: Request, result_dict: ResultRow, test_case: "TestCase"
 ) -> DynamicVariableContext | None:
     values = _result_dynamic_variables(result_dict, test_case)
     if not values:
@@ -1631,7 +1671,7 @@ def _dynamic_variable_context(
         .filter(ResultModel.run_id == result_dict["run_id"])
         .all()
     )
-    run_calls = [variable_values(row[0]) for row in rows if row[0]]
+    run_calls: list[Mapping[str, Any]] = [variable_values(row[0]) for row in rows if row[0]]
     return DynamicVariableContext.for_call(values, run_calls or [values])
 
 
@@ -1719,16 +1759,17 @@ async def diagnose_result(result_id: str, http_request: Request) -> DiagnoseResp
             status_code=400,
             detail=f"Only failed results can be diagnosed (status: {result.get('status')})",
         )
+    body: Any
     try:
         body = await http_request.json()
     except Exception:
         body = {}
-    agent_id, _run_id = runs.find_run_ref(result_id=result_id)
+    agent_id, _run_id = cast(tuple[str, str], runs.find_run_ref(result_id=result_id))
     return await _diagnose(
         http_request,
         agent_id,
         result_id=result_id,
-        judge_model=body.get("model") if isinstance(body, dict) else None,
+        judge_model=cast(dict[str, Any], body).get("model") if isinstance(body, dict) else None,
     )
 
 
@@ -1741,7 +1782,7 @@ async def list_findings(
     run_id: str | None = None,
     source_kind: str | None = None,
     anchor_kind: AnchorKind | None = None,
-) -> list[dict]:
+) -> list[dict[str, Any]]:
     """List an agent's findings, newest first, with anchors resolved against its current version."""
     _require_agent(http_request, agent_id)
     return _resolve(http_request, FindingService).list_for_agent(
@@ -1760,7 +1801,7 @@ async def set_findings_status(
     request: SetFindingsStatusRequest,
     background_tasks: BackgroundTasks,
     http_request: Request,
-) -> list[dict]:
+) -> list[FindingRow]:
     """Set the status of several of an agent's findings.
 
     Closing findings proposes guidelines in the background; reopening withdraws the
@@ -1774,7 +1815,7 @@ async def set_findings_status(
 @router.get("/findings/{finding_id}", response_model=FindingRecord)
 async def get_finding(
     finding_id: str, http_request: Request, version_id: str | None = None
-) -> dict:
+) -> dict[str, Any]:
     """Get a finding, its anchors resolved against version_id or the agent's current version."""
     try:
         return _resolve(http_request, FindingService).get(finding_id, version_id)
@@ -1788,7 +1829,7 @@ async def set_finding_status(
     request: SetFindingStatusRequest,
     background_tasks: BackgroundTasks,
     http_request: Request,
-) -> dict:
+) -> FindingRow:
     """Set a finding's status: open (reopen), false_positive or wont_fix.
 
     Closing it proposes guidelines in the background."""
@@ -1854,7 +1895,7 @@ def _propose_guidelines(
 
 def _set_finding_status(
     http_request: Request, finding_ids: list[str], status: FindingStatus, agent_id: str | None
-) -> list[dict]:
+) -> list[FindingRow]:
     try:
         return _resolve(http_request, FindingService).set_status(
             finding_ids, status.value, agent_id
@@ -2111,7 +2152,9 @@ async def set_skill_notes(
 
 
 @router.post("/results/{result_id}/apply-fix")
-async def apply_fix(result_id: str, body: dict, http_request: Request, response: Response) -> dict:
+async def apply_fix(
+    result_id: str, body: dict[str, Any], http_request: Request, response: Response
+) -> dict[str, Any]:
     """Apply proposed changes to a copy of the graph and rerun the test.
 
     Non-destructive: does not persist changes. Deprecated, like the flat location
@@ -2127,7 +2170,7 @@ async def apply_fix(result_id: str, body: dict, http_request: Request, response:
 
     # Load metrics config for global metrics
     session = _db_session(http_request)
-    db_result = session.get(ResultModel, result_id)
+    db_result = cast(ResultModel, session.get(ResultModel, result_id))
     run = session.get(RunModel, db_result.run_id)
     metrics_config = (
         _resolve(http_request, AgentService).get_metrics_config(run.agent_id) if run else None
@@ -2147,8 +2190,8 @@ async def apply_fix(result_id: str, body: dict, http_request: Request, response:
 
 @router.post("/results/{result_id}/revise-fix")
 async def revise_fix_endpoint(
-    result_id: str, body: dict, http_request: Request, response: Response
-) -> dict:
+    result_id: str, body: dict[str, Any], http_request: Request, response: Response
+) -> dict[str, Any]:
     """Revise a fix given the previous attempts, each applied to the agent's current graph.
 
     Body: "diagnosis", and either "attempts" (apply-fix responses, in order) or the
@@ -2191,7 +2234,9 @@ async def revise_fix_endpoint(
 
 
 @router.post("/agents/{agent_id}/save-fix")
-async def save_fix(agent_id: str, body: dict, http_request: Request, response: Response) -> dict:
+async def save_fix(
+    agent_id: str, body: dict[str, Any], http_request: Request, response: Response
+) -> dict[str, Any]:
     """Persist proposed changes to the agent graph.
 
     Applies changes and saves the modified graph. Deprecated."""
@@ -2213,13 +2258,14 @@ async def save_fix(agent_id: str, body: dict, http_request: Request, response: R
 
 
 @router.post("/agents/{agent_id}/decompose")
-async def decompose_agent(agent_id: str, http_request: Request) -> dict:
+async def decompose_agent(agent_id: str, http_request: Request) -> dict[str, Any]:
     """Decompose an agent into sub-agents with orchestrator manifest.
 
     Optional body: {"model": "provider/model-name", "num_agents": 0}
     """
     _agent, graph = _load_agent_graph(http_request, agent_id)
 
+    body: Any
     try:
         body = await http_request.json()
     except Exception:
@@ -2305,14 +2351,9 @@ async def run_websocket(websocket: WebSocket, run_id: str):
         coordinator.detach(run_id, websocket)
 
 
-@router.websocket("/agents/{agent_id}/runs/ws")
-async def agent_runs_websocket(websocket: WebSocket, agent_id: str):
-    """WebSocket pushing `run_updated` / `run_deleted` events for an agent's runs.
-
-    Sends `subscribed` once attached; clients refetch then to cover any gap."""
-    feed = websocket.app.state.container.resolve(RunFeed)
+async def _serve_feed(websocket: WebSocket, feed: PushFeed, channel: str) -> None:
     await websocket.accept()
-    await feed.attach(agent_id, websocket)
+    await feed.attach(channel, websocket)
     try:
         await websocket.send_json({"type": "subscribed"})
         while True:
@@ -2320,7 +2361,25 @@ async def agent_runs_websocket(websocket: WebSocket, agent_id: str):
     except WebSocketDisconnect:
         pass
     finally:
-        feed.detach(agent_id, websocket)
+        feed.detach(channel, websocket)
+
+
+@router.websocket("/agents/ws")
+async def agents_websocket(websocket: WebSocket):
+    """WebSocket pushing `agents_changed` when an agent is created, renamed or deleted.
+
+    Sends `subscribed` once attached; clients refetch then to cover any gap."""
+    feed = websocket.app.state.container.resolve(AgentFeed)
+    await _serve_feed(websocket, feed, AgentFeed.CHANNEL)
+
+
+@router.websocket("/agents/{agent_id}/runs/ws")
+async def agent_runs_websocket(websocket: WebSocket, agent_id: str):
+    """WebSocket pushing `run_updated` / `run_deleted` events for an agent's runs.
+
+    Sends `subscribed` once attached; clients refetch then to cover any gap."""
+    feed = websocket.app.state.container.resolve(RunFeed)
+    await _serve_feed(websocket, feed, agent_id)
 
 
 @router.post("/agents/{agent_id}/runs")
@@ -2329,7 +2388,7 @@ async def start_run(
     request: StartRunRequest,
     background_tasks: BackgroundTasks,
     http_request: Request,
-) -> dict:
+) -> dict[str, Any]:
     """Start a new test run. Tests execute in background, poll GET /runs/{id} for results."""
     _require_agent(http_request, agent_id)
 
@@ -2471,6 +2530,7 @@ async def start_call(
             call_repo,
             dynamic_variables=dynamic_variables or None,
             persona=persona,
+            test_model=test_case.llm_model if test_case else None,
             max_turns=request.max_turns if request else None,
             test_id=request.test_id if request else None,
             on_caller_done=_save_run if persona is not None else None,
@@ -2492,7 +2552,7 @@ async def get_call(call_id: str, http_request: Request) -> CallStatusResponse:
     call_manager = _resolve(http_request, CallManager)
     active_call = call_manager.get_active_call(call_id)
 
-    transcript = call.get("transcript_json", [])
+    transcript = call["transcript_json"] or []
     if active_call:
         transcript = active_call.transcript
 
@@ -2508,7 +2568,7 @@ async def get_call(call_id: str, http_request: Request) -> CallStatusResponse:
 
 
 @router.post("/calls/{call_id}/end")
-async def end_call(call_id: str, http_request: Request) -> dict:
+async def end_call(call_id: str, http_request: Request) -> dict[str, Any]:
     """End a live call and save the transcript as a run."""
     call_repo = _resolve(http_request, CallRepository)
     call = call_repo.get(call_id)
@@ -2525,7 +2585,9 @@ async def end_call(call_id: str, http_request: Request) -> dict:
     # Re-fetch call to get final transcript and timestamps
     call = call_repo.get(call_id)
     test_case = _load_test_case(http_request, call.get("test_id") if call else None)
-    run_id = await _resolve(http_request, RunService).save_call_as_run(call, test_case=test_case)
+    run_id = await _resolve(http_request, RunService).save_call_as_run(
+        cast(CallRow, call), test_case=test_case
+    )
 
     return {"status": "ended", "call_id": call_id, "run_id": run_id}
 
@@ -2611,7 +2673,7 @@ async def start_chat(
 
 
 @router.post("/chats/{chat_id}/end")
-async def end_chat_session(chat_id: str, http_request: Request) -> dict:
+async def end_chat_session(chat_id: str, http_request: Request) -> dict[str, Any]:
     """End a text chat session and save the transcript as a run."""
     call_repo = _resolve(http_request, CallRepository)
     call = call_repo.get(chat_id)
@@ -2627,7 +2689,7 @@ async def end_chat_session(chat_id: str, http_request: Request) -> dict:
 
     # Re-fetch call to get final transcript and timestamps
     call = call_repo.get(chat_id)
-    run_id = await _resolve(http_request, RunService).save_call_as_run(call)
+    run_id = await _resolve(http_request, RunService).save_call_as_run(cast(CallRow, call))
 
     return {"status": "ended", "chat_id": chat_id, "run_id": run_id}
 
@@ -2653,7 +2715,9 @@ async def chat_websocket(websocket: WebSocket, chat_id: str):
     try:
         # Send initial state
         active_chat = chat_manager.get_active_chat(chat_id)
-        transcript = active_chat.transcript if active_chat else (call.get("transcript_json") or [])
+        transcript: list[dict[str, Any]] = (
+            active_chat.transcript if active_chat else (call.get("transcript_json") or [])
+        )
         state_msg = {
             "type": "state",
             "chat": {

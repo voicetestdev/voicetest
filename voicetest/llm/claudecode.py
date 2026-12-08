@@ -1,6 +1,7 @@
 """Claude Code CLI LLM provider."""
 
 import asyncio
+from collections.abc import Callable
 import json
 import logging
 import os
@@ -8,11 +9,14 @@ import re
 import shutil
 import subprocess
 from typing import Any
+from typing import cast
 
 import dspy
 from dspy.adapters.chat_adapter import ChatAdapter
 from dspy.clients.cache import request_cache
-import litellm
+from litellm.exceptions import APIConnectionError
+from litellm.exceptions import RateLimitError
+from litellm.exceptions import Timeout
 
 from voicetest.exceptions import QuotaExhaustedError
 
@@ -36,9 +40,10 @@ class ClaudeCodeLM(dspy.LM):
     # Claude Code sessions add their own formatting context which interferes
     # with JSON/BAML adapters. Use ChatAdapter (text format) instead.
     preferred_adapter = ChatAdapter()
+    model: str
 
-    def __init__(self, model: str = "claudecode/sonnet", **kwargs):
-        super().__init__(model=model, **kwargs)
+    def __init__(self, model: str = "claudecode/sonnet", **kwargs: Any):
+        super().__init__(model=model, **kwargs)  # pyright: ignore[reportUnknownMemberType]
         self.variant = model.split("/", 1)[1] if "/" in model else model
         self._check_available()
 
@@ -50,14 +55,16 @@ class ClaudeCodeLM(dspy.LM):
 
     def _messages_to_prompt(self, messages: list[dict[str, Any]]) -> str:
         """Convert chat messages to a single prompt string."""
-        parts = []
+        parts: list[str] = []
         for msg in messages:
             role = msg.get("role", "user")
             content = msg.get("content", "")
             if isinstance(content, list):
                 # Handle content blocks (e.g., [{"type": "text", "text": "..."}])
-                text_parts = [
-                    block.get("text", "") for block in content if block.get("type") == "text"
+                text_parts: list[str] = [
+                    block.get("text", "")
+                    for block in cast(list[dict[str, Any]], content)
+                    if block.get("type") == "text"
                 ]
                 content = "\n".join(text_parts)
             if role == "system":
@@ -72,7 +79,7 @@ class ClaudeCodeLM(dspy.LM):
         self,
         prompt: str | None = None,
         messages: list[dict[str, Any]] | None = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """Send prompt to Claude Code CLI, with DSPy cache integration."""
         messages = messages or [{"role": "user", "content": prompt}]
@@ -96,9 +103,12 @@ class ClaudeCodeLM(dspy.LM):
             f"{ClaudeCodeLM.__module__}.{ClaudeCodeLM.__qualname__}._run_cli"
         )
 
-        completion = self._run_cli
+        completion: Callable[..., list[dict[str, Any]]] = self._run_cli
         if self.cache:
-            completion = request_cache(cache_arg_name="request")(completion)
+            completion = cast(
+                Callable[..., list[dict[str, Any]]],
+                request_cache(cache_arg_name="request")(completion),
+            )
 
         return completion(
             request=request,
@@ -109,7 +119,7 @@ class ClaudeCodeLM(dspy.LM):
         self,
         prompt: str | None = None,
         messages: list[dict[str, Any]] | None = None,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         return await asyncio.to_thread(self.__call__, prompt, messages, **kwargs)
 
@@ -117,7 +127,7 @@ class ClaudeCodeLM(dspy.LM):
         self,
         request: dict[str, Any],
         timeout: int = DEFAULT_CLAUDECODE_TIMEOUT,
-        **kwargs,
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """Execute the Claude CLI subprocess."""
         messages = request.get("messages", [])
@@ -140,7 +150,7 @@ class ClaudeCodeLM(dspy.LM):
         except subprocess.TimeoutExpired as err:
             # Translate to litellm.Timeout so with_retry treats it as retryable
             # alongside other timeout errors (see voicetest/retry.py:RETRYABLE_EXCEPTIONS).
-            raise litellm.Timeout(
+            raise Timeout(
                 message=f"Claude Code CLI timed out after {timeout}s",
                 model=self.model,
                 llm_provider="claudecode",
@@ -179,15 +189,13 @@ class ClaudeCodeLM(dspy.LM):
                         api_status,
                         error_msg,
                     )
-                    raise litellm.Timeout(
-                        message=detail, model=self.model, llm_provider="claudecode"
-                    )
+                    raise Timeout(message=detail, model=self.model, llm_provider="claudecode")
                 if api_status == 429:
                     logger.warning(
                         "Claude Code rate limit, translating to litellm.RateLimitError: %s",
                         error_msg,
                     )
-                    raise litellm.RateLimitError(
+                    raise RateLimitError(
                         message=detail, model=self.model, llm_provider="claudecode"
                     )
                 if 500 <= api_status < 600:
@@ -196,7 +204,7 @@ class ClaudeCodeLM(dspy.LM):
                         api_status,
                         error_msg,
                     )
-                    raise litellm.APIConnectionError(
+                    raise APIConnectionError(
                         message=detail, model=self.model, llm_provider="claudecode"
                     )
             raise RuntimeError(f"Claude Code error: {error_msg}")

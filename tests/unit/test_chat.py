@@ -2,12 +2,16 @@
 
 import asyncio
 import json
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
 import pytest
 
 from voicetest.exceptions import QuotaExhaustedError
+from voicetest.llm import _invoke_callback
+from voicetest.llm.base import OnTokenCallback
 from voicetest.settings import Settings
 from voicetest.web.chat import ActiveChat
 from voicetest.web.chat import ChatManager
@@ -23,7 +27,7 @@ class _EmptySettingsService:
 @pytest.fixture
 def chat_manager():
     """Create a ChatManager instance."""
-    return ChatManager(_EmptySettingsService())
+    return ChatManager(cast(Any, _EmptySettingsService()))
 
 
 @pytest.fixture
@@ -358,6 +362,33 @@ class TestChatManagerProcessMessage:
             "advance-start",
             "advance-end",
         ]
+
+
+class TestChatManagerStreaming:
+    async def test_streamed_tokens_are_broadcast(self, chat_manager, call_repo, single_node_graph):
+        result = await chat_manager.start_chat(
+            "agent-1", single_node_graph, call_repo, agent_model="groq/llama-3.1-8b-instant"
+        )
+        chat_id = result["chat_id"]
+        ws = AsyncMock()
+        await chat_manager.attach_websocket(chat_id, ws)
+
+        async def streaming_advance(on_token: OnTokenCallback):
+            await _invoke_callback(on_token, "Hel")
+            await _invoke_callback(on_token, "lo")
+            return MagicMock(end_call_invoked=False)
+
+        mock_engine = MagicMock()
+        mock_engine.add_user_message = AsyncMock()
+        mock_engine.advance = AsyncMock(side_effect=streaming_advance)
+        mock_engine.transcript = []
+        chat_manager.get_active_chat(chat_id).engine = mock_engine
+
+        await chat_manager.process_message(chat_id, "hello", call_repo)
+
+        sent = [json.loads(call.args[0]) for call in ws.send_text.call_args_list]
+        assert [m["content"] for m in sent if m["type"] == "token"] == ["Hel", "lo"]
+        assert [m for m in sent if m["type"] == "error"] == []
 
 
 class TestChatManagerQuotaExhausted:

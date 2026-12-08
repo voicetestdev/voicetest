@@ -7,6 +7,8 @@ task.
 """
 
 import asyncio
+from collections.abc import Awaitable
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from voicetest.exceptions import QuotaExhaustedError
@@ -20,6 +22,7 @@ from voicetest.services.runs import RunService
 from voicetest.services.testing.cases import TestCaseService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.services.versions import AgentVersionService
+from voicetest.storage.records import TestCaseRow
 from voicetest.util.concurrency import run_bounded
 from voicetest.util.retry import RetryError
 from voicetest.web.coordinator import RunCoordinator
@@ -31,7 +34,7 @@ class RunJob:
 
     run_id: str
     agent_id: str
-    test_records: list[dict]
+    test_records: list[TestCaseRow]
     result_ids: dict[str, str]
     options: RunOptions
 
@@ -73,7 +76,7 @@ class RunRunner:
         )
         quota_exhausted = asyncio.Event()
 
-        async def run_one(test_record: dict) -> None:
+        async def run_one(test_record: TestCaseRow) -> None:
             await self._run_one(job, test_record, graph, options, metrics_config, quota_exhausted)
 
         try:
@@ -109,7 +112,7 @@ class RunRunner:
     async def _run_one(
         self,
         job: RunJob,
-        test_record: dict,
+        test_record: TestCaseRow,
         graph: AgentGraph,
         options: RunOptions,
         metrics_config: MetricsConfig | None,
@@ -211,8 +214,10 @@ class RunRunner:
                 },
             )
 
-    def _make_on_turn(self, run_id: str, result_id: str, transcript_ref: list[Message]):
-        async def on_turn(transcript: list) -> None:
+    def _make_on_turn(
+        self, run_id: str, result_id: str, transcript_ref: list[Message]
+    ) -> Callable[[list[Message]], Awaitable[None]]:
+        async def on_turn(transcript: list[Message]) -> None:
             if self._coordinator.is_run_cancelled(run_id) or self._coordinator.is_test_cancelled(
                 run_id, result_id
             ):
@@ -231,7 +236,7 @@ class RunRunner:
 
         return on_turn
 
-    def _make_on_token(self, run_id: str, result_id: str):
+    def _make_on_token(self, run_id: str, result_id: str) -> Callable[[str, str], Awaitable[None]]:
         async def on_token(token: str, source: str) -> None:
             await self._coordinator.broadcast(
                 run_id,
@@ -245,7 +250,9 @@ class RunRunner:
 
         return on_token
 
-    def _make_on_error(self, run_id: str, result_id: str):
+    def _make_on_error(
+        self, run_id: str, result_id: str
+    ) -> Callable[[RetryError], Awaitable[None]]:
         async def on_error(error: RetryError) -> None:
             await self._coordinator.broadcast(
                 run_id,

@@ -1,5 +1,7 @@
 """Snippet service: CRUD and DRY analysis for agent prompt snippets."""
 
+from typing import Any
+
 from voicetest.models.agent import AgentGraph
 from voicetest.services.agents import AgentService
 from voicetest.services.versions import AgentVersionService
@@ -50,7 +52,7 @@ class SnippetService:
         graph, _version = self._versions.commit(agent_id, None, edit)
         return graph.snippets
 
-    def analyze_dry(self, agent_id: str) -> dict:
+    def analyze_dry(self, agent_id: str) -> dict[str, Any]:
         """Run auto-DRY analysis on an agent's prompts."""
         _agent, graph = self._agents.load_graph(agent_id)
         result = suggest_snippets(graph)

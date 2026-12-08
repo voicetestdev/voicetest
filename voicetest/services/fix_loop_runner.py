@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from typing import Any
+from typing import cast
 
 from sqlalchemy.orm import Session
 
@@ -15,10 +17,11 @@ from voicetest.services.guidelines import GuidelineService
 from voicetest.services.replay import Replayer
 from voicetest.services.runs import RunService
 from voicetest.services.versions import AgentVersionService
+from voicetest.storage.records import FixLoopRow
 from voicetest.storage.repositories import FixAttemptRepository
 from voicetest.storage.repositories import FixLoopRepository
 from voicetest.web.coordinator import RunCoordinator
-from voicetest.web.run_feed import RunFeed
+from voicetest.web.feeds import RunFeed
 
 
 _logger = logging.getLogger(__name__)
@@ -56,7 +59,7 @@ class FixLoopRunner:
     async def execute(self, job: FixLoopJob) -> LoopOutcome | None:
         if not self._coordinator.is_fix_loop_active(job.loop_id):
             self._coordinator.start_fix_loop(job.loop_id)
-        loop = self._loops.get(job.loop_id)
+        loop = cast(FixLoopRow, self._loops.get(job.loop_id))
         store = DbFixStore(
             loop,
             self._loops,
@@ -92,7 +95,7 @@ class FixLoopRunner:
 
     def _end(self, store: DbFixStore, status: FixLoopStatus, error: str) -> None:
         self._session.rollback()
-        fields = {"status": status, "completed": True}
+        fields: dict[str, Any] = {"status": status, "completed": True}
         if status == FixLoopStatus.CANCELLED:
             fields["stop_reason"] = StopReason.CANCELLED
         else:

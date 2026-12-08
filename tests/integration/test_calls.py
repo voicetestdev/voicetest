@@ -10,6 +10,8 @@ import json
 import select
 import subprocess
 import sys
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
@@ -32,16 +34,19 @@ def simple_graph() -> AgentGraph:
     return AgentGraph(
         source_type="custom",
         entry_node_id="greeting",
-        nodes={
-            "greeting": {
-                "id": "greeting",
-                "node_type": "conversation",
-                "state_prompt": "You are a helpful assistant. Say hello.",
-                "transitions": [],
-                "tools": [],
-                "metadata": {},
-            }
-        },
+        nodes=cast(
+            Any,
+            {
+                "greeting": {
+                    "id": "greeting",
+                    "node_type": "conversation",
+                    "state_prompt": "You are a helpful assistant. Say hello.",
+                    "transitions": [],
+                    "tools": [],
+                    "metadata": {},
+                }
+            },
+        ),
     )
 
 
@@ -195,6 +200,9 @@ class TestAgentWorkerWithLiveKit:
             stderr=subprocess.PIPE,
             text=True,
         )
+        assert process.stdin is not None
+        assert process.stdout is not None
+        assert process.stderr is not None
 
         process.stdin.write(graph_json)
         process.stdin.close()
@@ -263,7 +271,7 @@ class TestCallManager:
             api_secret="secret",
             voice_backend="local",
         )
-        return CallManager(_EmptySettings(), config)
+        return CallManager(cast(Any, _EmptySettings()), config)
 
     @pytest.fixture
     def mock_call_repo(self):

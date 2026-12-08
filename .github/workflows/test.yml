@@ -69,6 +69,10 @@ jobs:
       - name: Check formatting
         run: uv run ruff format --check voicetest/ tests/
 
+      - name: Type check
+        if: matrix.python-version == '3.12'
+        run: uv run basedpyright
+
       - name: Run Python unit tests
         run: uv run pytest tests/unit -v --tb=short
 

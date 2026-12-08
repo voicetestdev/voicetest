@@ -1,5 +1,8 @@
 """Tests for voicetest.models.agent module."""
 
+from typing import Any
+from typing import cast
+
 from pydantic import ValidationError
 import pytest
 
@@ -43,7 +46,7 @@ class TestTransitionCondition:
 
     def test_invalid_condition_type(self):
         with pytest.raises(ValidationError):
-            TransitionCondition(type="invalid_type", value="test")
+            TransitionCondition(type=cast(Any, "invalid_type"), value="test")
 
 
 class TestTransition:
@@ -185,8 +188,12 @@ class TestAgentGraph:
         }
         graph = AgentGraph(nodes=nodes, entry_node_id="a", source_type="custom")
 
-        assert graph.get_node("a").state_prompt == "Node A"
-        assert graph.get_node("b").state_prompt == "Node B"
+        node_a = graph.get_node("a")
+        node_b = graph.get_node("b")
+        assert node_a is not None
+        assert node_b is not None
+        assert node_a.state_prompt == "Node A"
+        assert node_b.state_prompt == "Node B"
         assert graph.get_node("nonexistent") is None
 
     def test_graph_with_source_metadata(self):
@@ -267,7 +274,7 @@ class TestNodeType:
 
     def test_node_type_is_required(self):
         with pytest.raises(ValidationError):
-            AgentNode(id="greeting", state_prompt="Hello")
+            cast(Any, AgentNode)(id="greeting", state_prompt="Hello")
 
     def test_explicit_type_respected(self):
         node = AgentNode(

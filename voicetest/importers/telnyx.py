@@ -115,7 +115,7 @@ class TelnyxImporter:
             file_patterns=["*.json"],
         )
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Detect Telnyx format by checking for characteristic fields."""
         try:
             config = self._load_config(path_or_config)
@@ -123,7 +123,7 @@ class TelnyxImporter:
         except Exception:
             return False
 
-    def _is_telnyx_config(self, config: dict) -> bool:
+    def _is_telnyx_config(self, config: dict[str, Any]) -> bool:
         """Check if config is a Telnyx AI assistant configuration."""
         has_instructions = isinstance(config.get("instructions"), str) and bool(
             config.get("instructions")
@@ -147,7 +147,7 @@ class TelnyxImporter:
 
         return is_not_retell_llm and is_not_retell_cf and is_not_vapi and is_not_bland
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert Telnyx AI assistant config to AgentGraph."""
         raw_config = self._load_config(path_or_config)
         config = TelnyxAssistantConfig.model_validate(raw_config)
@@ -273,7 +273,7 @@ class TelnyxImporter:
 
         return metadata
 
-    def _load_config(self, path_or_config: str | Path | dict) -> dict[str, Any]:
+    def _load_config(self, path_or_config: str | Path | dict[str, Any]) -> dict[str, Any]:
         """Load config from path or return dict directly."""
         if isinstance(path_or_config, dict):
             return path_or_config

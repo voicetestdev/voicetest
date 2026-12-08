@@ -3,10 +3,12 @@
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+from typing import cast
 
 from voicetest.judges.metric import conversation_for_judge
 from voicetest.models.agent import AgentGraph
 from voicetest.models.events import JUDGE_INPUT_EVENTS
+from voicetest.models.events import JudgeEvent
 from voicetest.models.fix_loop import ACTIVE_STATUSES
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
@@ -22,12 +24,19 @@ from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.services.testing.execution import resolve_run_options
 from voicetest.services.versions import AgentVersionService
+from voicetest.storage.models import Result
+from voicetest.storage.records import CallRow
+from voicetest.storage.records import JsonObject
+from voicetest.storage.records import NewRunRow
+from voicetest.storage.records import ResultRow
+from voicetest.storage.records import RunSummaryRow
+from voicetest.storage.records import RunWithResultsRow
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import RunRepository
 from voicetest.storage.repositories import TestCaseRepository
 from voicetest.util.concurrency import run_bounded
 from voicetest.web.coordinator import RunCoordinator
-from voicetest.web.run_feed import RunFeed
+from voicetest.web.feeds import RunFeed
 
 
 _logger = logging.getLogger(__name__)
@@ -42,9 +51,9 @@ PURPOSE_REPLAY = "replay"
 class ReplayJob:
     run_id: str
     agent_id: str
-    started_at: datetime | str
+    started_at: str
     graph: AgentGraph
-    sources: list[dict]
+    sources: list[ResultRow]
     result_ids: list[str]
     params: ReplayParams
 
@@ -89,7 +98,7 @@ class RunService:
         *,
         purpose: str | None = None,
         agent_version_id: str | None = None,
-    ) -> dict:
+    ) -> NewRunRow:
         run = self._runs.create(
             agent_id,
             agent_version_id=agent_version_id,
@@ -106,7 +115,7 @@ class RunService:
 
     def list_runs(
         self, agent_id: str, limit: int = 50, offset: int = 0, include_fix_runs: bool = False
-    ) -> list[dict]:
+    ) -> list[RunSummaryRow]:
         return self._runs.list_for_agent_with_summary(
             agent_id, limit, offset=offset, include_fix_runs=include_fix_runs
         )
@@ -114,7 +123,7 @@ class RunService:
     def count_runs(self, agent_id: str, include_fix_runs: bool = False) -> int:
         return self._runs.count_for_agent(agent_id, include_fix_runs=include_fix_runs)
 
-    def get_run(self, run_id: str) -> dict | None:
+    def get_run(self, run_id: str) -> RunWithResultsRow | None:
         """Get a run with all results, enriched with dynamic variables."""
         run = self._runs.get_with_results(run_id)
         if not run:
@@ -126,7 +135,7 @@ class RunService:
             agent = self._agents.get(agent_id)
             tests_paths = agent.get("tests_paths") if agent else None
             all_tests = self._tests.list_for_agent_with_linked(agent_id, tests_paths)
-            dv_map = {}
+            dv_map: dict[str | None, JsonObject | None] = {}
             for tc in all_tests:
                 if tc["id"] in tc_ids and tc.get("dynamic_variables"):
                     dv_map[tc["id"]] = tc["dynamic_variables"]
@@ -140,7 +149,7 @@ class RunService:
     def add_result(
         self,
         run_id: str,
-        result,
+        result: TestResult,
         *,
         test_case_id: str | None = None,
         call_id: str | None = None,
@@ -167,13 +176,13 @@ class RunService:
         if ref:
             self._feed.publish(ref[0], {"type": "run_deleted", "run_id": run_id})
 
-    def create_pending_result(self, run_id: str, test_case_id: str, test_name: str) -> str:
+    def create_pending_result(self, run_id: str, test_case_id: str | None, test_name: str) -> str:
         """Create a pending result placeholder for a test."""
         result_id = self._runs.create_pending_result(run_id, test_case_id, test_name)
         self._publish(run_id=run_id)
         return result_id
 
-    def complete_result(self, result_id: str, result) -> None:
+    def complete_result(self, result_id: str, result: TestResult) -> None:
         """Mark a result as complete with test data."""
         self._runs.complete_result(result_id, result)
         self._publish(result_id=result_id)
@@ -193,20 +202,24 @@ class RunService:
         self._runs.complete(run_id)
         self._publish(run_id=run_id)
 
-    def update_transcript(self, result_id: str, transcript) -> None:
+    def update_transcript(self, result_id: str, transcript: list[Message]) -> None:
         """Update a result's transcript."""
         self._runs.update_transcript(result_id, transcript)
 
-    def result_to_dict(self, db_result) -> dict:
+    def result_to_dict(self, db_result: Result) -> ResultRow:
         """Render an ORM Result row as a plain dict (transport-shaped)."""
-        return self._runs._result_to_dict(db_result)
+        return self._runs._result_to_dict(db_result)  # pyright: ignore[reportPrivateUsage]
 
-    def update_audio_eval(self, result_id: str, transformed, audio_metrics) -> None:
+    def update_audio_eval(
+        self, result_id: str, transformed: list[Message], audio_metrics: list[MetricResult]
+    ) -> None:
         """Update a result with audio eval data."""
         self._runs.update_audio_eval(result_id, transformed, audio_metrics)
         self._publish(result_id=result_id)
 
-    async def save_call_as_run(self, call: dict, test_case: TestCase | None = None) -> str | None:
+    async def save_call_as_run(
+        self, call: CallRow, test_case: TestCase | None = None
+    ) -> str | None:
         """Convert a completed call into a Run with a single Result.
 
         Judges the test case's metrics (when known) plus the agent's global
@@ -232,7 +245,7 @@ class RunService:
         duration_ms = None
         if call.get("started_at") and call.get("ended_at"):
             started = datetime.fromisoformat(call["started_at"])
-            ended = datetime.fromisoformat(call["ended_at"])
+            ended = datetime.fromisoformat(cast(str, call["ended_at"]))
             duration_ms = int((ended - started).total_seconds() * 1000)
 
         turn_count = len(transcript) // 2
@@ -301,7 +314,9 @@ class RunService:
             duration_ms=duration_ms or 0,
             end_reason="user_ended",
             judge_input=judge_input,
-            events=conversation if judge_input == JUDGE_INPUT_EVENTS else [],
+            events=cast(list[JudgeEvent], conversation)
+            if judge_input == JUDGE_INPUT_EVENTS
+            else [],
         )
 
         run = self.create_run(
@@ -311,7 +326,7 @@ class RunService:
         self.complete(run["id"])
         return run["id"]
 
-    def add_result_from_call(self, run_id: str, call_id: str, test_result) -> str:
+    def add_result_from_call(self, run_id: str, call_id: str, test_result: TestResult) -> str:
         """Back-compat alias — prefer add_result(run_id, result, call_id=...)."""
         return self.add_result(run_id, test_result, call_id=call_id)
 
@@ -320,7 +335,7 @@ class RunService:
         agent_id: str,
         results: list[TestResult],
         metrics: dict[str, list[MetricResult]] | None = None,
-    ) -> dict:
+    ) -> RunWithResultsRow:
         """Persist a batch of imported call transcripts as a single Run.
 
         Creates one Run with N Results — each Result holds one call's transcript
@@ -357,9 +372,9 @@ class RunService:
         for result in results:
             self.add_result(run["id"], result)
         self.complete(run["id"])
-        return self.get_run(run["id"])
+        return cast(RunWithResultsRow, self.get_run(run["id"]))
 
-    def set_result_metrics(self, result_id: str, metrics: list[MetricResult]) -> dict:
+    def set_result_metrics(self, result_id: str, metrics: list[MetricResult]) -> ResultRow:
         result = self._runs.get_result(result_id)
         if result is None:
             raise ValueError(f"Result not found: {result_id}")
@@ -371,7 +386,7 @@ class RunService:
             status = result["status"]
         updated = self._runs.set_metrics(result_id, metrics, status)
         self._publish(result_id=result_id)
-        return updated
+        return cast(ResultRow, updated)
 
     def start_replay(self, source_run_id: str, options: RunOptions | None = None) -> ReplayJob:
         """Create a replay run for a source run and register it as active.
@@ -474,7 +489,9 @@ class RunService:
             }
         await self._coordinator.broadcast(job.run_id, event)
 
-    async def replay_run(self, source_run_id: str, options: RunOptions | None = None) -> dict:
+    async def replay_run(
+        self, source_run_id: str, options: RunOptions | None = None
+    ) -> RunWithResultsRow:
         job = self.start_replay(source_run_id, options)
         await self.execute_replay(job)
-        return self.get_run(job.run_id)
+        return cast(RunWithResultsRow, self.get_run(job.run_id))

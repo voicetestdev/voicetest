@@ -1,6 +1,8 @@
 """Tests for voicetest.importers.custom module."""
 
 from pathlib import Path
+from typing import Any
+from typing import cast
 
 import pytest
 
@@ -30,7 +32,7 @@ class TestCustomImporter:
         importer = CustomImporter()
         assert importer.can_import("string") is False
         assert importer.can_import({"dict": "value"}) is False
-        assert importer.can_import(123) is False
+        assert importer.can_import(cast(Any, 123)) is False
         assert importer.can_import(Path("/some/path")) is False
 
     def test_import_agent_from_function(self):

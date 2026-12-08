@@ -225,10 +225,13 @@ class TestFixLoop:
         assert outcome.stop_reason == StopReason.FIXED
         (history,) = fixer.revise_calls
         assert [a.iteration for a in history] == [1]
+        assert store.saved_graph is not None
         assert _prompt(store.saved_graph) == REFUNDS
         assert outcome.attempts[1].saved_version_id == outcome.saved_version_id
         assert store.finding_history == ["fix_proposed", "fixed"]
-        assert PHASE_REVISE in outcome.attempts[1].usage.phases
+        usage = outcome.attempts[1].usage
+        assert usage is not None
+        assert PHASE_REVISE in usage.phases
         assert all(a.base_version_id == "v1" for a in outcome.attempts)
         assert outcome.results[1].test_passed is True
 
@@ -281,6 +284,8 @@ class TestFixLoop:
         (attempt,) = outcome.attempts
         assert attempt.verdict == AttemptVerdict.FIXED
         other = attempt.outcomes[1]
+        assert other.divergence is not None
+        assert other.divergence.node_path is not None
         assert other.divergence.node_path.turn == 0
         assert other.metrics[0].outcome == MetricOutcomeKind.REGRESSED
         assert other.metrics[0].diverged is True
@@ -299,6 +304,8 @@ class TestFixLoop:
         (attempt,) = outcome.attempts
         assert attempt.verdict == AttemptVerdict.REGRESSED
         other = attempt.outcomes[1]
+        assert other.divergence is not None
+        assert other.divergence.text is not None
         assert other.divergence.text.turn == 0
         assert other.metrics[0].diverged is False
 

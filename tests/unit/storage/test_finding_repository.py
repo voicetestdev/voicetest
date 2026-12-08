@@ -23,7 +23,9 @@ def repo(session):
 
 @pytest.fixture
 def agent_id(session):
-    return AgentRepository(session).create(name="a", source_type="custom", graph_json="{}")["id"]
+    agent = AgentRepository(session).create(name="a", source_type="custom", graph_json="{}")
+    assert agent is not None
+    return agent["id"]
 
 
 @pytest.fixture
@@ -113,9 +115,9 @@ def test_list_filters(repo, agent_id, results):
         result_id=results["simulated"],
         status="wont_fix",
     )
-    other_agent = AgentRepository(repo.session).create(
-        name="b", source_type="custom", graph_json="{}"
-    )["id"]
+    other = AgentRepository(repo.session).create(name="b", source_type="custom", graph_json="{}")
+    assert other is not None
+    other_agent = other["id"]
     _create(repo, other_agent)
 
     def ids(**filters):

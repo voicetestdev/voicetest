@@ -40,7 +40,9 @@ def test_concurrent_edits_to_a_changed_linked_file_all_survive(tmp_path, monkeyp
     init_storage(container)
     path = tmp_path / "agent.json"
     path.write_text(json.dumps(_RETELL_CF))
-    agent_id = container.resolve(AgentService).create_agent(name="pg", path=str(path))["id"]
+    agent = container.resolve(AgentService).create_agent(name="pg", path=str(path))
+    assert agent is not None
+    agent_id = agent["id"]
     path.write_text(json.dumps({**_RETELL_CF, "global_prompt": "Be friendly. Edited on disk."}))
 
     writers = 8

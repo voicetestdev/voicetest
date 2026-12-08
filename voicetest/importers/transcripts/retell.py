@@ -16,6 +16,8 @@ from datetime import datetime
 import json
 from pathlib import Path
 from typing import Any
+from typing import Literal
+from typing import cast
 
 from voicetest.models.events import ROUTE_TOOL_PREFIX
 from voicetest.models.results import TRANSFER_TARGET_SPEAKER
@@ -25,7 +27,7 @@ from voicetest.models.results import ToolCall
 
 
 # Retell uses role="agent" for the bot; voicetest uses "assistant".
-_ROLE_MAP = {
+_ROLE_MAP: dict[str, Literal["user", "assistant", "system", "tool"]] = {
     "agent": "assistant",
     "user": "user",
     "system": "system",
@@ -52,18 +54,19 @@ def parse_retell(data: Any) -> list[TestResult]:
     return [_call_to_result(c) for c in calls]
 
 
-def _iter_call_objects(data: Any) -> Iterable[dict]:
+def _iter_call_objects(data: Any) -> Iterable[dict[str, Any]]:
     """Yield each call object regardless of envelope shape."""
     if isinstance(data, list):
-        for item in data:
+        for item in cast(list[Any], data):
             yield from _iter_call_objects(item)
         return
 
     if not isinstance(data, dict):
         return
+    data = cast(dict[str, Any], data)
 
     if "call" in data and isinstance(data["call"], dict) and _looks_like_call(data["call"]):
-        yield data["call"]
+        yield cast(dict[str, Any], data["call"])
         return
 
     if isinstance(data.get("items"), list):
@@ -74,25 +77,25 @@ def _iter_call_objects(data: Any) -> Iterable[dict]:
         yield data
 
 
-def _looks_like_call(obj: dict) -> bool:
+def _looks_like_call(obj: dict[str, Any]) -> bool:
     return any(key in obj for key in ("transcript_with_tool_calls", "transcript_object", "call_id"))
 
 
-def _call_to_result(call: dict) -> TestResult:
+def _call_to_result(call: dict[str, Any]) -> TestResult:
     entries = call.get("transcript_with_tool_calls")
     if isinstance(entries, list) and entries:
         transcript = _Transcript(call.get("start_timestamp"))
-        for entry in entries:
+        for entry in cast(list[Any], entries):
             if isinstance(entry, dict):
-                transcript.add(entry)
+                transcript.add(cast(dict[str, Any], entry))
         messages = transcript.messages
         nodes_visited = transcript.nodes_visited
         tools_called = transcript.tools_called
     else:
-        transcript_object = call.get("transcript_object") or []
+        transcript_object: list[Any] = call.get("transcript_object") or []
         messages = [_turn_to_message(t) for t in transcript_object if _turn_has_content(t)]
-        nodes_visited = []
-        tools_called = []
+        nodes_visited: list[str] = []
+        tools_called: list[ToolCall] = []
 
     duration_ms = call.get("duration_ms")
     if duration_ms is None:
@@ -126,11 +129,14 @@ def _call_to_result(call: dict) -> TestResult:
 def _string_values(values: Any) -> dict[str, str]:
     if not isinstance(values, dict):
         return {}
-    return {str(k): v if isinstance(v, str) else json.dumps(v) for k, v in values.items()}
+    return {
+        str(k): v if isinstance(v, str) else json.dumps(v)
+        for k, v in cast(dict[Any, Any], values).items()
+    }
 
 
-def _source_metadata(call: dict) -> dict[str, Any]:
-    metadata = {"platform": "retell"}
+def _source_metadata(call: dict[str, Any]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {"platform": "retell"}
     for key in ("agent_id", "agent_version", "call_type", "collected_dynamic_variables"):
         if call.get(key) is not None:
             metadata[key] = call[key]
@@ -139,14 +145,14 @@ def _source_metadata(call: dict) -> dict[str, Any]:
 
 def _parse_arguments(arguments: Any) -> dict[str, Any]:
     if isinstance(arguments, dict):
-        return arguments
+        return cast(dict[str, Any], arguments)
     if not isinstance(arguments, str) or not arguments.strip():
         return {}
     try:
         parsed = json.loads(arguments)
     except ValueError:
         return {"raw": arguments}
-    return parsed if isinstance(parsed, dict) else {"value": parsed}
+    return cast(dict[str, Any], parsed) if isinstance(parsed, dict) else {"value": parsed}
 
 
 class _Transcript:
@@ -158,7 +164,7 @@ class _Transcript:
         self._origin = start_timestamp if isinstance(start_timestamp, int) else None
         self._tool_messages: dict[str, tuple[Message, ToolCall]] = {}
 
-    def add(self, entry: dict) -> None:
+    def add(self, entry: dict[str, Any]) -> None:
         role = entry.get("role")
         match role:
             case "agent" | "user" | "transfer_target":
@@ -180,6 +186,8 @@ class _Transcript:
                 self._append(
                     Message(role="system", content=entry.get("content") or ""), {"injected": True}
                 )
+            case _:
+                pass
 
     def _metadata(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         metadata: dict[str, Any] = {"node_id": self._node} if self._node else {}
@@ -191,16 +199,17 @@ class _Transcript:
         self.messages.append(message)
         return message
 
-    def _timestamp(self, entry: dict) -> datetime | None:
+    def _timestamp(self, entry: dict[str, Any]) -> datetime | None:
         words = entry.get("words")
         if self._origin is None or not isinstance(words, list) or not words:
             return None
-        start = words[0].get("start") if isinstance(words[0], dict) else None
+        first: Any = cast(list[Any], words)[0]
+        start = cast(dict[str, Any], first).get("start") if isinstance(first, dict) else None
         if not isinstance(start, int | float):
             return None
         return datetime.fromtimestamp(self._origin / 1000 + start, UTC)
 
-    def _add_utterance(self, entry: dict, role: str) -> None:
+    def _add_utterance(self, entry: dict[str, Any], role: str) -> None:
         content = entry.get("content") or ""
         if not content:
             return
@@ -222,7 +231,7 @@ class _Transcript:
             return
         self._append(Message(role=mapped, content=content, timestamp=self._timestamp(entry)), extra)
 
-    def _add_transition(self, entry: dict) -> None:
+    def _add_transition(self, entry: dict[str, Any]) -> None:
         target = entry.get("new_node_id")
         if not target:
             return
@@ -240,7 +249,7 @@ class _Transcript:
             extra["transition_type"] = entry["transition_type"]
         self._append(Message(role="tool", content=f"Transitioned to {target}"), extra)
 
-    def _add_tool_call(self, entry: dict) -> None:
+    def _add_tool_call(self, entry: dict[str, Any]) -> None:
         name = entry.get("name") or "tool"
         arguments = _parse_arguments(entry.get("arguments"))
         extra: dict[str, Any] = {"tool_name": name, "arguments": arguments}
@@ -255,10 +264,10 @@ class _Transcript:
         if entry.get("tool_call_id"):
             self._tool_messages[entry["tool_call_id"]] = (message, tool_call)
 
-    def _add_tool_result(self, entry: dict) -> None:
+    def _add_tool_result(self, entry: dict[str, Any]) -> None:
         result = entry.get("content")
         result = result if isinstance(result, str) else json.dumps(result)
-        paired = self._tool_messages.pop(entry.get("tool_call_id"), None)
+        paired = self._tool_messages.pop(cast(str, entry.get("tool_call_id")), None)
         if paired is None:
             extra: dict[str, Any] = {"tool_name": "tool", "result": result}
             if entry.get("tool_call_id"):
@@ -273,11 +282,11 @@ class _Transcript:
         tool_call.result = result
 
 
-def _turn_to_message(turn: dict) -> Message:
+def _turn_to_message(turn: dict[str, Any]) -> Message:
     role = _ROLE_MAP.get(turn.get("role", "user"), "user")
     content = turn.get("content") or ""
     return Message(role=role, content=content)
 
 
 def _turn_has_content(turn: Any) -> bool:
-    return isinstance(turn, dict) and bool(turn.get("content"))
+    return isinstance(turn, dict) and bool(cast(dict[str, Any], turn).get("content"))

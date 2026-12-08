@@ -8,11 +8,12 @@ import pytest
 
 from voicetest.models.events import JUDGE_INPUT_EVENTS
 from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
+from voicetest.models.results import ModelRole
+from voicetest.models.results import ModelSource
 from voicetest.settings import DEFAULT_MODEL
 from voicetest.settings import Settings
+from voicetest.settings import choose_model
 from voicetest.settings import load_settings
-from voicetest.settings import resolve_model
-from voicetest.settings import resolve_model_with_source
 from voicetest.settings import save_settings
 from voicetest.web.rest import app
 
@@ -29,7 +30,7 @@ class TestSettings:
         assert settings.models.judge is None
         assert settings.run.max_turns == 50
         assert settings.run.verbose is False
-        assert settings.run.test_model_precedence is False
+        assert settings.run.global_model_precedence is False
         assert settings.env == {}
 
     def test_env_settings(self):
@@ -56,9 +57,11 @@ class TestSettings:
         assert os.environ.get("NEW_KEY") == "new-value"
 
     def test_custom_settings(self):
-        settings = Settings(
-            models={"agent": "ollama/llama3", "simulator": "gemini/gemini-1.5-flash"},
-            run={"max_turns": 10, "verbose": True},
+        settings = Settings.model_validate(
+            {
+                "models": {"agent": "ollama/llama3", "simulator": "gemini/gemini-1.5-flash"},
+                "run": {"max_turns": 10, "verbose": True},
+            }
         )
 
         assert settings.models.agent == "ollama/llama3"
@@ -74,9 +77,11 @@ class TestSettingsPersistence:
     def test_save_and_load(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
 
-        original = Settings(
-            models={"agent": "anthropic/claude-3-haiku"},
-            run={"max_turns": 5},
+        original = Settings.model_validate(
+            {
+                "models": {"agent": "anthropic/claude-3-haiku"},
+                "run": {"max_turns": 5},
+            }
         )
         save_settings(original, settings_file)
 
@@ -96,9 +101,11 @@ class TestSettingsPersistence:
     def test_toml_format(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
 
-        settings = Settings(
-            models={"agent": "test/model"},
-            run={"verbose": True},
+        settings = Settings.model_validate(
+            {
+                "models": {"agent": "test/model"},
+                "run": {"verbose": True},
+            }
         )
         save_settings(settings, settings_file)
 
@@ -114,7 +121,9 @@ class TestSettingsPersistence:
 
     def test_judge_input_roundtrip_toml(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
-        save_settings(Settings(run={"judge_input": JUDGE_INPUT_EVENTS}), settings_file)
+        save_settings(
+            Settings.model_validate({"run": {"judge_input": JUDGE_INPUT_EVENTS}}), settings_file
+        )
 
         assert 'judge_input = "events"' in settings_file.read_text()
         assert Settings.load(settings_file).run.judge_input == JUDGE_INPUT_EVENTS
@@ -128,18 +137,18 @@ class TestSettingsPersistence:
 
     def test_start_speaker_roundtrip_toml(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
-        save_settings(Settings(run={"start_speaker": "user"}), settings_file)
+        save_settings(Settings.model_validate({"run": {"start_speaker": "user"}}), settings_file)
 
         assert 'start_speaker = "user"' in settings_file.read_text()
         assert Settings.load(settings_file).run.start_speaker == "user"
 
     def test_start_speaker_rejects_unknown_value(self):
         with pytest.raises(ValidationError):
-            Settings(run={"start_speaker": "nobody"})
+            Settings.model_validate({"run": {"start_speaker": "nobody"}})
 
     def test_judge_input_rejects_unknown_value(self):
         with pytest.raises(ValidationError):
-            Settings(run={"judge_input": "legacy"})
+            Settings.model_validate({"run": {"judge_input": "legacy"}})
 
     def test_partial_toml_uses_defaults(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
@@ -194,14 +203,14 @@ class TestExportSettings:
 
     def test_export_layout_false(self):
         """export.layout can be set to False."""
-        settings = Settings(export={"layout": False})
+        settings = Settings.model_validate({"export": {"layout": False}})
         assert settings.export.layout is False
 
     def test_export_layout_roundtrip_toml(self, tmp_path):
         """[export] section survives save/load roundtrip."""
         settings_file = tmp_path / ".voicetest.toml"
 
-        original = Settings(export={"layout": False})
+        original = Settings.model_validate({"export": {"layout": False}})
         save_settings(original, settings_file)
 
         content = settings_file.read_text()
@@ -215,7 +224,7 @@ class TestExportSettings:
         """[export] section with layout=true survives save/load."""
         settings_file = tmp_path / ".voicetest.toml"
 
-        original = Settings(export={"layout": True})
+        original = Settings.model_validate({"export": {"layout": True}})
         save_settings(original, settings_file)
 
         loaded = load_settings(settings_file)
@@ -232,8 +241,8 @@ class TestDiagnosisSettings:
 
     def test_roundtrip_toml(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
-        settings = Settings(
-            diagnosis={"score_tolerance": 0.25, "max_calls": 7, "write_skill_to_disk": True}
+        settings = Settings.model_validate(
+            {"diagnosis": {"score_tolerance": 0.25, "max_calls": 7, "write_skill_to_disk": True}}
         )
 
         save_settings(settings, settings_file)
@@ -267,54 +276,58 @@ class TestDiagnosisSettings:
         assert client.put("/api/settings", json=body).status_code == 422
 
 
-class TestResolveModel:
-    """Tests for resolve_model utility."""
-
-    def test_no_args_returns_default(self):
-        assert resolve_model() == DEFAULT_MODEL
-
-    def test_settings_value_wins_over_default(self):
-        assert resolve_model(settings_value="openai/gpt-4o") == "openai/gpt-4o"
-
-    def test_role_default_wins_over_system_default(self):
-        assert resolve_model(role_default="anthropic/claude-3-haiku") == "anthropic/claude-3-haiku"
-
-    def test_settings_value_wins_over_role_default(self):
-        result = resolve_model(
-            settings_value="openai/gpt-4o", role_default="anthropic/claude-3-haiku"
-        )
-        assert result == "openai/gpt-4o"
-
-    def test_test_model_precedence_makes_role_default_win(self):
-        result = resolve_model(
-            settings_value="openai/gpt-4o",
-            role_default="anthropic/claude-3-haiku",
-            test_model_precedence=True,
-        )
-        assert result == "anthropic/claude-3-haiku"
-
-    def test_test_model_precedence_without_role_default_uses_settings(self):
-        result = resolve_model(
-            settings_value="openai/gpt-4o",
-            test_model_precedence=True,
-        )
-        assert result == "openai/gpt-4o"
-
-    def test_test_model_precedence_no_settings_no_role_returns_default(self):
-        result = resolve_model(test_model_precedence=True)
-        assert result == DEFAULT_MODEL
+def _settings(agent=None, simulator=None, judge=None, precedence=False) -> Settings:
+    return Settings.model_validate(
+        {
+            "models": {"agent": agent, "simulator": simulator, "judge": judge},
+            "run": {"global_model_precedence": precedence},
+        }
+    )
 
 
-class TestResolveModelWithSource:
+class TestChooseModel:
     @pytest.mark.parametrize(
-        ("settings_value", "role_default", "precedence", "expected"),
+        ("configured", "own", "precedence", "expected"),
         [
-            (None, None, False, (DEFAULT_MODEL, "default")),
-            ("global/m", None, False, ("global/m", "global")),
-            (None, "role/m", False, ("role/m", "role")),
-            ("global/m", "role/m", False, ("global/m", "global")),
-            ("global/m", "role/m", True, ("role/m", "role")),
+            (None, None, False, (DEFAULT_MODEL, ModelSource.DEFAULT)),
+            ("global/m", None, False, ("global/m", ModelSource.GLOBAL)),
+            (None, "own/m", False, ("own/m", ModelSource.OWN)),
+            ("global/m", "own/m", False, ("own/m", ModelSource.OWN)),
+            ("global/m", "own/m", True, ("global/m", ModelSource.GLOBAL)),
+            (None, "own/m", True, ("own/m", ModelSource.OWN)),
+            (None, None, True, (DEFAULT_MODEL, ModelSource.DEFAULT)),
         ],
     )
-    def test_reports_source(self, settings_value, role_default, precedence, expected):
-        assert resolve_model_with_source(settings_value, role_default, precedence) == expected
+    def test_own_model_wins_unless_global_precedence(self, configured, own, precedence, expected):
+        settings = _settings(agent=configured, precedence=precedence)
+
+        choice = choose_model(ModelRole.AGENT, settings, own=own)
+
+        assert (choice.model, choice.source) == expected
+
+    @pytest.mark.parametrize("precedence", [False, True])
+    def test_override_beats_everything(self, precedence):
+        settings = _settings(agent="global/m", precedence=precedence)
+
+        choice = choose_model(ModelRole.AGENT, settings, own="own/m", override="flag/m")
+
+        assert (choice.model, choice.source) == ("flag/m", ModelSource.OVERRIDE)
+
+    def test_each_role_reads_its_own_setting(self):
+        settings = _settings(agent="a/m", simulator="s/m", judge="j/m")
+
+        chosen = [choose_model(role, settings).model for role in ModelRole]
+
+        assert chosen == ["a/m", "s/m", "j/m"]
+
+    def test_explicit_precedence_replaces_the_setting(self):
+        settings = _settings(agent="global/m", precedence=False)
+
+        choice = choose_model(ModelRole.AGENT, settings, own="own/m", global_precedence=True)
+
+        assert (choice.model, choice.source) == ("global/m", ModelSource.GLOBAL)
+
+    def test_reports_the_models_it_passed_over(self):
+        choice = choose_model(ModelRole.AGENT, _settings(agent="global/m"), own="own/m")
+
+        assert (choice.configured, choice.own) == ("global/m", "own/m")

@@ -61,7 +61,7 @@ class BlandImporter:
             file_patterns=["*.json"],
         )
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Detect Bland format by checking for characteristic fields."""
         try:
             config = self._load_config(path_or_config)
@@ -69,7 +69,7 @@ class BlandImporter:
         except Exception:
             return False
 
-    def _is_bland_config(self, config: dict) -> bool:
+    def _is_bland_config(self, config: dict[str, Any]) -> bool:
         """Check if config is a Bland AI inbound number configuration."""
         has_prompt = "prompt" in config
         has_phone = "phone_number" in config
@@ -100,7 +100,7 @@ class BlandImporter:
             and is_not_livekit
         )
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert Bland AI inbound config to AgentGraph."""
         raw_config = self._load_config(path_or_config)
         config = BlandInboundConfig.model_validate(raw_config)
@@ -130,7 +130,7 @@ class BlandImporter:
 
     def _convert_tools(self, tools: list[BlandTool]) -> list[ToolDefinition]:
         """Convert Bland tools to ToolDefinition."""
-        result = []
+        result: list[ToolDefinition] = []
         for tool in tools:
             result.append(
                 ToolDefinition(
@@ -170,7 +170,7 @@ class BlandImporter:
 
         return metadata
 
-    def _load_config(self, path_or_config: str | Path | dict) -> dict[str, Any]:
+    def _load_config(self, path_or_config: str | Path | dict[str, Any]) -> dict[str, Any]:
         """Load config from path or return dict directly."""
         if isinstance(path_or_config, dict):
             return path_or_config

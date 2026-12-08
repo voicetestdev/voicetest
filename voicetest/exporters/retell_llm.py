@@ -7,6 +7,7 @@ from voicetest.exporters.base import ExporterInfo
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import ToolDefinition
+from voicetest.models.agent import Transition
 
 
 class RetellLLMExporter:
@@ -42,6 +43,9 @@ def export_retell_llm(graph: AgentGraph) -> dict[str, Any]:
             result["begin_message"] = graph.source_metadata["begin_message"]
         if "model_temperature" in graph.source_metadata:
             result["model_temperature"] = graph.source_metadata["model_temperature"]
+
+    if graph.default_model:
+        result["model"] = graph.default_model
 
     terminal_node_ids, terminal_tools = _collect_terminal_nodes(graph)
 
@@ -93,7 +97,7 @@ def _extract_general_tools(
         node_tool_names = {t.name for t in node.tools}
         common_tool_names &= node_tool_names
 
-    general_tools = []
+    general_tools: list[ToolDefinition] = []
     seen_names: set[str] = set()
     for node in nodes_with_tools:
         for tool in node.tools:
@@ -150,7 +154,7 @@ def _convert_node_to_state(
     return state
 
 
-def _convert_transition_to_edge(transition) -> dict[str, Any]:
+def _convert_transition_to_edge(transition: Transition) -> dict[str, Any]:
     """Convert a Transition to a Retell LLM edge."""
     return {
         "destination_state_name": transition.target_node_id,

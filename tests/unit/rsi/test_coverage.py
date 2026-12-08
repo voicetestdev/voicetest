@@ -72,6 +72,17 @@ def test_traversed_edges(graph, path, expected):
     assert traversed_edges(graph, path) == expected
 
 
+def test_traversed_edges_skips_a_transition_without_an_id(graph):
+    graph.nodes["b"].transitions = [
+        Transition(
+            target_node_id="c",
+            condition=TransitionCondition(type="llm_prompt", value="go c"),
+        )
+    ]
+
+    assert traversed_edges(graph, ["a", "b", "c"]) == ["a-b"]
+
+
 def test_visit_coverage_counts_each_result_once(graph):
     nodes, edges = visit_coverage(
         graph,

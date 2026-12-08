@@ -22,6 +22,7 @@ import traceback
 
 from livekit import rtc
 from livekit.agents.voice import Agent
+from livekit.agents.voice import UserInputTranscribedEvent
 from livekit.plugins import silero
 
 from voicetest.engine.conversation import ConversationEngine
@@ -38,7 +39,9 @@ from voicetest.livecall.worker_io import output_status
 from voicetest.livecall.worker_io import output_transcript
 from voicetest.livecall.worker_io import streaming_stt
 from voicetest.models.agent import AgentGraph
-from voicetest.settings import resolve_model
+from voicetest.models.results import ModelRole
+from voicetest.settings import Settings
+from voicetest.settings import choose_model
 
 
 # The agent participant joins with this identity (see CallManager.generate_token).
@@ -78,7 +81,7 @@ def main() -> None:
     parser.add_argument(
         "--agent-model",
         default=None,
-        help="LLM model from global settings (overrides graph.default_model)",
+        help="Resolved agent model (overrides graph.default_model)",
     )
     parser.add_argument(
         "--dynamic-variables",
@@ -114,7 +117,7 @@ def main() -> None:
 
         room = rtc.Room()
         observer_room: rtc.Room | None = None
-        observer_tasks: list[asyncio.Task] = []
+        observer_tasks: list[asyncio.Task[None]] = []
 
         try:
             print(f"[agent-worker] connecting to {args.url}", file=sys.stderr, flush=True)
@@ -122,10 +125,9 @@ def main() -> None:
             output_status("connected")
             print("[agent-worker] connected to room", file=sys.stderr, flush=True)
 
-            resolved = resolve_model(
-                settings_value=args.agent_model,
-                role_default=graph.default_model,
-            )
+            resolved = choose_model(
+                ModelRole.AGENT, Settings(), own=graph.default_model, override=args.agent_model
+            ).model
             print(
                 f"[agent-worker] backend={args.backend}, model={resolved}",
                 file=sys.stderr,
@@ -171,8 +173,8 @@ def main() -> None:
 
             # Listen for user input transcriptions. Assistant transcripts are
             # emitted by VoicetestLLM via set_on_response (immediately, before TTS).
-            @session.on("user_input_transcribed")
-            def on_user_speech(event):
+            @session.on("user_input_transcribed")  # pyright: ignore[reportUnknownMemberType, reportUntypedFunctionDecorator]
+            def on_user_speech(event: UserInputTranscribedEvent):
                 if args.no_user_transcript:
                     return
                 if event.is_final and event.transcript:
@@ -181,7 +183,7 @@ def main() -> None:
             # Register room disconnect handler BEFORE starting session
             disconnect_event = asyncio.Event()
 
-            @room.on("disconnected")
+            @room.on("disconnected")  # pyright: ignore[reportUnknownMemberType, reportUntypedFunctionDecorator]
             def on_disconnect():
                 print("[agent-worker] room disconnected event", file=sys.stderr, flush=True)
                 disconnect_event.set()

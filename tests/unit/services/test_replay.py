@@ -21,6 +21,7 @@ from voicetest.services.replay import Replayer
 from voicetest.services.replay import ReplayParams
 from voicetest.services.runs import RunService
 from voicetest.services.testing.execution import TestExecutionService
+from voicetest.settings import DEFAULT_MODEL
 from voicetest.web.coordinator import RunCoordinator
 
 
@@ -96,6 +97,29 @@ class TestReplayer:
         await replayer.replay_call(graph, _call(), ReplayParams(options=RunOptions()))
 
         assert captured_runs[0]._dynamic_variables == {"name": "Dana"}
+
+    async def test_agent_default_model_drives_the_replayed_agent(
+        self, replayer, graph, captured_runs
+    ):
+        graph.default_model = "openai/agent-own"
+
+        await replayer.replay_call(graph, _call(), ReplayParams(options=RunOptions()))
+
+        assert captured_runs[0]._engine.model == "openai/agent-own"
+
+    async def test_run_model_overrides_the_agent_default(self, replayer, graph, captured_runs):
+        graph.default_model = "openai/agent-own"
+
+        await replayer.replay_call(
+            graph, _call(), ReplayParams(options=RunOptions(agent_model="ollama_chat/qwen2.5:3b"))
+        )
+
+        assert captured_runs[0]._engine.model == "ollama_chat/qwen2.5:3b"
+
+    async def test_replay_without_any_model_uses_the_default(self, replayer, graph, captured_runs):
+        await replayer.replay_call(graph, _call(), ReplayParams(options=RunOptions()))
+
+        assert captured_runs[0]._engine.model == DEFAULT_MODEL
 
     async def test_unjudged_import_stays_imported(self, replayer, graph, captured_runs):
         outcome = await replayer.replay_call(graph, _call(), ReplayParams(options=RunOptions()))

@@ -1,5 +1,8 @@
 """Tests for voicetest.util.retry module."""
 
+from typing import Any
+from typing import cast
+
 import dspy
 from dspy.utils.exceptions import AdapterParseError
 import httpx
@@ -237,7 +240,9 @@ class TestRetryableExceptions:
             call_count += 1
             if call_count < 3:
                 raise openai.APITimeoutError(
-                    request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+                    request=cast(
+                        Any, httpx.Request("POST", "https://api.openai.com/v1/chat/completions")
+                    )
                 )
             return "success"
 
@@ -288,7 +293,7 @@ class TestRetryableExceptions:
             if call_count < 3:
                 raise AdapterParseError(
                     adapter_name="JSONAdapter",
-                    signature=DummySig,
+                    signature=cast(Any, DummySig),
                     lm_response='{"NEW:experimentation": "..."}',
                 )
             return "success"

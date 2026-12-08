@@ -185,6 +185,9 @@ print(token.to_jwt())
             stderr=subprocess.PIPE,
             text=True,
         )
+        assert process.stdin is not None
+        assert process.stdout is not None
+        assert process.stderr is not None
 
         process.stdin.write(simple_graph_json)
         process.stdin.close()
