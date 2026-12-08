@@ -13,7 +13,6 @@
     currentAgentId,
     currentAgent,
     agentGraph,
-    isRunning,
     currentView,
     startRun,
     refreshAgent,
@@ -537,7 +536,6 @@
           <select
             value={concurrency}
             onchange={(e) => setConcurrency(Number(e.currentTarget.value))}
-            disabled={$isRunning}
           >
             {#each CONCURRENCY_LEVELS as level}
               <option value={level}>{level}</option>
@@ -547,14 +545,14 @@
         <button
           class="run-btn"
           onclick={runAllTests}
-          disabled={$isRunning || !$agentGraph || $testCases.length === 0}
+          disabled={!$agentGraph || $testCases.length === 0}
         >
-          {$isRunning ? "Running..." : "Run All"}
+          Run All
         </button>
         <button
           class="run-btn secondary"
           onclick={runSelectedTests}
-          disabled={$isRunning || !$agentGraph || selectedTestIds.length === 0}
+          disabled={!$agentGraph || selectedTestIds.length === 0}
         >
           Run Selected ({selectedTestIds.length})
         </button>
@@ -678,7 +676,7 @@
                       <button
                         class="small row-run"
                         onclick={() => runTests([record.id])}
-                        disabled={$isRunning || !$agentGraph}
+                        disabled={!$agentGraph}
                       >
                         Run
                       </button>

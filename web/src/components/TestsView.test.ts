@@ -161,6 +161,16 @@ describe("TestsView - Run Selected", () => {
     });
   });
 
+  it("keeps run controls enabled while another run is in progress", async () => {
+    isRunning.set(true);
+    render(TestsView);
+
+    expect(screen.getByRole("button", { name: "Run All" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("combobox").hasAttribute("disabled")).toBe(false);
+    const rowRun = screen.getAllByRole("button", { name: "Run" })[0];
+    expect(rowRun.hasAttribute("disabled")).toBe(false);
+  });
+
   it("should have Run Selected button enabled when a test is selected", async () => {
     render(TestsView);
 

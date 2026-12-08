@@ -1024,9 +1024,17 @@ export async function selectRun(agentId: string, runId: string): Promise<void> {
   }
 }
 
+function leaveViewedRun(nextRunId: string | null): void {
+  disconnectRunWebSocket();
+  if (get(currentRunId) !== nextRunId) {
+    resetCancelPending();
+    retryStatus.set({});
+  }
+}
+
 export async function loadRun(runId: string): Promise<void> {
   const seq = ++runLoadSeq;
-  disconnectRunWebSocket();
+  leaveViewedRun(runId);
   const run = await api.getRun(runId);
   if (seq !== runLoadSeq) return;
   currentRunWithResults.set(run);
@@ -1042,7 +1050,7 @@ export async function loadRun(runId: string): Promise<void> {
 
 export async function startRun(agentId: string, testIds?: string[], options?: Partial<RunOptions>): Promise<string> {
   runLoadSeq++;
-  disconnectRunWebSocket();
+  leaveViewedRun(null);
   isRunning.set(true);
   currentRunWithResults.set(null);
   currentRunId.set(null);
