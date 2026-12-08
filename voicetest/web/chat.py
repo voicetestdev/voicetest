@@ -9,12 +9,10 @@ from dataclasses import dataclass
 from dataclasses import field
 import logging
 from typing import Any
-from typing import cast
 from uuid import uuid4
 
 from voicetest.engine.conversation import ConversationEngine
 from voicetest.exceptions import QuotaExhaustedError
-from voicetest.llm import OnTokenCallback
 from voicetest.models.agent import AgentGraph
 from voicetest.models.test_case import RunOptions
 from voicetest.services.settings import SettingsService
@@ -125,7 +123,7 @@ class ChatManager:
                 )
 
                 # Define streaming token callback
-                async def on_token(token: str, source: str) -> None:
+                async def on_token(token: str) -> None:
                     await self._sessions.broadcast(
                         chat_id,
                         {"type": "token", "content": token},
@@ -133,7 +131,7 @@ class ChatManager:
 
                 # Process the turn
                 turn_result = await active_chat.engine.advance(
-                    on_token=cast(OnTokenCallback, on_token),
+                    on_token=on_token,
                 )
 
                 # Update transcript with agent response

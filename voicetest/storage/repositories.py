@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Any
 from typing import cast
+from typing import overload
 from uuid import NAMESPACE_URL
 from uuid import UUID
 from uuid import uuid4
@@ -87,6 +88,14 @@ def _is_missing_node_type(err: ValidationError) -> bool:
     """True iff every validation error is a missing `node_type` field."""
     errs = err.errors()
     return bool(errs) and all(e["type"] == "missing" and e["loc"][-1] == "node_type" for e in errs)
+
+
+@overload
+def _serialize_datetime(dt: datetime) -> str: ...
+
+
+@overload
+def _serialize_datetime(dt: datetime | None) -> str | None: ...
 
 
 def _serialize_datetime(dt: datetime | None) -> str | None:
@@ -937,7 +946,7 @@ class RunRepository:
             "agent_version_id": agent_version_id,
             "metrics_config_hash": metrics_config_hash,
             "purpose": purpose,
-            "started_at": now,
+            "started_at": _serialize_datetime(now),
             "completed_at": None,
         }
 
@@ -1123,7 +1132,9 @@ class RunRepository:
         rows = self.session.query(Result.dynamic_variables).filter(Result.run_id == run_id).all()
         return cast(list[dict[str, Any]], [row[0] for row in rows if row[0]])
 
-    def set_metrics(self, result_id: str, metrics: list[Any], status: str) -> ResultRow | None:
+    def set_metrics(
+        self, result_id: str, metrics: list[Any], status: str | None
+    ) -> ResultRow | None:
         db_result = self.session.get(Result, result_id)
         if not db_result:
             return None
@@ -1440,11 +1451,12 @@ class FindingRepository:
     def add_anchors(
         self, finding_id: str, anchors: list[dict[str, Any]], agent_version_id: str | None
     ) -> FindingRow | None:
-        if not self.session.get(Finding, finding_id):
+        finding = self.session.get(Finding, finding_id)
+        if not finding:
             return None
         try:
             self._add_anchors(finding_id, anchors, agent_version_id)
-            self._touch(finding_id)
+            self._touch(finding)
             self.session.commit()
         except Exception:
             self.session.rollback()
@@ -1452,11 +1464,12 @@ class FindingRepository:
         return self.get(finding_id)
 
     def add_evidence(self, finding_id: str, evidence: list[dict[str, Any]]) -> FindingRow | None:
-        if not self.session.get(Finding, finding_id):
+        finding = self.session.get(Finding, finding_id)
+        if not finding:
             return None
         try:
             self._add_evidence(finding_id, evidence)
-            self._touch(finding_id)
+            self._touch(finding)
             self.session.commit()
         except Exception:
             self.session.rollback()
@@ -1582,8 +1595,8 @@ class FindingRepository:
         self.session.expire_all()
         return self.get(finding.id)
 
-    def _touch(self, finding_id: str) -> None:
-        cast(Finding, self.session.get(Finding, finding_id)).updated_at = datetime.now(UTC)
+    def _touch(self, finding: Finding) -> None:
+        finding.updated_at = datetime.now(UTC)
 
     def _add_anchors(
         self, finding_id: str, anchors: list[dict[str, Any]], agent_version_id: str | None

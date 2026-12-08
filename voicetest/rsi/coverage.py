@@ -1,5 +1,4 @@
 from collections.abc import Iterable
-from typing import cast
 
 from pydantic import BaseModel
 
@@ -29,7 +28,8 @@ def traversed_edges(graph: AgentGraph, nodes_visited: list[str]) -> list[str]:
             continue
         candidates = [t.id for t in source.transitions if t.target_node_id == target_id]
         if len(candidates) == 1:
-            edges.append(cast(str, candidates[0]))
+            if candidates[0] is not None:
+                edges.append(candidates[0])
             continue
         setting = source.global_node_setting
         if not candidates and setting is not None and len(setting.go_back_conditions) == 1:

@@ -216,7 +216,9 @@ class Result(Base):
     nodes_visited: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     tools_called: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     models_used: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    judge_input: Mapped[str] = mapped_column(String, default=JUDGE_INPUT_TRANSCRIPT, nullable=True)
+    judge_input: Mapped[str | None] = mapped_column(
+        String, default=JUDGE_INPUT_TRANSCRIPT, nullable=True
+    )
     events_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     dynamic_variables: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     dynamic_variables_hash: Mapped[str | None] = mapped_column(String, nullable=True)

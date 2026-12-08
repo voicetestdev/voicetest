@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Any
 from typing import NotRequired
 from typing import TypedDict
@@ -17,8 +16,8 @@ class AgentRow(TypedDict):
     metrics_config: JsonObject | None
     start_speaker: str | None
     current_version_id: str | None
-    created_at: str | None
-    updated_at: str | None
+    created_at: str
+    updated_at: str
 
 
 class AgentVersionRow(TypedDict):
@@ -73,7 +72,7 @@ class NewRunRow(TypedDict):
     agent_version_id: str | None
     metrics_config_hash: str | None
     purpose: str | None
-    started_at: datetime
+    started_at: str
     completed_at: None
 
 
@@ -109,7 +108,7 @@ class ResultRow(TypedDict):
     nodes_visited: list[str] | None
     tools_called: list[JsonObject] | None
     models_used: JsonObject | None
-    judge_input: str
+    judge_input: str | None
     events_json: list[JsonObject] | None
     dynamic_variables: JsonObject | None
     dynamic_variables_hash: str | None
@@ -137,7 +136,7 @@ class CallRow(TypedDict):
     transcript_json: list[JsonObject] | None
     test_id: str | None
     agent_version_id: str | None
-    started_at: str | None
+    started_at: str
     ended_at: str | None
 
 

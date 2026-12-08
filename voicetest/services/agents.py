@@ -215,7 +215,7 @@ class AgentService:
         if source_path:
             _mtime, etag = check_file(source_path, agent_id)
         else:
-            etag = compute_etag(agent_id, cast(str, agent.get("updated_at", "")))
+            etag = compute_etag(agent_id, agent["updated_at"])
 
         if if_none_match and if_none_match == etag:
             return None, etag, True

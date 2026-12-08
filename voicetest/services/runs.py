@@ -51,7 +51,7 @@ PURPOSE_REPLAY = "replay"
 class ReplayJob:
     run_id: str
     agent_id: str
-    started_at: datetime | str
+    started_at: str
     graph: AgentGraph
     sources: list[ResultRow]
     result_ids: list[str]
@@ -244,7 +244,7 @@ class RunService:
 
         duration_ms = None
         if call.get("started_at") and call.get("ended_at"):
-            started = datetime.fromisoformat(cast(str, call["started_at"]))
+            started = datetime.fromisoformat(call["started_at"])
             ended = datetime.fromisoformat(cast(str, call["ended_at"]))
             duration_ms = int((ended - started).total_seconds() * 1000)
 
@@ -384,7 +384,7 @@ class RunService:
             status = "imported"
         else:
             status = result["status"]
-        updated = self._runs.set_metrics(result_id, metrics, cast(str, status))
+        updated = self._runs.set_metrics(result_id, metrics, status)
         self._publish(result_id=result_id)
         return cast(ResultRow, updated)
 

@@ -12,15 +12,33 @@ from fastapi.testclient import TestClient
 import pytest
 
 from voicetest.importers.retell import RetellImporter
+from voicetest.models.agent import AgentGraph
 from voicetest.models.results import MetricResult
 from voicetest.services.runs import RunService
 from voicetest.services.testing.cases import TestCaseService
 from voicetest.services.versions import AgentVersionService
+from voicetest.storage.models import Call
 from voicetest.storage.repositories import CallRepository
 from voicetest.web.calls import CallManager
 from voicetest.web.rest import StartCallRequest
 from voicetest.web.rest import app
 from voicetest.web.rest import start_call
+
+
+_CALL_GRAPH = AgentGraph.model_validate(
+    {
+        "source_type": "custom",
+        "entry_node_id": "main",
+        "nodes": {
+            "main": {
+                "id": "main",
+                "state_prompt": "Help the caller.",
+                "node_type": "conversation",
+                "transitions": [],
+            }
+        },
+    }
+)
 
 
 @pytest.fixture
@@ -95,6 +113,35 @@ class TestStartCallDeferredSave:
         assert run_id == "run-9"
         assert container.counts[RunService] == 1
         run_service.save_call_as_run.assert_awaited_once_with({"id": "call-1"}, test_case=test_case)
+
+
+class TestGetCallEndpoint:
+    def test_returns_status_and_transcript(self, db_client, make_agent, resolved):
+        agent = make_agent(graph=_CALL_GRAPH)
+        calls = resolved(CallRepository)
+        call = calls.create(agent["id"], room_name="room-1")
+        calls.update_transcript(call["id"], [{"role": "user", "content": "Hi"}])
+
+        response = db_client.get(f"/api/calls/{call['id']}")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["transcript"] == [{"role": "user", "content": "Hi"}]
+        assert body["started_at"] == call["started_at"]
+
+    def test_missing_stored_transcript_returns_an_empty_one(self, db_client, make_agent, resolved):
+        agent = make_agent(graph=_CALL_GRAPH)
+        calls = resolved(CallRepository)
+        call = calls.create(agent["id"], room_name="room-1")
+        record = calls.session.get(Call, call["id"])
+        assert record is not None
+        record.transcript_json = None
+        calls.session.commit()
+
+        response = db_client.get(f"/api/calls/{call['id']}")
+
+        assert response.status_code == 200
+        assert response.json()["transcript"] == []
 
 
 class TestHealthEndpoint:

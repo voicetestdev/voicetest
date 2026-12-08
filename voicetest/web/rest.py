@@ -65,6 +65,7 @@ from voicetest.models.diagnosis import Diagnosis as DiagnosisModel
 from voicetest.models.diagnosis import FixAttemptResult
 from voicetest.models.diagnosis import FixSuggestion
 from voicetest.models.diagnosis import PromptChange as PromptChangeModel
+from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
 from voicetest.models.events import JudgeEvent
 from voicetest.models.events import JudgeInput
 from voicetest.models.finding import FindingRecord
@@ -1598,7 +1599,7 @@ async def audio_eval_result(result_id: str, http_request: Request) -> dict[str, 
         transcript,
         test_case,
         metrics_config=metrics_config,
-        judge_input=cast(JudgeInput, db_result.judge_input),
+        judge_input=cast(JudgeInput, db_result.judge_input or JUDGE_INPUT_TRANSCRIPT),
     )
 
     # Update stored result with audio eval data
@@ -2550,7 +2551,7 @@ async def get_call(call_id: str, http_request: Request) -> CallStatusResponse:
     call_manager = _resolve(http_request, CallManager)
     active_call = call_manager.get_active_call(call_id)
 
-    transcript = call.get("transcript_json", [])
+    transcript = call["transcript_json"] or []
     if active_call:
         transcript = active_call.transcript
 
@@ -2559,8 +2560,8 @@ async def get_call(call_id: str, http_request: Request) -> CallStatusResponse:
         agent_id=call["agent_id"],
         room_name=call["room_name"],
         status=call["status"],
-        transcript=cast(list[dict[str, Any]], transcript),
-        started_at=cast(str, call["started_at"]),
+        transcript=transcript,
+        started_at=call["started_at"],
         ended_at=call.get("ended_at"),
     )
 

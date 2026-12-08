@@ -19,6 +19,7 @@ from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import StartSpeaker
 from voicetest.models.test_case import TestCase
 from voicetest.models.test_case import resolve_start_speaker
+from voicetest.settings import resolve_model
 from voicetest.util.retry import OnErrorCallback
 
 
@@ -83,7 +84,11 @@ class ConversationRunner:
         if not mock_mode:
             self._engine = ConversationEngine(
                 graph=graph,
-                model=cast(str, self.options.agent_model),
+                model=resolve_model(
+                    self.options.agent_model,
+                    graph.default_model,
+                    self.options.global_model_precedence,
+                ),
                 options=self.options,
                 dynamic_variables=dynamic_variables,
             )

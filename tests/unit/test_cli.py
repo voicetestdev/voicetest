@@ -1321,6 +1321,83 @@ class TestCLIDiagnose:
         assert len(attempt["changes_applied"]) == 1
         assert not save_path.exists()
 
+    def test_auto_fix_stops_when_the_revised_fix_still_changes_nothing(
+        self, cli_runner, tmp_path, temp_agent_file, temp_tests_file
+    ):
+        failing = [
+            MetricResult(
+                metric="Resolves billing", passed=False, reasoning="r", score=0.3, threshold=0.7
+            )
+        ]
+        results_path = tmp_path / "results.json"
+        results_path.write_text(
+            json.dumps(
+                [
+                    TestResult(
+                        test_name="Customer billing inquiry",
+                        status="fail",
+                        metric_results=failing,
+                    ).model_dump(mode="json")
+                ]
+            )
+        )
+        no_op = FixSuggestion(
+            changes=[
+                PromptChange(
+                    anchor=Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting"),
+                    original_text="Greet the customer warmly.",
+                    proposed_text="Greet the customer warmly.",
+                    rationale="r",
+                )
+            ],
+            summary="s",
+            confidence=0.5,
+        )
+        diagnosis = DiagnosisResult(
+            diagnosis=Diagnosis(fault_locations=[], root_cause="No refund guidance"),
+            fix=no_op,
+        )
+
+        with (
+            patch(
+                "voicetest.services.diagnosis.DiagnosisService.diagnose_failure",
+                return_value=diagnosis,
+            ),
+            patch(
+                "voicetest.services.diagnosis.DiagnosisService.revise_fix",
+                return_value=no_op,
+            ),
+            patch.object(
+                TestExecutionService,
+                "run_test",
+                return_value=TestResult(
+                    test_name="Customer billing inquiry", status="fail", metric_results=failing
+                ),
+            ),
+        ):
+            result = cli_runner.invoke(
+                main,
+                [
+                    "--json",
+                    "diagnose",
+                    "-a",
+                    str(temp_agent_file),
+                    "-t",
+                    str(temp_tests_file),
+                    "-r",
+                    str(results_path),
+                    "--auto-fix",
+                    "--max-iterations",
+                    "1",
+                ],
+            )
+
+        assert result.exit_code == 1
+        output = json.loads(result.output[result.output.index("{") :])
+        assert output["stop_reason"] == "duplicate_candidate"
+        assert output["verdict"] is None
+        assert output["fix_attempts"] == []
+
     def test_diagnose_shown_in_main_help(self, cli_runner):
         result = cli_runner.invoke(main, ["--help"])
 

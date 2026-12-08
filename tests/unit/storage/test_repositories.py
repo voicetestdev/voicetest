@@ -438,6 +438,16 @@ class TestRunRepository:
         assert record["started_at"] is not None
         assert record["completed_at"] is None
 
+    def test_create_returns_started_at_as_stored(self, run_repo, agent_repo, session):
+        agent = agent_repo.create(name="Agent", source_type="test", graph_json="{}")
+        record = run_repo.create(agent["id"])
+        session.expire_all()
+
+        run = run_repo.get_with_results(record["id"])
+
+        assert run is not None
+        assert record["started_at"] == run["started_at"]
+
     def test_timestamps_serialize_as_utc(self, run_repo, agent_repo, session):
         agent = agent_repo.create(name="Agent", source_type="test", graph_json="{}")
         record = run_repo.create(agent["id"])

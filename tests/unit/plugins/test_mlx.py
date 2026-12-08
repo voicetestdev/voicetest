@@ -1,20 +1,133 @@
 """Tests for MLX audio plugins (macOS/Apple Silicon).
 
-These tests require the 'macos' optional dependency group:
+Tests marked requires_mlx need the 'macos' optional dependency group:
     uv sync --extra macos
 """
 
 # ruff: noqa: PLC0415
-# `pytest.importorskip` below runs after module-level imports, so we defer
-# importing voicetest.plugins.mlx (which pulls in mlx_audio) into each test body.
 
+import importlib
+from pathlib import Path
+import sys
+import types
+from types import ModuleType
+from typing import Any
+
+from livekit import rtc
+from livekit.agents import stt
+from livekit.agents import tts
+import numpy as np
 import pytest
 
 
-# Skip all tests if mlx native library is not available (requires Apple Silicon)
-pytest.importorskip("mlx.core", reason="mlx requires Apple Silicon (libmlx.so not available)")
+def _mlx_available() -> bool:
+    try:
+        importlib.import_module("mlx.core")
+    except Exception:
+        return False
+    return True
 
 
+requires_mlx = pytest.mark.skipif(
+    not _mlx_available(), reason="mlx requires Apple Silicon (libmlx.so not available)"
+)
+
+
+CHUNK_SAMPLES = 2400
+
+
+class FakeKokoro:
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def generate(self, text: str, **_kwargs: Any) -> list[Any]:
+        self.texts.append(text)
+        chunk = types.SimpleNamespace(audio=np.full(CHUNK_SAMPLES, 0.25, dtype=np.float32))
+        return [chunk, chunk]
+
+
+class FakeTranscription:
+    def __init__(self) -> None:
+        self.audio_paths: list[str] = []
+
+    def __call__(self, model: str, audio: str) -> Any:
+        self.audio_paths.append(audio)
+        return types.SimpleNamespace(text=" hello there ")
+
+
+@pytest.fixture
+def transcribe() -> FakeTranscription:
+    return FakeTranscription()
+
+
+@pytest.fixture
+def mlx(monkeypatch: pytest.MonkeyPatch, transcribe: FakeTranscription) -> ModuleType:
+    names = [
+        "mlx_audio",
+        "mlx_audio.stt",
+        "mlx_audio.stt.generate",
+        "mlx_audio.tts",
+        "mlx_audio.tts.utils",
+    ]
+    modules = {name: ModuleType(name) for name in names}
+    vars(modules["mlx_audio.stt.generate"])["generate_transcription"] = transcribe
+    vars(modules["mlx_audio.tts.utils"])["load_model"] = lambda _name: FakeKokoro()
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.delitem(sys.modules, "voicetest.plugins.mlx", raising=False)
+    return importlib.import_module("voicetest.plugins.mlx")
+
+
+def _frame(samples: int) -> rtc.AudioFrame:
+    return rtc.AudioFrame(
+        data=b"\x00\x00" * samples,
+        sample_rate=16000,
+        num_channels=1,
+        samples_per_channel=samples,
+    )
+
+
+async def test_synthesize_returns_all_generated_audio(mlx: ModuleType):
+    kokoro_tts = mlx.MlxKokoroTTS()
+
+    audio = await kokoro_tts.synthesize("Hello there").collect()
+
+    assert audio.sample_rate == 24000
+    assert audio.samples_per_channel >= 2 * CHUNK_SAMPLES
+    assert kokoro_tts._model.texts == ["Hello there"]
+
+
+async def test_stream_synthesizes_pushed_text_as_one_segment(mlx: ModuleType):
+    kokoro_tts = mlx.MlxKokoroTTS()
+    stream = kokoro_tts.stream()
+
+    stream.push_text("Hello ")
+    stream.push_text("there")
+    stream.end_input()
+    events = [event async for event in stream]
+
+    assert kokoro_tts._model.texts == ["Hello there"]
+    assert {event.segment_id for event in events} == {events[0].segment_id}
+    assert sum(event.frame.samples_per_channel for event in events) >= 2 * CHUNK_SAMPLES
+    assert events[-1].is_final
+
+
+def test_capabilities_are_livekit_types(mlx: ModuleType):
+    assert isinstance(mlx.MlxKokoroTTS().capabilities, tts.TTSCapabilities)
+    assert isinstance(mlx.MlxWhisperSTT().capabilities, stt.STTCapabilities)
+
+
+async def test_recognize_accepts_a_single_frame(mlx: ModuleType, transcribe: FakeTranscription):
+    whisper = mlx.MlxWhisperSTT()
+
+    event = await whisper.recognize(_frame(1600))
+
+    assert event.alternatives[0].text == "hello there"
+    (audio_path,) = transcribe.audio_paths
+    assert not Path(audio_path).exists()
+
+
+@requires_mlx
 class TestMlxWhisperSTT:
     """Tests for MlxWhisperSTT speech-to-text."""
 
@@ -65,6 +178,7 @@ class TestMlxWhisperSTT:
             stt.stream()
 
 
+@requires_mlx
 class TestMlxKokoroTTS:
     """Tests for MlxKokoroTTS text-to-speech."""
 
@@ -120,6 +234,7 @@ class TestMlxKokoroTTS:
         assert tts.num_channels == 1
 
 
+@requires_mlx
 class TestMlxPluginsIntegration:
     """Integration tests requiring model loading (slower)."""
 

@@ -1,7 +1,6 @@
 """Textual widgets for voicetest TUI."""
 
 from typing import Any
-from typing import cast
 
 from textual.widgets import ListItem
 from textual.widgets import ListView
@@ -58,7 +57,7 @@ class TestList(ListView):
 
         for tc in test_cases:
             item = TestListItem(tc)
-            self._items[cast(Any, tc).id] = item
+            self._items[tc.name] = item
             self.append(item)
 
     def update_result(self, result: TestResult) -> None:

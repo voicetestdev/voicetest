@@ -16,6 +16,13 @@ User-facing changes by release. For the full commit log, see the [GitHub release
 - The agent view's Model row shows the agent's own model (editable), whether it's in use, and the global or default model actually used, struck through when it isn't.
 - **Start a run while another is going.** The Tests tab's Run All, Run Selected and per-test Run buttons, and the Parallel picker, no longer lock while a run is in progress. The new run opens in the Runs tab; earlier runs keep going and show their progress in the runs list.
 - Creating an agent from a file that isn't valid JSON reports "Invalid JSON: …" again; the message had been replaced by the bare parser error.
+- Chat replies stream into the chat view again; every streamed token failed with a TypeError and the chat showed an error instead.
+- The terminal UI (`voicetest run -i` / `voicetest tui`) no longer crashes when it lists tests, and results attach to the right test.
+- Replays, fix-loop attempts and other conversation runs now pick the agent model the same way test runs do: the agent's own model wins unless global precedence is on, and the default model is used when nothing is configured.
+- The MLX text-to-speech backend works with livekit-agents 1.x; it had failed every synthesis. MLX speech-to-text accepts a single audio frame and deletes its temporary WAV files.
+- `GET /api/calls/{id}` returns an empty transcript instead of a 500 error for calls with no stored transcript.
+- A newly created run reports `started_at` as an ISO string, the same as every other run response.
+- Coverage no longer records an empty edge id for transitions that have no id.
 - WebSockets for runs, calls and chats now connect to the port the web UI is served from. Previously they always used port 8000, so live updates didn't work when `voicetest serve` ran on another port.
 - **The storage database URL is now read from `VOICETEST_DATABASE_URL` instead of `DATABASE_URL`.** voicetest no longer picks up a `DATABASE_URL` set by another app in the same environment and runs its migrations against that database. If you store data in PostgreSQL, rename the variable before upgrading, or voicetest will fall back to the local DuckDB file. See [Configuration](configuration.md#environment-variables).
 - **PostgreSQL URLs with a driver, such as `postgresql+psycopg://`, are now recognised as PostgreSQL.** Previously they were treated like the local DuckDB file and every request shared one database session, so concurrent writes could fail.
