@@ -77,7 +77,6 @@ def sample_graph():
         nodes={
             "greeting": AgentNode(
                 id="greeting",
-                name="Greeting",
                 state_prompt="Say hello",
                 transitions=[],
                 node_type=NodeType.CONVERSATION,
@@ -449,7 +448,9 @@ class TestRunRepository:
 
         for field in ("started_at", "completed_at"):
             parsed = datetime.fromisoformat(run[field])
-            assert parsed.utcoffset().total_seconds() == 0
+            offset = parsed.utcoffset()
+            assert offset is not None
+            assert offset.total_seconds() == 0
             assert abs((datetime.now(UTC) - parsed).total_seconds()) < 60
 
     def test_results_store_hash_of_dynamic_variables(self, run_repo, agent_repo):

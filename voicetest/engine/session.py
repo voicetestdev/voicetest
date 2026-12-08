@@ -5,6 +5,10 @@ from collections.abc import Awaitable
 from collections.abc import Callable
 from dataclasses import dataclass
 from dataclasses import field
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import Protocol
+from typing import cast
 
 from voicetest.engine.conversation import ConversationEngine
 from voicetest.llm import _invoke_callback
@@ -13,12 +17,26 @@ from voicetest.models.results import Message
 from voicetest.models.results import ToolCall
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import StartSpeaker
+from voicetest.models.test_case import TestCase
 from voicetest.models.test_case import resolve_start_speaker
 from voicetest.util.retry import OnErrorCallback
 
 
+if TYPE_CHECKING:
+    from voicetest.simulator.user_sim import SimulatorResponse
+
+
 OnTurnCallback = Callable[[list[Message]], Awaitable[None] | None]
 OnTokenCallback = Callable[[str, str], Awaitable[None] | None]
+
+
+class UserSimulatorLike(Protocol):
+    async def generate(
+        self,
+        transcript: list[Message],
+        on_token: OnTokenCallback | None = None,
+        on_error: OnErrorCallback | None = None,
+    ) -> "SimulatorResponse | None": ...
 
 
 @dataclass
@@ -54,7 +72,7 @@ class ConversationRunner:
         graph: AgentGraph,
         options: RunOptions | None = None,
         mock_mode: bool = False,
-        dynamic_variables: dict | None = None,
+        dynamic_variables: dict[str, Any] | None = None,
     ):
         self.graph = graph
         self.options = options or RunOptions()
@@ -65,7 +83,7 @@ class ConversationRunner:
         if not mock_mode:
             self._engine = ConversationEngine(
                 graph=graph,
-                model=self.options.agent_model,
+                model=cast(str, self.options.agent_model),
                 options=self.options,
                 dynamic_variables=dynamic_variables,
             )
@@ -80,8 +98,8 @@ class ConversationRunner:
 
     async def run(
         self,
-        test_case: "TestCase",  # noqa: F821 - Forward reference
-        user_simulator: "UserSimulator",  # noqa: F821 - Forward reference
+        test_case: TestCase,
+        user_simulator: UserSimulatorLike,
         on_turn: OnTurnCallback | None = None,
         on_token: OnTokenCallback | None = None,
         on_error: OnErrorCallback | None = None,
@@ -92,16 +110,19 @@ class ConversationRunner:
 
         state = ConversationState()
 
-        agent_token_cb = None
+        agent_token_cb: Callable[[str], Awaitable[None]] | None = None
         if on_token and self.options.streaming:
 
-            async def agent_token_cb(token: str) -> None:
+            async def emit_agent_token(token: str) -> None:
                 await _invoke_callback(on_token, token, "agent")
 
-        self._engine._on_turn = on_turn
+            agent_token_cb = emit_agent_token
+
+        engine = cast(ConversationEngine, self._engine)
+        engine._on_turn = on_turn  # pyright: ignore[reportPrivateUsage]
 
         if self.start_speaker == "agent":
-            await self._engine.advance(
+            await engine.advance(
                 on_token=agent_token_cb,
                 on_error=on_error,
             )
@@ -112,7 +133,7 @@ class ConversationRunner:
             try:
                 sim_response = await asyncio.wait_for(
                     user_simulator.generate(
-                        self._engine.transcript,
+                        engine.transcript,
                         on_token=on_token if self.options.streaming else None,
                         on_error=on_error,
                     ),
@@ -126,11 +147,11 @@ class ConversationRunner:
                 state.end_reason = "simulator_exhausted"
                 break
 
-            await self._engine.add_user_message(sim_response.message)
+            await engine.add_user_message(sim_response.message)
 
             try:
                 await asyncio.wait_for(
-                    self._engine.advance(
+                    engine.advance(
                         on_token=agent_token_cb,
                         on_error=on_error,
                     ),
@@ -142,25 +163,25 @@ class ConversationRunner:
 
             state.turn_count += 1
 
-            if self._engine.end_call_invoked:
+            if engine.end_call_invoked:
                 state.end_reason = "agent_ended"
                 break
         else:
             state.end_reason = "max_turns"
 
-        state.transcript = self._engine.transcript
-        state.nodes_visited = self._engine.nodes_visited
-        state.tools_called = self._engine.tools_called
-        state.end_call_invoked = self._engine.end_call_invoked
+        state.transcript = engine.transcript
+        state.nodes_visited = engine.nodes_visited
+        state.tools_called = engine.tools_called
+        state.end_call_invoked = engine.end_call_invoked
         return state
 
     async def _run_mock(
         self,
-        test_case,
-        user_simulator,
-        on_turn=None,
-        on_token=None,
-        on_error=None,
+        test_case: TestCase,
+        user_simulator: UserSimulatorLike,
+        on_turn: OnTurnCallback | None = None,
+        on_token: OnTokenCallback | None = None,
+        on_error: OnErrorCallback | None = None,
     ) -> ConversationState:
         """Run a conversation in mock mode (no LLM calls)."""
         state = ConversationState()

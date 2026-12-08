@@ -1,8 +1,13 @@
 from collections.abc import Awaitable
 from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from contextlib import nullcontext
 from dataclasses import dataclass
 import logging
+from typing import Any
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -14,6 +19,7 @@ from voicetest.llm.usage import PHASE_REPLAY
 from voicetest.llm.usage import UsageMeter
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import MetricsConfig
+from voicetest.models.events import JudgeInput
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
@@ -65,7 +71,7 @@ def test_case_finder(test_cases: TestCaseService) -> TestCaseFinder:
     return find
 
 
-def _metric_results(raw: list | None) -> list[MetricResult]:
+def _metric_results(raw: list[Any] | None) -> list[MetricResult]:
     return [m if isinstance(m, MetricResult) else MetricResult(**m) for m in raw or []]
 
 
@@ -100,13 +106,13 @@ class Replayer:
     async def replay(
         self,
         graph: AgentGraph,
-        calls: list[dict],
+        calls: Sequence[Mapping[str, Any]],
         params: ReplayParams,
         on_outcome: Callable[[int, ReplayOutcome], Awaitable[None]] | None = None,
     ) -> list[ReplayOutcome]:
         outcomes: list[ReplayOutcome | None] = [None] * len(calls)
 
-        async def one(indexed: tuple[int, dict]) -> tuple[int, ReplayOutcome]:
+        async def one(indexed: tuple[int, Mapping[str, Any]]) -> tuple[int, ReplayOutcome]:
             index, call = indexed
             return index, await self.replay_call(graph, call, params)
 
@@ -121,7 +127,7 @@ class Replayer:
     async def replay_call(
         self,
         graph: AgentGraph,
-        call: dict,
+        call: Mapping[str, Any],
         params: ReplayParams,
         on_turn: OnTurn | None = None,
     ) -> ReplayOutcome:
@@ -148,7 +154,7 @@ class Replayer:
                 source_result_id=call.get("id"), result=result, judged=False, error=str(e)
             )
 
-    def _rerunnable_test_case(self, call: dict) -> TestCase | None:
+    def _rerunnable_test_case(self, call: Mapping[str, Any]) -> TestCase | None:
         if call.get("source_kind") != "simulated" or not call.get("test_case_id"):
             return None
         if self._find_test_case is None:
@@ -158,7 +164,7 @@ class Replayer:
     async def _rerun_test(
         self,
         graph: AgentGraph,
-        call: dict,
+        call: Mapping[str, Any],
         test_case: TestCase,
         name: str,
         options: RunOptions,
@@ -189,14 +195,15 @@ class Replayer:
     async def _replay_scripted(
         self,
         graph: AgentGraph,
-        call: dict,
+        call: Mapping[str, Any],
         name: str,
         options: RunOptions,
         params: ReplayParams,
         on_turn: OnTurn | None,
     ) -> ReplayOutcome:
-        recorded = [Message(**m) for m in call.get("transcript_json") or []]
-        dynamic_variables = call.get("dynamic_variables") or {}
+        recorded_json: list[dict[str, Any]] = call.get("transcript_json") or []
+        recorded = [Message(**m) for m in recorded_json]
+        dynamic_variables: dict[str, Any] = call.get("dynamic_variables") or {}
         start_speaker = (
             _recorded_start_speaker(recorded) or params.start_speaker or options.start_speaker
         )
@@ -209,10 +216,11 @@ class Replayer:
         with _phase(params.meter, PHASE_REPLAY):
             state = await runner.run(placeholder, ScriptedUserSimulator(recorded), on_turn=on_turn)
 
-        judge_input = call.get("judge_input") or options.judge_input
+        judge_input: JudgeInput = call.get("judge_input") or options.judge_input
         with _phase(params.meter, PHASE_JUDGE):
             metrics = await self._judge(state.transcript, call, judge_input, options, params)
 
+        status: Literal["pass", "fail", "imported"]
         if metrics:
             status = judged_status(metrics)
         else:
@@ -243,13 +251,13 @@ class Replayer:
     async def _judge(
         self,
         transcript: list[Message],
-        call: dict,
-        judge_input: str,
+        call: Mapping[str, Any],
+        judge_input: JudgeInput,
         options: RunOptions,
         params: ReplayParams,
     ) -> list[MetricResult]:
         snapshot = params.metrics_snapshot
-        to_judge = []
+        to_judge: list[tuple[MetricResult, str]] = []
         for metric in _metric_results(call.get("metrics_json")):
             criterion = rejudge_criterion(metric, snapshot)
             if criterion:
@@ -259,7 +267,7 @@ class Replayer:
 
         judge = MetricJudge(resolve_model(options.judge_model))
         conversation = conversation_for_judge(transcript, judge_input)
-        judged = []
+        judged: list[MetricResult] = []
         for metric, criterion in to_judge:
             verdict = await judge.evaluate(
                 conversation, criterion, threshold=_threshold(metric, snapshot)
@@ -277,5 +285,5 @@ class Replayer:
         return judged
 
 
-def _phase(meter: UsageMeter | None, name: str):
+def _phase(meter: UsageMeter | None, name: str) -> AbstractContextManager[UsageMeter | None]:
     return meter.phase(name) if meter is not None else nullcontext()

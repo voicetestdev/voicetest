@@ -1,7 +1,7 @@
 """Run async work over a list with a bounded number of workers."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from collections.abc import Awaitable
 from collections.abc import Callable
 from collections.abc import Sequence
@@ -13,7 +13,7 @@ async def run_bounded[T, R](
     limit: int,
     *,
     ordered: bool = False,
-) -> AsyncIterator[tuple[T, R]]:
+) -> AsyncGenerator[tuple[T, R]]:
     """Run `worker` over `items` with at most `limit` in flight, yielding `(item, result)`.
 
     Results arrive as they finish, or in input order when `ordered`. If a worker

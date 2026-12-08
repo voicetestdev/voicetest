@@ -9,6 +9,8 @@ Requires the 'macos' optional dependency group:
 import asyncio
 from dataclasses import dataclass
 import tempfile
+from typing import Any
+from typing import cast
 import uuid
 import wave
 
@@ -17,6 +19,7 @@ from livekit.agents import APIConnectOptions
 from livekit.agents import stt
 from livekit.agents import tts
 from livekit.agents import utils
+from livekit.agents.types import NotGivenOr
 from mlx_audio.stt.generate import generate_transcription
 from mlx_audio.tts.utils import load_model
 import numpy as np
@@ -36,7 +39,7 @@ class MlxTTSCapabilities:
     streaming: bool = True
 
 
-class MlxWhisperSTT(stt.STT):
+class MlxWhisperSTT(stt.STT[Any]):
     """Speech-to-text using Whisper via mlx-audio.
 
     Runs on Apple Silicon with Metal acceleration."""
@@ -48,7 +51,7 @@ class MlxWhisperSTT(stt.STT):
         language: str = "en",
     ):
         super().__init__(
-            capabilities=MlxSTTCapabilities(),
+            capabilities=cast(stt.STTCapabilities, MlxSTTCapabilities()),
         )
         self._model_name = model
         self._language = language
@@ -61,13 +64,13 @@ class MlxWhisperSTT(stt.STT):
         self,
         buffer: utils.AudioBuffer,
         *,
-        language: str | None = None,
+        language: NotGivenOr[str] | None = None,
         conn_options: APIConnectOptions = _DEFAULT_CONN_OPTIONS,
     ) -> stt.SpeechEvent:
         """Transcribe audio buffer using Whisper."""
 
         # Convert AudioBuffer to WAV file for mlx-audio
-        frames = list(buffer)
+        frames = list(cast(list[rtc.AudioFrame], buffer))
         if not frames:
             return stt.SpeechEvent(
                 type=stt.SpeechEventType.FINAL_TRANSCRIPT,
@@ -129,7 +132,7 @@ class MlxWhisperSTT(stt.STT):
     def stream(
         self,
         *,
-        language: str | None = None,
+        language: NotGivenOr[str] | None = None,
         conn_options: APIConnectOptions | None = None,
     ) -> stt.RecognizeStream:
         """Whisper doesn't support streaming, use VAD + recognize instead."""
@@ -139,7 +142,7 @@ class MlxWhisperSTT(stt.STT):
         )
 
 
-class MlxKokoroTTS(tts.TTS):
+class MlxKokoroTTS(tts.TTS[Any]):
     """Text-to-speech using Kokoro via mlx-audio.
 
     Runs on Apple Silicon with Metal acceleration."""
@@ -153,7 +156,7 @@ class MlxKokoroTTS(tts.TTS):
         lang_code: str = "a",
     ):
         super().__init__(
-            capabilities=MlxTTSCapabilities(),
+            capabilities=cast(tts.TTSCapabilities, MlxTTSCapabilities()),
             sample_rate=24000,
             num_channels=1,
         )
@@ -161,13 +164,13 @@ class MlxKokoroTTS(tts.TTS):
         self._voice = voice
         self._speed = speed
         self._lang_code = lang_code
-        self._model = None
+        self._model: Any = None
 
     @property
     def label(self) -> str:
         return "mlx-kokoro"
 
-    def _ensure_model(self):
+    def _ensure_model(self) -> None:
         if self._model is None:
             self._model = load_model(self._model_name)
 
@@ -212,20 +215,20 @@ class MlxKokoroChunkedStream(tts.ChunkedStream):
         *,
         tts: MlxKokoroTTS,
         text: str,
-        model,
+        model: Any,
         voice: str,
         speed: float,
         lang_code: str,
         conn_options: APIConnectOptions = _DEFAULT_CONN_OPTIONS,
     ):
-        super().__init__(tts=tts, input_text=text, conn_options=conn_options)
+        super().__init__(tts=tts, input_text=text, conn_options=conn_options)  # pyright: ignore[reportUnknownMemberType]
         self._model = model
         self._voice = voice
         self._speed = speed
         self._lang_code = lang_code
         self._request_id = str(uuid.uuid4())
 
-    async def _run(self) -> None:
+    async def _run(self) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         """Generate audio chunks from text."""
         loop = asyncio.get_event_loop()
 
@@ -235,8 +238,8 @@ class MlxKokoroChunkedStream(tts.ChunkedStream):
         speed = self._speed
         lang_code = self._lang_code
 
-        def generate():
-            results = []
+        def generate() -> list[bytes]:
+            results: list[bytes] = []
             for result in model.generate(
                 text=input_text,
                 voice=voice,
@@ -277,19 +280,19 @@ class MlxKokoroSynthesizeStream(tts.SynthesizeStream):
         self,
         *,
         tts: MlxKokoroTTS,
-        model,
+        model: Any,
         voice: str,
         speed: float,
         lang_code: str,
         conn_options: APIConnectOptions = _DEFAULT_CONN_OPTIONS,
     ):
-        super().__init__(tts=tts, conn_options=conn_options)
+        super().__init__(tts=tts, conn_options=conn_options)  # pyright: ignore[reportUnknownMemberType]
         self._model = model
         self._voice = voice
         self._speed = speed
         self._lang_code = lang_code
 
-    async def _run(self) -> None:
+    async def _run(self) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         """Process incoming text and generate audio."""
         loop = asyncio.get_event_loop()
 
@@ -297,7 +300,7 @@ class MlxKokoroSynthesizeStream(tts.SynthesizeStream):
             if isinstance(input_data, str):
                 text = input_data
             elif hasattr(input_data, "text"):
-                text = input_data.text
+                text = cast(Any, input_data).text
             else:
                 continue
 
@@ -308,13 +311,13 @@ class MlxKokoroSynthesizeStream(tts.SynthesizeStream):
             segment_id = str(uuid.uuid4())
 
             def generate(
-                model=self._model,
-                text_to_speak=text,
-                voice=self._voice,
-                speed=self._speed,
-                lang_code=self._lang_code,
-            ):
-                results = []
+                model: Any = self._model,
+                text_to_speak: str = text,
+                voice: str = self._voice,
+                speed: float = self._speed,
+                lang_code: str = self._lang_code,
+            ) -> list[bytes]:
+                results: list[bytes] = []
                 for result in model.generate(
                     text=text_to_speak,
                     voice=voice,

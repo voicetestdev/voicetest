@@ -1,3 +1,6 @@
+from typing import Any
+from typing import cast
+
 import pytest
 
 from voicetest.models.agent import AgentGraph
@@ -66,7 +69,7 @@ def _change(
     original: str, proposed: str = "NEW", kind: str = AnchorKind.NODE_PROMPT, **fields
 ) -> PromptChange:
     return PromptChange(
-        anchor=Anchor(kind=kind, **fields),
+        anchor=Anchor(kind=cast(Any, kind), **fields),
         original_text=original,
         proposed_text=proposed,
         rationale="r",
@@ -220,6 +223,7 @@ class TestApplyChanges:
         assert skipped == []
         assert len(applied) == 3
         operator = modified.nodes["operator"].global_node_setting
+        assert operator is not None
         assert operator.condition == "Caller asks for a person"
         assert operator.go_back_conditions[0].condition.value == "Changes their mind"
         assert modified.snippets["sign_off"] == "Thanks for calling Acme Corp."

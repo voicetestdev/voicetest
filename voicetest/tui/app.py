@@ -19,7 +19,7 @@ from voicetest.tui.widgets import TestList
 from voicetest.tui.widgets import TranscriptViewer
 
 
-class VoicetestApp(App):
+class VoicetestApp(App[None]):
     """Interactive TUI for running voice agent tests."""
 
     CSS = """

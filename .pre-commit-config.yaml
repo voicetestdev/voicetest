@@ -14,6 +14,16 @@ repos:
         args: [--fix]
       - id: ruff-format
 
+  # Python - basedpyright strict type checking
+  - repo: local
+    hooks:
+      - id: basedpyright
+        name: basedpyright
+        entry: uv run basedpyright
+        language: system
+        files: (\.py|\.pyi|^pyproject\.toml)$
+        pass_filenames: false
+
   # TypeScript/JavaScript - svelte-check and tsc
   - repo: local
     hooks:

@@ -34,7 +34,7 @@ def substitute_variables(text: str, variables: dict[str, Any]) -> str:
     if not variables:
         return text
 
-    def replace(match: re.Match) -> str:
+    def replace(match: re.Match[str]) -> str:
         var_name = match.group(1).strip()
         if var_name in variables:
             return str(variables[var_name])
@@ -50,7 +50,7 @@ def expand_snippets(text: str, snippets: dict[str, str]) -> str:
     if not snippets:
         return text
 
-    def replace(match: re.Match) -> str:
+    def replace(match: re.Match[str]) -> str:
         name = match.group(1).strip()
         if name in snippets:
             return snippets[name]

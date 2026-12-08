@@ -157,9 +157,9 @@ class Settings(BaseModel):
 
 def _to_toml(settings: Settings) -> str:
     """Convert settings to TOML string."""
-    lines = []
+    lines: list[str] = []
 
-    model_lines = []
+    model_lines: list[str] = []
     if settings.models.agent is not None:
         model_lines.append(f'agent = "{settings.models.agent}"')
     if settings.models.simulator is not None:

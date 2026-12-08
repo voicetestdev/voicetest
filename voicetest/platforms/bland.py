@@ -60,7 +60,7 @@ class BlandPlatformClient:
 
     def _get_api_key(self, client: BlandAI) -> str:
         """Extract API key from client for direct API calls."""
-        return client._client_wrapper.api_key
+        return client._client_wrapper.api_key  # pyright: ignore[reportPrivateUsage]
 
     def list_agents(self, client: BlandAI) -> list[dict[str, Any]]:
         """List web agents from Bland AI."""

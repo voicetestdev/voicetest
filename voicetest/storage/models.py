@@ -3,6 +3,7 @@
 from datetime import UTC
 from datetime import datetime
 from importlib.metadata import version as package_version
+from typing import Any
 
 from sqlalchemy import Boolean
 from sqlalchemy import DateTime
@@ -14,6 +15,7 @@ from sqlalchemy import String
 from sqlalchemy import Text
 from sqlalchemy import TypeDecorator
 from sqlalchemy.dialects.sqlite import JSON
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.orm import Mapped
 from sqlalchemy.orm import mapped_column
@@ -22,16 +24,16 @@ from sqlalchemy.orm import relationship
 from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
 
 
-class UTCDateTime(TypeDecorator):
+class UTCDateTime(TypeDecorator[datetime]):
     impl = DateTime
     cache_ok = True
 
-    def process_bind_param(self, value: datetime | None, dialect) -> datetime | None:
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
         if value is not None and value.tzinfo is not None:
             value = value.astimezone(UTC).replace(tzinfo=None)
         return value
 
-    def process_result_value(self, value: datetime | None, dialect) -> datetime | None:
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
         if value is not None and value.tzinfo is None:
             value = value.replace(tzinfo=UTC)
         return value
@@ -53,9 +55,9 @@ class Agent(Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     source_type: Mapped[str] = mapped_column(String, nullable=False)
     source_path: Mapped[str | None] = mapped_column(String, nullable=True)
-    tests_paths: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    tests_paths: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     graph_json: Mapped[str | None] = mapped_column(Text, nullable=True)
-    metrics_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    metrics_config: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     start_speaker: Mapped[str | None] = mapped_column(String, nullable=True)
     current_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
@@ -67,7 +69,7 @@ class Agent(Base):
     runs: Mapped[list["Run"]] = relationship(back_populates="agent", cascade="all, delete-orphan")
     calls: Mapped[list["Call"]] = relationship(back_populates="agent", cascade="all, delete-orphan")
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert model to dictionary for API responses."""
         return {
             "id": self.id,
@@ -94,20 +96,20 @@ class TestCase(Base):
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     user_prompt: Mapped[str] = mapped_column(Text, nullable=False)
-    metrics: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    dynamic_variables: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    tool_mocks: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    metrics: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    dynamic_variables: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    tool_mocks: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     type: Mapped[str] = mapped_column(String, default="llm")
     llm_model: Mapped[str | None] = mapped_column(String, nullable=True)
-    includes: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    excludes: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    patterns: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    includes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    excludes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    patterns: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
 
     agent: Mapped["Agent"] = relationship(back_populates="test_cases")
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert model to dictionary for API responses."""
         return {
             "id": self.id,
@@ -146,7 +148,7 @@ class Run(Base):
         back_populates="run", cascade="all, delete-orphan"
     )
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert model to dictionary for API responses."""
         return {
             "id": self.id,
@@ -169,7 +171,7 @@ class Call(Base):
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False)
     room_name: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, default="pending")
-    transcript_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    transcript_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     test_id: Mapped[str | None] = mapped_column(String, nullable=True)
     agent_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(UTC))
@@ -177,7 +179,7 @@ class Call(Base):
 
     agent: Mapped["Agent"] = relationship(back_populates="calls")
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert model to dictionary for API responses."""
         return {
             "id": self.id,
@@ -208,19 +210,19 @@ class Result(Base):
     turn_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    transcript_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    metrics_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    audio_metrics_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    nodes_visited: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    tools_called: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    models_used: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    transcript_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    metrics_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    audio_metrics_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    nodes_visited: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+    tools_called: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    models_used: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     judge_input: Mapped[str] = mapped_column(String, default=JUDGE_INPUT_TRANSCRIPT, nullable=True)
-    events_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    dynamic_variables: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    events_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    dynamic_variables: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     dynamic_variables_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     source_result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     call_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    source_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    source_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     voicetest_version: Mapped[str | None] = mapped_column(
         String, default=lambda: package_version("voicetest"), nullable=True
     )
@@ -228,7 +230,7 @@ class Result(Base):
 
     run: Mapped["Run"] = relationship(back_populates="results")
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Convert model to dictionary for API responses."""
         return {
             "id": self.id,
@@ -320,7 +322,7 @@ class FindingEvidence(Base):
     finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False, index=True)
     result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     metric_key: Mapped[str | None] = mapped_column(String, nullable=True)
-    quotes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    quotes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     withdrawn_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
@@ -331,14 +333,14 @@ class FixLoop(Base):
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
     finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String, nullable=False)
-    params: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    params: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     base_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     baseline_run_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    metrics_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    metrics_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     cache_enabled: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    evaluation_set: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    diagnosis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    evaluation_set: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    diagnosis: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     verdict: Mapped[str | None] = mapped_column(String, nullable=True)
     stop_reason: Mapped[str | None] = mapped_column(String, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -357,14 +359,14 @@ class FixAttempt(Base):
     base_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     candidate_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     run_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    changes_proposed: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    changes_applied: Mapped[list | None] = mapped_column(JSON, nullable=True)
-    changes_skipped: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    changes_proposed: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    changes_applied: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
+    changes_skipped: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
-    outcomes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    outcomes: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     verdict: Mapped[str | None] = mapped_column(String, nullable=True)
     tolerance: Mapped[float | None] = mapped_column(Float, nullable=True)
-    usage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    usage: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     skill_revision_id: Mapped[str | None] = mapped_column(String, nullable=True)
     saved_version_id: Mapped[str | None] = mapped_column(String, nullable=True)
     needs_recheck: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
@@ -377,7 +379,7 @@ class Guideline(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
     kind: Mapped[str] = mapped_column(String, nullable=False)
-    scope: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    scope: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     cue: Mapped[str | None] = mapped_column(Text, nullable=True)
     action: Mapped[str | None] = mapped_column(Text, nullable=True)
     metric_wording: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -417,6 +419,6 @@ class SkillRevision(Base):
     agent_id: Mapped[str] = mapped_column(ForeignKey("agents.id"), nullable=False, index=True)
     number: Mapped[int] = mapped_column(Integer, nullable=False)
     content_hash: Mapped[str] = mapped_column(String, nullable=False)
-    files: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    files: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_now)

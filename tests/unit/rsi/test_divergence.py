@@ -61,6 +61,7 @@ class TestDivergence:
 
         assert result.node_path == DivergencePoint(turn=1, message_index=3)
         assert result.text is None
+        assert result.first is not None
         assert result.first.turn == 1
 
     def test_shorter_patched_replay_diverges_where_it_ends(self):
@@ -74,6 +75,7 @@ class TestDivergence:
         result = divergence(BASELINE, patched)
 
         assert result.tool_call == DivergencePoint(turn=2, message_index=4)
+        assert result.first is not None
         assert result.first.turn == 2
 
 

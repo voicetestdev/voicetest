@@ -100,7 +100,7 @@ class FlowJudge:
 
     def _format_transcript(self, transcript: list[Message]) -> str:
         """Format transcript for LLM input."""
-        lines = []
+        lines: list[str] = []
         for msg in transcript:
             lines.append(f"{msg.role.upper()}: {msg.content}")
         return "\n".join(lines)

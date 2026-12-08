@@ -3,6 +3,8 @@ from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
 import json
+from typing import Any
+from typing import cast
 
 from click.testing import CliRunner
 import pytest
@@ -105,7 +107,7 @@ def _refund_behaviour(prompt: str, call: dict) -> list[MetricResult]:
 
 @pytest.fixture
 def replays(monkeypatch):
-    state = {"behaviour": _refund_behaviour, "hook": None, "calls": []}
+    state: dict[str, Any] = {"behaviour": _refund_behaviour, "hook": None, "calls": []}
 
     async def replay_call(self, graph, call, params, on_turn=None):
         prompt = graph.nodes["main"].state_prompt
@@ -478,7 +480,7 @@ class TestFixLoopLifecycle:
 
         def start_run(self, purpose, version_id, calls):
             run_id = real_start_run(self, purpose, version_id, calls)
-            run_ids.append(run_id)
+            run_ids.append(cast(str, run_id))
             return run_id
 
         async def open_run(prompt, call):

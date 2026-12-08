@@ -1,5 +1,6 @@
 """Tests for model precedence logic in run_test."""
 
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
+from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.settings import DEFAULT_MODEL
 from voicetest.settings import Settings
@@ -28,7 +30,7 @@ class _EmptySettingsService:
         return Settings()
 
 
-_exec_svc = TestExecutionService(_EmptySettingsService())
+_exec_svc = TestExecutionService(cast(SettingsService, _EmptySettingsService()))
 run_test = _exec_svc.run_test
 evaluate_global_metrics = _exec_svc.evaluate_global_metrics
 
@@ -83,6 +85,7 @@ class TestAgentModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == DEFAULT_MODEL
 
     @pytest.mark.asyncio
@@ -95,6 +98,7 @@ class TestAgentModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == "openai/gpt-4o"
         assert len(result.model_overrides) >= 1
         agent_override = next((o for o in result.model_overrides if o.role == "agent"), None)
@@ -109,6 +113,7 @@ class TestAgentModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == "openai/gpt-4o"
         agent_override = next((o for o in result.model_overrides if o.role == "agent"), None)
         assert agent_override is not None
@@ -122,6 +127,7 @@ class TestAgentModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == "anthropic/claude-3-sonnet"
         agent_override = next((o for o in result.model_overrides if o.role == "agent"), None)
         assert agent_override is not None
@@ -136,6 +142,7 @@ class TestAgentModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == "openai/gpt-4o"
         agent_override = next((o for o in result.model_overrides if o.role == "agent"), None)
         assert agent_override is None
@@ -153,6 +160,7 @@ class TestSimulatorModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.simulator == DEFAULT_MODEL
 
     @pytest.mark.asyncio
@@ -163,6 +171,7 @@ class TestSimulatorModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.simulator == "openai/gpt-4o-mini"
         sim_override = next((o for o in result.model_overrides if o.role == "simulator"), None)
         assert sim_override is not None
@@ -176,6 +185,7 @@ class TestSimulatorModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.simulator == "openai/gpt-4o-mini"
         sim_override = next((o for o in result.model_overrides if o.role == "simulator"), None)
         assert sim_override is not None
@@ -191,6 +201,7 @@ class TestSimulatorModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.simulator == "anthropic/claude-3-haiku"
         sim_override = next((o for o in result.model_overrides if o.role == "simulator"), None)
         assert sim_override is not None
@@ -205,6 +216,7 @@ class TestSimulatorModelPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.simulator == "openai/gpt-4o-mini"
         sim_override = next((o for o in result.model_overrides if o.role == "simulator"), None)
         assert sim_override is None
@@ -220,6 +232,7 @@ class TestJudgeModel:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.judge == DEFAULT_MODEL
 
     @pytest.mark.asyncio
@@ -229,6 +242,7 @@ class TestJudgeModel:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.judge == "anthropic/claude-3-opus"
 
 
@@ -244,6 +258,7 @@ class TestCombinedPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == DEFAULT_MODEL
         assert result.models_used.simulator == DEFAULT_MODEL
         assert result.models_used.judge == DEFAULT_MODEL
@@ -259,6 +274,7 @@ class TestCombinedPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == "openai/gpt-4o"
         assert result.models_used.simulator == "openai/gpt-4o-mini"
 
@@ -273,6 +289,7 @@ class TestCombinedPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == "openai/gpt-4o"
         assert result.models_used.simulator == "openai/gpt-4o-mini"
 
@@ -290,6 +307,7 @@ class TestCombinedPrecedence:
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
+        assert result.models_used is not None
         assert result.models_used.agent == "anthropic/claude-3-sonnet"
         assert result.models_used.simulator == "anthropic/claude-3-haiku"
 

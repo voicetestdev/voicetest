@@ -1,4 +1,6 @@
+from collections.abc import Mapping
 import re
+from typing import Any
 
 from voicetest.models.agent import AgentGraph
 from voicetest.models.anchor import Anchor
@@ -35,7 +37,7 @@ def _normalised_pattern(text: str) -> re.Pattern[str] | None:
 
 
 def _find_spans(text: str, needle: str) -> tuple[list[tuple[int, int]], bool]:
-    exact = []
+    exact: list[tuple[int, int]] = []
     start = text.find(needle)
     while start != -1:
         exact.append((start, start + len(needle)))
@@ -90,7 +92,7 @@ def _snippet_containing(graph: AgentGraph, text: str, needle: str) -> str | None
     return None
 
 
-def _variable_containing(dynamic_variables: dict[str, str] | None, needle: str) -> str | None:
+def _variable_containing(dynamic_variables: Mapping[str, Any] | None, needle: str) -> str | None:
     for name, value in (dynamic_variables or {}).items():
         if value is not None and _find_spans(str(value), needle)[0]:
             return name

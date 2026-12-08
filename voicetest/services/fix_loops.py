@@ -1,16 +1,20 @@
 from collections.abc import Callable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
 import logging
 from typing import Any
+from typing import cast
 from uuid import uuid4
 
 from voicetest.exceptions import InvalidTransitionError
 from voicetest.exceptions import NotFoundError
 from voicetest.llm.usage import UsageReport
 from voicetest.models.agent import AgentGraph
+from voicetest.models.agent import MetricsConfig
 from voicetest.models.diagnosis import AttemptVerdict
 from voicetest.models.diagnosis import Diagnosis
 from voicetest.models.diagnosis import EvidenceQuote
@@ -50,6 +54,11 @@ from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import resolve_run_options
 from voicetest.services.versions import CREATED_BY_FIX_LOOP
 from voicetest.services.versions import AgentVersionService
+from voicetest.storage.records import FixAttemptRow
+from voicetest.storage.records import FixLoopRow
+from voicetest.storage.records import JsonObject
+from voicetest.storage.records import ResultRow
+from voicetest.storage.records import RunWithResultsRow
 from voicetest.storage.repositories import FixAttemptRepository
 from voicetest.storage.repositories import FixLoopRepository
 from voicetest.storage.repositories import RunRepository
@@ -69,7 +78,7 @@ _STARTABLE = [FixLoopStatus.QUEUED.value, FixLoopStatus.RUNNING.value]
 
 def loop_params(settings_service: SettingsService, **overrides: Any) -> FixLoopParams:
     diagnosis = settings_service.get_settings().diagnosis
-    values = {
+    values: dict[str, Any] = {
         "score_tolerance": diagnosis.score_tolerance,
         "max_calls": diagnosis.max_calls,
         **{k: v for k, v in overrides.items() if v is not None},
@@ -90,26 +99,34 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _replies(call: dict) -> int:
-    return sum(1 for m in call.get("transcript_json") or [] if m.get("role") == "assistant")
+def _replies(call: Mapping[str, Any]) -> int:
+    transcript: list[JsonObject] = call.get("transcript_json") or []
+    return sum(1 for m in transcript if m.get("role") == "assistant")
 
 
-def _rejudgeable_count(call: dict, snapshot) -> int:
-    metrics = [MetricResult.model_validate(m) for m in call.get("metrics_json") or []]
+def _rejudgeable_count(call: Mapping[str, Any], snapshot: MetricsConfig | None) -> int:
+    rows: list[JsonObject] = call.get("metrics_json") or []
+    metrics = [MetricResult.model_validate(m) for m in rows]
     return sum(1 for m in metrics if is_rejudgeable(m, snapshot))
 
 
-def _target(result: dict, keys: set[str], quotes: list[dict]) -> EvaluationCall:
-    transcript = result.get("transcript_json") or []
+def _target(
+    result: ResultRow | JsonObject, keys: set[str], quotes: list[JsonObject]
+) -> EvaluationCall:
+    transcript: list[JsonObject] = result.get("transcript_json") or []
     turns = [
         reply_turn(transcript, q["turn_index"]) for q in quotes if q.get("turn_index") is not None
     ]
     judged = {key: max(turns) for key in keys} if turns else {}
-    return EvaluationCall(call=result, target_keys=frozenset(keys), judged_turns=judged)
+    return EvaluationCall(
+        call=cast(JsonObject, result), target_keys=frozenset(keys), judged_turns=judged
+    )
 
 
 def _loop_record(
-    row: dict, attempts: list[dict] | None = None, finding: dict | None = None
+    row: FixLoopRow,
+    attempts: list[FixAttemptRow] | None = None,
+    finding: JsonObject | None = None,
 ) -> FixLoopRecord:
     return FixLoopRecord.model_validate(
         {
@@ -122,7 +139,7 @@ def _loop_record(
     )
 
 
-def _attempt_record(row: dict) -> FixAttemptRecord:
+def _attempt_record(row: FixAttemptRow) -> FixAttemptRecord:
     return FixAttemptRecord.model_validate(
         {
             **row,
@@ -138,7 +155,7 @@ def _attempt_record(row: dict) -> FixAttemptRecord:
 class DbFixStore:
     def __init__(
         self,
-        loop: dict,
+        loop: FixLoopRow,
         loop_repo: FixLoopRepository,
         attempt_repo: FixAttemptRepository,
         run_service: RunService,
@@ -161,7 +178,7 @@ class DbFixStore:
         self._findings = finding_service
         self._coordinator = coordinator
         self._feed = run_feed
-        self._open_runs: dict[str, list[str]] = {}
+        self._open_runs: dict[str | None, list[str]] = {}
         self._attempt_ids: set[str] = set()
         self._on_new_attempt = on_new_attempt
 
@@ -211,29 +228,33 @@ class DbFixStore:
 
     def create_candidate(
         self, base_version_id: str | None, graph: AgentGraph, attempt_id: str
-    ) -> str | None:
+    ) -> str:
         version = self._versions.create_candidate(
             self._agent_id, base_version_id, graph, fix_attempt_id=attempt_id
         )
         return version["id"]
 
-    def start_run(self, purpose: str, version_id: str | None, calls: list[dict]) -> str | None:
+    def start_run(
+        self, purpose: str, version_id: str | None, calls: Sequence[Mapping[str, Any]]
+    ) -> str:
         run = self._runs.create_run(self._agent_id, purpose=purpose, agent_version_id=version_id)
         self._coordinator.start(run["id"])
         self._open_runs[run["id"]] = [
             self._runs.create_pending_result(
-                run["id"], call.get("test_case_id"), f"Replay of {call.get('test_name') or 'call'}"
+                run["id"],
+                call.get("test_case_id"),
+                f"Replay of {call.get('test_name') or 'call'}",
             )
             for call in calls
         ]
         return run["id"]
 
-    def record_outcome(self, run_id: str | None, index: int, outcome: Any) -> str | None:
+    def record_outcome(self, run_id: str, index: int, outcome: Any) -> str:
         result_id = self._open_runs[run_id][index]
         self._runs.complete_result(result_id, outcome.result)
         return result_id
 
-    def finish_run(self, run_id: str | None) -> None:
+    def finish_run(self, run_id: str) -> None:
         self._open_runs.pop(run_id, None)
         try:
             self._runs.complete(run_id)
@@ -303,7 +324,7 @@ class FixLoopService:
         agent_id: str,
         *,
         finding_id: str | None = None,
-        diagnose: dict | None = None,
+        diagnose: dict[str, Any] | None = None,
         params: FixLoopParams | None = None,
         options: RunOptions | None = None,
         judge_model: str | None = None,
@@ -318,10 +339,10 @@ class FixLoopService:
         snapshot = self._agents.get_metrics_config(agent_id)
 
         if finding_id is not None:
-            finding = self._require_finding(agent_id, finding_id)
+            finding: JsonObject = self._require_finding(agent_id, finding_id)
             targets = self._finding_targets(finding)
         else:
-            targets = self._request_targets(agent_id, diagnose)
+            targets = self._request_targets(agent_id, cast(dict[str, Any], diagnose))
         check_targets_rejudgeable(targets, snapshot)
 
         loop_id = str(uuid4())
@@ -342,14 +363,14 @@ class FixLoopService:
                 loop_id, targets, self._other_calls(targets, params), params.max_calls, snapshot
             )
         else:
-            diagnosis = _finding_diagnosis(finding)
+            diagnosis = _finding_diagnosis(finding)  # pyright: ignore[reportPossiblyUnboundVariable]
 
         _agent, graph, version = self._versions.load(agent_id)
         failed = self._target_metrics(targets)
         selection = self._guidelines.select(
             agent_id,
-            metric_keys=[m.key for m in failed],
-            anchors=finding_anchors(finding),
+            metric_keys=cast(list[str], [m.key for m in failed]),
+            anchors=finding_anchors(finding),  # pyright: ignore[reportPossiblyUnboundVariable]
         )
         revision = self._guidelines.current_revision(agent_id, graph)
         first = targets[0].call
@@ -357,7 +378,7 @@ class FixLoopService:
         loop = self._loops.create(
             loop_id,
             agent_id,
-            finding["id"],
+            finding["id"],  # pyright: ignore[reportPossiblyUnboundVariable, reportUnknownArgumentType]
             status=FixLoopStatus.QUEUED.value,
             params=params.model_dump(mode="json"),
             base_version_id=version["id"],
@@ -375,7 +396,7 @@ class FixLoopService:
         return FixLoopJob(
             loop_id=loop_id,
             agent_id=agent_id,
-            finding_id=finding["id"],
+            finding_id=finding["id"],  # pyright: ignore[reportPossiblyUnboundVariable, reportUnknownArgumentType]
             guidelines=selection,
             input=LoopInput(
                 loop_id=loop_id,
@@ -437,13 +458,13 @@ class FixLoopService:
         row = self._attempts.get(attempt_id)
         if row is None:
             raise NotFoundError(f"Fix attempt not found: {attempt_id}")
-        loop = self._loops.get(row["fix_loop_id"])
+        loop = cast(FixLoopRow, self._loops.get(row["fix_loop_id"]))
         attempt = _attempt_record(row)
         _agent, _graph, current = self._versions.load(loop["agent_id"])
         rebased = current["id"] != attempt.base_version_id
         _graph, version = self._versions.promote(
             loop["agent_id"],
-            attempt.base_version_id,
+            cast(str, attempt.base_version_id),
             [a.change for a in attempt.changes_applied],
             fix_attempt_id=attempt_id,
             created_by=created_by,
@@ -456,10 +477,12 @@ class FixLoopService:
                 self._findings.advance(loop["finding_id"], FindingStatus.FIXED.value, version["id"])
             except InvalidTransitionError as e:
                 _logger.info("Finding %s not marked fixed: %s", loop["finding_id"], e)
-        self._publish(self._loops.get(loop["id"]))
-        return SavedAttempt(attempt=_attempt_record(saved), version=version, rebased=rebased)
+        self._publish(cast(FixLoopRow, self._loops.get(loop["id"])))
+        return SavedAttempt(
+            attempt=_attempt_record(saved), version=cast(JsonObject, version), rebased=rebased
+        )
 
-    def _publish(self, loop: dict) -> None:
+    def _publish(self, loop: FixLoopRow) -> None:
         self._feed.publish(
             loop["agent_id"],
             {
@@ -473,7 +496,7 @@ class FixLoopService:
             },
         )
 
-    def _detect_orphan(self, row: dict) -> dict:
+    def _detect_orphan(self, row: FixLoopRow) -> FixLoopRow:
         if row["status"] not in _ACTIVE or self._coordinator.is_fix_loop_active(row["id"]):
             return row
         seen = row.get("heartbeat_at") or row.get("created_at")
@@ -491,22 +514,23 @@ class FixLoopService:
         self._publish(updated)
         return updated
 
-    def _require_finding(self, agent_id: str, finding_id: str) -> dict:
+    def _require_finding(self, agent_id: str, finding_id: str) -> JsonObject:
         finding = self._findings.get(finding_id)
         if finding["agent_id"] != agent_id:
             raise NotFoundError(f"Finding not found: {finding_id}")
         return finding
 
-    def _finding_targets(self, finding: dict) -> list[EvaluationCall]:
-        grouped: dict[str, tuple[set[str], list[dict]]] = {}
-        for evidence in finding.get("evidence") or []:
+    def _finding_targets(self, finding: Mapping[str, Any]) -> list[EvaluationCall]:
+        grouped: dict[str, tuple[set[str], list[JsonObject]]] = {}
+        evidence_rows: list[JsonObject] = finding.get("evidence") or []
+        for evidence in evidence_rows:
             if evidence.get("withdrawn_at") or not evidence.get("result_id"):
                 continue
             keys, quotes = grouped.setdefault(evidence["result_id"], (set(), []))
             if evidence.get("metric_key"):
                 keys.add(evidence["metric_key"])
             quotes.extend(evidence.get("quotes") or [])
-        targets = []
+        targets: list[EvaluationCall] = []
         for result_id, (keys, quotes) in grouped.items():
             result = self._runs.get_result(result_id)
             if result is not None and keys:
@@ -515,20 +539,22 @@ class FixLoopService:
             raise ValueError(f"Finding {finding['id']} has no evidence left to check a fix against")
         return targets
 
-    def _request_targets(self, agent_id: str, diagnose: dict) -> list[EvaluationCall]:
+    def _request_targets(self, agent_id: str, diagnose: Mapping[str, Any]) -> list[EvaluationCall]:
+        result: ResultRow | JsonObject | None
         if diagnose.get("result_id"):
             ref = self._runs.find_run_ref(result_id=diagnose["result_id"])
             result = self._runs.get_result(diagnose["result_id"]) if ref else None
-            if result is None or ref[0] != agent_id:
+            if result is None or cast(tuple[str, str], ref)[0] != agent_id:
                 raise NotFoundError(f"Result not found: {diagnose['result_id']}")
         else:
+            given_metrics: list[MetricResult | JsonObject] = diagnose.get("metric_results") or []
             metrics = [
                 with_identity(m if isinstance(m, MetricResult) else MetricResult.model_validate(m))
-                for m in diagnose.get("metric_results") or []
+                for m in given_metrics
             ]
+            given_transcript: list[Message | JsonObject] = diagnose.get("transcript") or []
             transcript = [
-                m.model_dump(mode="json") if isinstance(m, Message) else m
-                for m in diagnose.get("transcript") or []
+                m.model_dump(mode="json") if isinstance(m, Message) else m for m in given_transcript
             ]
             result = {
                 "id": "inline",
@@ -539,20 +565,26 @@ class FixLoopService:
                 "metrics_json": [m.model_dump() for m in metrics],
                 "dynamic_variables": diagnose.get("dynamic_variables") or {},
             }
-        metrics = [MetricResult.model_validate(m) for m in result.get("metrics_json") or []]
-        keys = {m.key for m in failed_metrics(metrics)}
+        metric_rows: list[JsonObject] = result.get("metrics_json") or []
+        metrics = [MetricResult.model_validate(m) for m in metric_rows]
+        keys = cast(set[str], {m.key for m in failed_metrics(metrics)})
         if not keys:
             raise ValueError("No failed metrics to diagnose")
         return [_target(result, keys, [])]
 
-    def _other_calls(self, targets: list[EvaluationCall], params: FixLoopParams) -> list[dict]:
+    def _other_calls(self, targets: list[EvaluationCall], params: FixLoopParams) -> list[ResultRow]:
         if not params.include_other_calls:
             return []
         wanted = set(params.result_ids) if params.result_ids is not None else None
-        run_ids = list(dict.fromkeys(t.call.get("run_id") for t in targets if t.call.get("run_id")))
-        others = []
+        run_ids = cast(
+            list[str],
+            list(dict.fromkeys(t.call.get("run_id") for t in targets if t.call.get("run_id"))),
+        )
+        others: list[ResultRow] = []
         for run_id in run_ids:
-            run = self._runs.get_with_results(run_id) or {"results": []}
+            run: RunWithResultsRow | dict[str, list[ResultRow]] = self._runs.get_with_results(
+                run_id
+            ) or {"results": []}
             for result in run["results"]:
                 if result["status"] in ("running", "cancelled", "error"):
                     continue
@@ -561,9 +593,10 @@ class FixLoopService:
         return others
 
     def _target_metrics(self, targets: list[EvaluationCall]) -> list[MetricResult]:
-        metrics = []
+        metrics: list[MetricResult] = []
         for target in targets:
-            for raw in target.call.get("metrics_json") or []:
+            rows: list[JsonObject] = target.call.get("metrics_json") or []
+            for raw in rows:
                 metric = with_identity(MetricResult.model_validate(raw))
                 if metric.key in target.target_keys:
                     metrics.append(metric)
@@ -574,7 +607,7 @@ class FixLoopService:
     ) -> DynamicVariableContext | None:
         if not values:
             return None
-        run_calls = (
+        run_calls: list[Mapping[str, Any]] = (
             [variable_values(v) for v in self._runs.list_dynamic_variables(run_id)]
             if run_id
             else []
@@ -586,9 +619,9 @@ class FixLoopService:
         calls: list[EvaluationCall],
         evaluation: EvaluationSet,
         params: FixLoopParams,
-        snapshot,
+        snapshot: MetricsConfig | None,
         options: RunOptions,
-        diagnose: dict | None,
+        diagnose: Mapping[str, Any] | None,
     ) -> FixLoopEstimate:
         per_replay = sum(_replies(c.call) + _rejudgeable_count(c.call, snapshot) for c in calls)
         estimate = per_replay + params.max_iterations * (per_replay + 1)
@@ -602,22 +635,23 @@ class FixLoopService:
         )
 
 
-def _finding_diagnosis(finding: dict) -> Diagnosis:
+def _finding_diagnosis(finding: Mapping[str, Any]) -> Diagnosis:
+    stored_anchors: list[JsonObject] = finding.get("anchors") or []
     locations = [
         FaultLocation(
             anchor=anchor,
-            relevant_text=((stored.get("resolution") or {}).get("text") or ""),
+            relevant_text=(cast(JsonObject, stored.get("resolution") or {}).get("text") or ""),
             explanation=finding.get("root_cause") or "",
         )
-        for stored, anchor in zip(
-            finding.get("anchors") or [], finding_anchors(finding), strict=True
-        )
+        for stored, anchor in zip(stored_anchors, finding_anchors(finding), strict=True)
     ]
     quotes: list[EvidenceQuote] = []
-    for evidence in finding.get("evidence") or []:
+    evidence_rows: list[JsonObject] = finding.get("evidence") or []
+    for evidence in evidence_rows:
         if evidence.get("withdrawn_at"):
             continue
-        for quote in evidence.get("quotes") or []:
+        evidence_quotes: list[JsonObject] = evidence.get("quotes") or []
+        for quote in evidence_quotes:
             parsed = EvidenceQuote.model_validate(quote)
             if parsed not in quotes:
                 quotes.append(parsed)

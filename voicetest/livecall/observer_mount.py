@@ -14,9 +14,10 @@ import asyncio
 from livekit import rtc
 
 from voicetest.livecall.audio_observer import AudioObserver
+from voicetest.livecall.observer import ObservedRole
 
 
-def should_observe(track, participant, identity: str) -> bool:
+def should_observe(track: rtc.Track, participant: rtc.Participant, identity: str) -> bool:
     """Whether this subscribed track is the target participant's audio."""
     return track.kind == rtc.TrackKind.KIND_AUDIO and participant.identity == identity
 
@@ -25,8 +26,8 @@ def observe_participant(
     observer_room: rtc.Room,
     observer: AudioObserver,
     identity: str,
-    role: str,
-    tasks: list[asyncio.Task],
+    role: ObservedRole,
+    tasks: list[asyncio.Task[None]],
 ) -> None:
     """Observe the published audio of the participant with the given identity.
 
@@ -36,14 +37,22 @@ def observe_participant(
     a genuine re-subscribe (reconnect/renegotiation) re-arms observation."""
     observed: set[str] = set()
 
-    @observer_room.on("track_subscribed")
-    def on_track(track, publication, participant):
+    @observer_room.on("track_subscribed")  # pyright: ignore[reportUnknownMemberType, reportUntypedFunctionDecorator]
+    def on_track(
+        track: rtc.Track,
+        publication: rtc.RemoteTrackPublication,
+        participant: rtc.RemoteParticipant,
+    ) -> None:
         if should_observe(track, participant, identity) and participant.identity not in observed:
             observed.add(participant.identity)
             stream = rtc.AudioStream(track)
             tasks.append(asyncio.create_task(observer.observe_track(stream, role)))
 
-    @observer_room.on("track_unsubscribed")
-    def on_track_gone(track, publication, participant):
+    @observer_room.on("track_unsubscribed")  # pyright: ignore[reportUnknownMemberType, reportUntypedFunctionDecorator]
+    def on_track_gone(
+        track: rtc.Track,
+        publication: rtc.RemoteTrackPublication,
+        participant: rtc.RemoteParticipant,
+    ) -> None:
         if should_observe(track, participant, identity):
             observed.discard(participant.identity)

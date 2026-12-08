@@ -13,8 +13,13 @@ caller's responsibility and is exercised end-to-end, not here.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from voicetest.models.results import AudioMetadata
 from voicetest.models.results import Message
+
+
+ObservedRole = Literal["user", "assistant", "system", "tool"]
 
 
 class ObserverTranscript:
@@ -25,7 +30,7 @@ class ObserverTranscript:
 
     def add_observed(
         self,
-        role: str,
+        role: ObservedRole,
         heard: str,
         *,
         intended: str | None = None,

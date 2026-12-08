@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import functools
 import threading
+from typing import Any
 
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
@@ -55,7 +56,7 @@ def wrap_session(session: Session) -> Session:
             continue
 
         @functools.wraps(original)
-        def locked(*args, _original=original, **kwargs):
+        def locked(*args: Any, _original: Any = original, **kwargs: Any) -> Any:
             with SESSION_LOCK:
                 return _original(*args, **kwargs)
 
@@ -63,11 +64,11 @@ def wrap_session(session: Session) -> Session:
     return session
 
 
-class DuckDBSessionMaker(sessionmaker):
+class DuckDBSessionMaker(sessionmaker[Session]):
     """sessionmaker that returns thread-safe sessions for DuckDB.
 
     Identical to the base sessionmaker except every returned Session is
     instrumented with the lock-wrapping above before being handed out."""
 
-    def __call__(self, **kwargs) -> Session:
+    def __call__(self, **kwargs: Any) -> Session:
         return wrap_session(super().__call__(**kwargs))

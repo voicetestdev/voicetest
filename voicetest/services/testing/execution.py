@@ -4,6 +4,7 @@ from collections.abc import Awaitable
 from collections.abc import Callable
 from datetime import datetime
 import logging
+from typing import cast
 import uuid
 
 from voicetest.engine.session import ConversationRunner
@@ -16,6 +17,7 @@ from voicetest.judges.rule import RuleJudge
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import MetricsConfig
 from voicetest.models.events import JUDGE_INPUT_EVENTS
+from voicetest.models.events import JudgeEvent
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.results import ModelOverride
@@ -164,9 +166,9 @@ class TestExecutionService:
         )
 
         models_used = ModelsUsed(
-            agent=options.agent_model,
-            simulator=options.simulator_model,
-            judge=options.judge_model,
+            agent=resolved_agent,
+            simulator=resolved_sim,
+            judge=resolved_judge,
         )
 
         start_time = datetime.now()
@@ -193,20 +195,20 @@ class TestExecutionService:
                 mock_mode=_mock_mode,
                 dynamic_variables=dynamic_vars,
             )
-            simulator = UserSimulator(user_prompt, options.simulator_model)
-            metric_judge = MetricJudge(options.judge_model)
+            simulator = UserSimulator(user_prompt, resolved_sim)
+            metric_judge = MetricJudge(resolved_judge)
             rule_judge = RuleJudge(pattern_engine=options.pattern_engine)
-            flow_judge = FlowJudge(options.judge_model)
+            flow_judge = FlowJudge(resolved_judge)
 
             threshold = metrics_config.threshold if metrics_config else 0.7
 
             if _mock_mode:
-                simulator._mock_mode = True
-                simulator._mock_responses = [
+                simulator._mock_mode = True  # pyright: ignore[reportPrivateUsage]
+                simulator._mock_responses = [  # pyright: ignore[reportPrivateUsage]
                     SimulatorResponse(message="Hello, I need help."),
                     SimulatorResponse(message="Thanks, that's helpful."),
                 ]
-                metric_judge._mock_mode = True
+                metric_judge._mock_mode = True  # pyright: ignore[reportPrivateUsage]
 
                 mock_results = [
                     tag_llm(
@@ -239,10 +241,10 @@ class TestExecutionService:
                                     gm,
                                 )
                             )
-                metric_judge._mock_results = mock_results
+                metric_judge._mock_results = mock_results  # pyright: ignore[reportPrivateUsage]
 
-                flow_judge._mock_mode = True
-                flow_judge._mock_result = FlowResult(
+                flow_judge._mock_mode = True  # pyright: ignore[reportPrivateUsage]
+                flow_judge._mock_result = FlowResult(  # pyright: ignore[reportPrivateUsage]
                     valid=True, issues=[], reasoning="Mock flow validation"
                 )
 
@@ -342,7 +344,9 @@ class TestExecutionService:
                 models_used=models_used,
                 model_overrides=overrides,
                 judge_input=options.judge_input,
-                events=conversation if options.judge_input == JUDGE_INPUT_EVENTS else [],
+                events=cast(list[JudgeEvent], conversation)
+                if options.judge_input == JUDGE_INPUT_EVENTS
+                else [],
                 dynamic_variables=test_case.dynamic_variables,
             )
 

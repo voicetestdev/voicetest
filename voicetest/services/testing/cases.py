@@ -2,9 +2,12 @@
 
 import json
 from pathlib import Path
+from typing import Any
+from typing import cast
 
 from voicetest.exporters.test_cases import export_tests
 from voicetest.models.test_case import TestCase
+from voicetest.storage.records import TestCaseRow
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import TestCaseRepository
 from voicetest.util.pathutil import resolve_file
@@ -22,13 +25,13 @@ class TestCaseService:
         self._repo = test_case_repo
         self._agent_repo = agent_repo
 
-    def list_tests(self, agent_id: str) -> list[dict]:
+    def list_tests(self, agent_id: str) -> list[TestCaseRow]:
         """List all test cases for an agent, including file-based linked tests."""
         agent = self._agent_repo.get(agent_id)
         tests_paths = agent.get("tests_paths") if agent else None
         return self._repo.list_for_agent_with_linked(agent_id, tests_paths)
 
-    def create_test(self, agent_id: str, test_case: TestCase) -> dict:
+    def create_test(self, agent_id: str, test_case: TestCase) -> TestCaseRow:
         """Create a test case for an agent.
 
         If the agent has linked test files, the test is appended to the first file.
@@ -41,7 +44,7 @@ class TestCaseService:
 
         return self._repo.create(agent_id, test_case)
 
-    def update_test(self, test_id: str, test_case: TestCase) -> dict:
+    def update_test(self, test_id: str, test_case: TestCase) -> TestCaseRow | None:
         """Update a test case (DB or linked file)."""
         test = self._repo.get(test_id)
         if test:
@@ -50,7 +53,10 @@ class TestCaseService:
         linked = self._find_linked_test(test_id)
         if linked:
             return self._repo.update_linked(
-                test_id, test_case, linked["source_path"], linked["source_index"]
+                test_id,
+                test_case,
+                cast(str, linked["source_path"]),
+                cast(int, linked["source_index"]),
             )
 
         raise ValueError(f"Test case not found: {test_id}")
@@ -64,19 +70,21 @@ class TestCaseService:
 
         linked = self._find_linked_test(test_id)
         if linked:
-            self._repo.delete_linked(test_id, linked["source_path"], linked["source_index"])
+            self._repo.delete_linked(
+                test_id, cast(str, linked["source_path"]), cast(int, linked["source_index"])
+            )
             return
 
         raise ValueError(f"Test case not found: {test_id}")
 
-    def link_test_file(self, agent_id: str, path: str) -> dict:
+    def link_test_file(self, agent_id: str, path: str) -> dict[str, Any]:
         """Link a JSON test file to an agent.
 
         The file must exist, contain valid JSON, and be a JSON array."""
         resolved = resolve_file(path)
         resolved_str = str(resolved)
 
-        content = json.loads(resolved.read_text())  # nosec - path validated by resolve_file()
+        content: Any = json.loads(resolved.read_text())  # nosec - path validated by resolve_file()
         if not isinstance(content, list):
             raise ValueError("File must contain a JSON array")
 
@@ -92,11 +100,11 @@ class TestCaseService:
 
         return {
             "path": resolved_str,
-            "test_count": len(content),
+            "test_count": len(cast(list[Any], content)),
             "tests_paths": updated_paths,
         }
 
-    def unlink_test_file(self, agent_id: str, path: str) -> dict:
+    def unlink_test_file(self, agent_id: str, path: str) -> dict[str, Any]:
         """Unlink a test file from an agent."""
         resolved = str(resolve_path(path))
         agent = self._agent_repo.get(agent_id)
@@ -112,10 +120,15 @@ class TestCaseService:
 
         return {"path": resolved, "tests_paths": updated_paths}
 
-    def export_tests(self, agent_id: str, test_ids: list[str] | None, format: str) -> list[dict]:
+    def export_tests(
+        self, agent_id: str, test_ids: list[str] | None, format: str
+    ) -> list[dict[str, Any]]:
         """Export test cases for an agent to a specified format."""
         if test_ids:
-            records = [self._repo.get(tid) for tid in test_ids if self._repo.get(tid)]
+            records = cast(
+                list[TestCaseRow],
+                [self._repo.get(tid) for tid in test_ids if self._repo.get(tid)],
+            )
         else:
             records = self._repo.list_for_agent(agent_id)
 
@@ -125,24 +138,24 @@ class TestCaseService:
         test_cases = [self._repo.to_model(r) for r in records]
         return export_tests(test_cases, format)
 
-    def get_test(self, test_id: str) -> dict | None:
+    def get_test(self, test_id: str) -> TestCaseRow | None:
         """Get a single test case by ID (DB only)."""
         return self._repo.get(test_id)
 
-    def find_linked_test(self, test_id: str) -> dict | None:
+    def find_linked_test(self, test_id: str) -> TestCaseRow | None:
         """Search all agents' linked test files for a test with the given ID."""
         return self._find_linked_test(test_id)
 
-    def to_model(self, record: dict) -> TestCase:
+    def to_model(self, record: TestCaseRow) -> TestCase:
         """Convert a test record dict to a TestCase model."""
         return self._repo.to_model(record)
 
     def load_test_cases(self, tests_path: Path) -> list[TestCase]:
         """Load test cases from a JSON file."""
-        data = json.loads(tests_path.read_text())
+        data: Any = json.loads(tests_path.read_text())
         return [TestCase.model_validate(tc) for tc in data]
 
-    def _find_linked_test(self, test_id: str) -> dict | None:
+    def _find_linked_test(self, test_id: str) -> TestCaseRow | None:
         """Search all agents' linked test files for a test with the given ID."""
         for agent in self._agent_repo.list_all():
             tests_paths = agent.get("tests_paths")

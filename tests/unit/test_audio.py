@@ -9,6 +9,7 @@ from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
 from voicetest.models.test_case import RunOptions
 from voicetest.settings import AudioSettings
+from voicetest.settings import RunSettings
 from voicetest.settings import Settings
 from voicetest.settings import load_settings
 from voicetest.settings import save_settings
@@ -202,14 +203,14 @@ class TestAudioSettings:
         assert AudioSettings(tts_url="http://custom/v1").tts_url == "http://custom/v1"
 
     def test_audio_eval_in_run_settings(self):
-        settings = Settings(run={"audio_eval": True})
+        settings = Settings.model_validate({"run": {"audio_eval": True}})
         assert settings.run.audio_eval is True
 
     def test_save_and_load_audio_settings(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
 
         original = Settings(
-            run={"audio_eval": True},
+            run=RunSettings.model_validate({"audio_eval": True}),
             audio=AudioSettings(
                 tts_url="http://custom:8002/v1",
                 stt_url="http://custom:8001/v1",

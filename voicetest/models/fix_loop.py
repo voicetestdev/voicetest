@@ -1,4 +1,5 @@
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel
 from pydantic import Field
@@ -105,7 +106,7 @@ class FixLoopRecord(BaseModel):
     params: FixLoopParams
     base_version_id: str | None = None
     baseline_run_id: str | None = None
-    metrics_snapshot: dict | None = None
+    metrics_snapshot: dict[str, Any] | None = None
     cache_enabled: bool | None = None
     evaluation_set: EvaluationSet = Field(default_factory=EvaluationSet)
     verdict: LoopVerdict | None = None
@@ -116,7 +117,7 @@ class FixLoopRecord(BaseModel):
     created_at: str | None = None
     completed_at: str | None = None
     attempts: list[FixAttemptRecord] = Field(default_factory=list)
-    finding: dict | None = None
+    finding: dict[str, Any] | None = None
 
 
 class FixLoopEstimate(BaseModel):
@@ -129,5 +130,5 @@ class FixLoopEstimate(BaseModel):
 
 class SavedAttempt(BaseModel):
     attempt: FixAttemptRecord
-    version: dict
+    version: dict[str, Any]
     rebased: bool

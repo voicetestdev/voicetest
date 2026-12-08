@@ -1,9 +1,11 @@
 from typing import Literal
+from typing import cast
 
 from pydantic import BaseModel
 
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
+from voicetest.models.agent import GlobalNodeSetting
 from voicetest.models.agent import GoBackCondition
 from voicetest.models.agent import Transition
 from voicetest.models.anchor import Anchor
@@ -92,16 +94,19 @@ def set_text(graph: AgentGraph, anchor: Anchor, text: str) -> None:
         case AnchorKind.GENERAL_PROMPT:
             graph.source_metadata["general_prompt"] = text
         case AnchorKind.NODE_PROMPT:
-            graph.nodes[anchor.node_id].state_prompt = text
+            graph.nodes[cast(str, anchor.node_id)].state_prompt = text
         case AnchorKind.EDGE_CONDITION:
-            _node, transition = _find_edge(graph, anchor)
+            _node, transition = cast(tuple[AgentNode, Transition], _find_edge(graph, anchor))
             transition.condition.value = text
         case AnchorKind.GLOBAL_ENTRY:
-            graph.nodes[anchor.node_id].global_node_setting.condition = text
+            setting = graph.nodes[cast(str, anchor.node_id)].global_node_setting
+            cast(GlobalNodeSetting, setting).condition = text
         case AnchorKind.GO_BACK:
-            _find_go_back(graph, anchor).condition.value = text
+            cast(GoBackCondition, _find_go_back(graph, anchor)).condition.value = text
         case AnchorKind.SNIPPET:
-            graph.snippets[anchor.snippet_name] = text
+            graph.snippets[cast(str, anchor.snippet_name)] = text
+        case AnchorKind.MISSING_EDGE | AnchorKind.DYNAMIC_VARIABLE:
+            pass
 
 
 def parse_label(label: str, graph: AgentGraph) -> Anchor | None:
@@ -155,7 +160,8 @@ def parse_label(label: str, graph: AgentGraph) -> Anchor | None:
             )
         case "dynamic_variable" if rest:
             return Anchor(kind=AnchorKind.DYNAMIC_VARIABLE, variable_name=rest)
-    return None
+        case _:
+            return None
 
 
 def complete_anchor(anchor: Anchor, graph: AgentGraph) -> Anchor | None:
@@ -170,7 +176,8 @@ def complete_anchor(anchor: Anchor, graph: AgentGraph) -> Anchor | None:
             return anchor if anchor.variable_name else None
         case AnchorKind.NODE_PROMPT | AnchorKind.GLOBAL_ENTRY | AnchorKind.MISSING_EDGE:
             return anchor if anchor.node_id else None
-    return anchor
+        case AnchorKind.GENERAL_PROMPT:
+            return anchor
 
 
 def _complete_edge_anchor(anchor: Anchor, graph: AgentGraph) -> Anchor | None:

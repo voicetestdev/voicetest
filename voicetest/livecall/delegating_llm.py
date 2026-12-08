@@ -4,9 +4,11 @@ import asyncio
 from collections.abc import Callable
 from collections.abc import Iterator
 import sys
+from typing import Any
 
+from livekit.agents import APIConnectOptions
 from livekit.agents import llm as livekit_llm
-from livekit.agents.llm.llm import APIConnectOptions
+from livekit.agents.types import NotGivenOr
 
 
 def chat_texts(chat_ctx: livekit_llm.ChatContext) -> Iterator[tuple[str, str]]:
@@ -15,7 +17,7 @@ def chat_texts(chat_ctx: livekit_llm.ChatContext) -> Iterator[tuple[str, str]]:
             yield item.role, item.text_content
 
 
-class DelegatingLLM(livekit_llm.LLM):
+class DelegatingLLM(livekit_llm.LLM[Any]):
     def __init__(self) -> None:
         super().__init__()
         self._on_response: Callable[[str], None] | None = None
@@ -30,12 +32,12 @@ class DelegatingLLM(livekit_llm.LLM):
         chat_ctx: livekit_llm.ChatContext,
         tools: list[livekit_llm.FunctionTool | livekit_llm.RawFunctionTool] | None = None,
         conn_options: APIConnectOptions | None = None,
-        parallel_tool_calls: bool | None = None,
-        tool_choice: livekit_llm.ToolChoice | None = None,
-        extra_kwargs: dict | None = None,
+        parallel_tool_calls: NotGivenOr[bool] | None = None,
+        tool_choice: NotGivenOr[livekit_llm.ToolChoice] | None = None,
+        extra_kwargs: NotGivenOr[dict[str, Any]] | None = None,
     ) -> DelegatingLLMStream:
         stream = self._stream(chat_ctx, conn_options or APIConnectOptions())
-        stream._on_response = self._on_response
+        stream._on_response = self._on_response  # pyright: ignore[reportPrivateUsage]
         return stream
 
     def _stream(
@@ -53,7 +55,7 @@ class DelegatingLLMStream(livekit_llm.LLMStream):
         chat_ctx: livekit_llm.ChatContext,
         conn_options: APIConnectOptions,
     ):
-        super().__init__(llm=llm, chat_ctx=chat_ctx, tools=[], conn_options=conn_options)
+        super().__init__(llm=llm, chat_ctx=chat_ctx, tools=[], conn_options=conn_options)  # pyright: ignore[reportUnknownMemberType]
         self._chat_ctx = chat_ctx
         self._on_response: Callable[[str], None] | None = None
 

@@ -1,6 +1,7 @@
 """Tests for voicetest.exporters.retell_cf module."""
 
 import json
+from typing import Any
 
 import pytest
 
@@ -20,9 +21,11 @@ from voicetest.models.agent import VariableExtraction
 from voicetest.services.settings import SettingsService
 
 
-def _find_node(nodes: list[dict], node_id: str) -> dict | None:
+def _find_node(nodes: list[dict[str, Any]], node_id: str) -> dict[str, Any]:
     """Find a node by ID in a CF nodes list."""
-    return next((n for n in nodes if n["id"] == node_id), None)
+    node = next((n for n in nodes if n["id"] == node_id), None)
+    assert node is not None
+    return node
 
 
 @pytest.fixture

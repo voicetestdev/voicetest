@@ -35,8 +35,10 @@ _CALLER_POLL_SECONDS = 0.5
 # by the caller-completion watcher for simulated calls (no human hangs up).
 OnCallerDone = Callable[[str], Awaitable[str | None]]
 
+TurnKey = tuple[str, int | None]
 
-def _append_heard(message: dict, heard: str) -> None:
+
+def _append_heard(message: dict[str, Any], heard: str) -> None:
     """Concatenate an observed 'heard' segment onto a transcript message dict."""
     parsed = Message.model_validate(message)
     parsed.set_audio(parsed.audio().with_heard_segment(heard))
@@ -44,7 +46,11 @@ def _append_heard(message: dict, heard: str) -> None:
 
 
 def merge_observed_heard(
-    transcript: list[dict], turn_messages: dict, role: str, heard: str, turn_id: int | None
+    transcript: list[dict[str, Any]],
+    turn_messages: dict[TurnKey, dict[str, Any]],
+    role: str,
+    heard: str,
+    turn_id: int | None,
 ) -> None:
     """Concatenate an observed 'heard' segment onto its intended turn's message.
 
@@ -73,14 +79,17 @@ def merge_observed_heard(
 
 
 def append_intended(
-    transcript: list[dict], turn_messages: dict, message: dict, turn_id: int | None
-) -> dict:
+    transcript: list[dict[str, Any]],
+    turn_messages: dict[TurnKey, dict[str, Any]],
+    message: dict[str, Any],
+    turn_id: int | None,
+) -> dict[str, Any]:
     """Record an intended turn's message, indexed by (role, turn_id).
 
     If an observed segment for the same (role, turn_id) already created a
     standalone message (out-of-order arrival), fill its content in place instead
     of appending a duplicate turn, so heard already gathered on it is kept."""
-    key = (message["role"], turn_id) if turn_id is not None else None
+    key: TurnKey | None = (message["role"], turn_id) if turn_id is not None else None
     existing = turn_messages.get(key) if key is not None else None
     if existing is not None:
         existing["content"] = message["content"]
@@ -120,11 +129,11 @@ class ActiveCall:
 
     call_id: str
     room_name: str
-    process: subprocess.Popen | None = None
-    caller_process: subprocess.Popen | None = None
-    transcript: list = field(default_factory=list)
-    turn_messages: dict = field(default_factory=dict)
-    monitor_tasks: list = field(default_factory=list)
+    process: subprocess.Popen[str] | None = None
+    caller_process: subprocess.Popen[str] | None = None
+    transcript: list[dict[str, Any]] = field(default_factory=list)
+    turn_messages: dict[TurnKey, dict[str, Any]] = field(default_factory=dict)
+    monitor_tasks: list[asyncio.Task[None]] = field(default_factory=list)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -170,7 +179,7 @@ class CallManager:
         return token.to_jwt()
 
     def _audio_settings(self) -> AudioSettings:
-        if self._settings is None:
+        if self._settings is None:  # pyright: ignore[reportUnnecessaryComparison]
             return AudioSettings()
         return self._settings.get_settings().audio
 
@@ -220,14 +229,14 @@ class CallManager:
         graph: AgentGraph,
         call_repo: Any,
         agent_model: str | None = None,
-        dynamic_variables: dict | None = None,
+        dynamic_variables: dict[str, Any] | None = None,
         persona: str | None = None,
         simulator_model: str | None = None,
         max_turns: int | None = None,
         test_id: str | None = None,
         on_caller_done: OnCallerDone | None = None,
         agent_version_id: str | None = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Start a new live call.
 
         Creates a LiveKit room, generates tokens, and spawns the agent worker.
@@ -362,7 +371,7 @@ class CallManager:
     async def _end_when_caller_done(
         self,
         call_id: str,
-        caller_process: subprocess.Popen,
+        caller_process: subprocess.Popen[str],
         call_repo: Any,
         on_caller_done: OnCallerDone,
     ) -> None:
@@ -398,7 +407,9 @@ class CallManager:
         finally:
             await self._sessions.close(call_id, {"type": "call_ended", "run_id": run_id})
 
-    async def _persist_and_broadcast(self, call_id: str, call_repo: Any, active_call) -> None:
+    async def _persist_and_broadcast(
+        self, call_id: str, call_repo: Any, active_call: ActiveCall
+    ) -> None:
         """Persist the current transcript and broadcast it to attached clients."""
         call_repo.update_transcript(call_id, active_call.transcript)
         await self._sessions.broadcast(
@@ -435,7 +446,7 @@ class CallManager:
     async def _monitor_agent_output(
         self,
         call_id: str,
-        process: subprocess.Popen,
+        process: subprocess.Popen[str],
         call_repo: Any,
     ) -> None:
         """Monitor agent worker stdout for transcript updates."""
@@ -489,7 +500,7 @@ class CallManager:
                 except subprocess.TimeoutExpired:
                     process.kill()
 
-    async def end_call(self, call_id: str, call_repo: Any) -> dict | None:
+    async def end_call(self, call_id: str, call_repo: Any) -> dict[str, Any] | None:
         """End a call and clean up resources."""
         active_call = self._sessions.get(call_id)
         if active_call is None:

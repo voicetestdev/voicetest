@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from voicetest.importers.base import ImporterInfo
 from voicetest.models.agent import AgentGraph
@@ -21,11 +22,15 @@ class CustomImporter:
             file_patterns=[],
         )
 
-    def can_import(self, path_or_config: str | Path | dict | Callable) -> bool:
+    def can_import(
+        self, path_or_config: str | Path | dict[str, Any] | Callable[[], object]
+    ) -> bool:
         """Custom importer handles callable objects."""
         return callable(path_or_config)
 
-    def import_agent(self, path_or_config: str | Path | dict | Callable) -> AgentGraph:
+    def import_agent(
+        self, path_or_config: str | Path | dict[str, Any] | Callable[[], object]
+    ) -> AgentGraph:
         """Call the function to get AgentGraph."""
         if not callable(path_or_config):
             raise TypeError("CustomImporter requires a callable")

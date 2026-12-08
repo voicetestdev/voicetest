@@ -1086,6 +1086,7 @@ class TestRetellImporterGlobalNodes:
         graph = importer.import_agent(sample_retell_config_global_nodes)
 
         cancel = graph.nodes["cancel_request"]
+        assert cancel.global_node_setting is not None
         assert "cancel" in cancel.global_node_setting.condition.lower()
 
     def test_global_node_go_back_conditions(self, sample_retell_config_global_nodes):
@@ -1093,6 +1094,7 @@ class TestRetellImporterGlobalNodes:
         graph = importer.import_agent(sample_retell_config_global_nodes)
 
         cancel = graph.nodes["cancel_request"]
+        assert cancel.global_node_setting is not None
         assert len(cancel.global_node_setting.go_back_conditions) == 1
         gb = cancel.global_node_setting.go_back_conditions[0]
         assert gb.condition.type == "llm_prompt"
@@ -1103,6 +1105,7 @@ class TestRetellImporterGlobalNodes:
         graph = importer.import_agent(sample_retell_config_global_nodes)
 
         cancel = graph.nodes["cancel_request"]
+        assert cancel.global_node_setting is not None
         assert cancel.global_node_setting.go_back_conditions[0].id == "go-back-cancel-1"
 
     def test_multiple_go_back_conditions(self, sample_retell_config_global_nodes):

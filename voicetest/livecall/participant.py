@@ -13,6 +13,7 @@ and is expected to refine this contract when first implemented.
 
 from __future__ import annotations
 
+from typing import Any
 from typing import Protocol
 from typing import runtime_checkable
 
@@ -29,7 +30,7 @@ class VoiceParticipant(Protocol):
 
     intended_text_available: bool
 
-    def build_session(self) -> AgentSession: ...
+    def build_session(self) -> AgentSession[Any]: ...
 
 
 class CascadeParticipant:
@@ -42,9 +43,9 @@ class CascadeParticipant:
 
     def __init__(
         self,
-        stt: lk_stt.STT,
-        llm: lk_llm.LLM,
-        tts: lk_tts.TTS,
+        stt: lk_stt.STT[Any],
+        llm: lk_llm.LLM[Any],
+        tts: lk_tts.TTS[Any],
         vad: lk_vad.VAD,
         allow_interruptions: bool = False,
     ):
@@ -54,7 +55,7 @@ class CascadeParticipant:
         self.vad = vad
         self.allow_interruptions = allow_interruptions
 
-    def build_session(self) -> AgentSession:
+    def build_session(self) -> AgentSession[Any]:
         return AgentSession(
             stt=self.stt,
             llm=self.llm,

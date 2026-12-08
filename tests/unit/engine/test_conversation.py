@@ -1,6 +1,8 @@
 """Tests for voicetest.engine.conversation module."""
 
 import logging
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 
@@ -68,7 +70,7 @@ class TestConversationEngine:
         await engine.add_user_message("Hello!")
 
         transcript = engine.transcript
-        transcript.append(None)  # Modify the copy
+        transcript.append(cast(Any, None))  # Modify the copy
 
         assert len(engine.transcript) == 1  # Original unchanged
 
@@ -236,8 +238,8 @@ class TestProcessTurn:
 
         assert "Acme Corp" in captured_kwargs["general_instructions"]
         # State prompt is now the signature docstring
-        assert "Alice" in captured_signature.__doc__
-        assert "active" in captured_signature.__doc__
+        assert "Alice" in cast(str, captured_signature.__doc__)
+        assert "active" in cast(str, captured_signature.__doc__)
 
 
 class TestLogicNodeHandling:

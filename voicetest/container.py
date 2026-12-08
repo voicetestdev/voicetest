@@ -1,6 +1,7 @@
 """Dependency injection container using Punq."""
 
 import os
+from typing import cast
 
 import punq
 from sqlalchemy import Engine
@@ -119,7 +120,7 @@ def create_container() -> punq.Container:
     session_scope = punq.Scope.singleton if is_duckdb_url(db_url) else punq.Scope.transient
     container.register(
         Session,
-        factory=lambda: container.resolve(sessionmaker)(),
+        factory=lambda: cast("sessionmaker[Session]", container.resolve(sessionmaker))(),
         scope=session_scope,
     )
 

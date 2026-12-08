@@ -1,3 +1,5 @@
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 
@@ -54,7 +56,7 @@ GENERAL = Anchor(kind=AnchorKind.GENERAL_PROMPT)
 def _result(name: str, status: str = "fail") -> TestResult:
     return TestResult(
         test_name=name,
-        status=status,
+        status=cast(Any, status),
         source_kind="imported",
         transcript=[
             Message(role="assistant", content="Hi there.", metadata={"node_id": "main"}),

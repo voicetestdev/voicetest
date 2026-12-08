@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import Any
+from typing import cast
 from uuid import uuid4
 
 from voicetest.exceptions import PromoteRefusedError
@@ -18,6 +20,8 @@ from voicetest.models.diagnosis import PromptChange
 from voicetest.models.plot import AgentPlot
 from voicetest.rsi.apply import apply_changes
 from voicetest.rsi.diff import graph_diff
+from voicetest.storage.records import AgentRow
+from voicetest.storage.records import AgentVersionRow
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import AgentVersionRepository
 from voicetest.storage.repositories import backfill_node_types
@@ -58,7 +62,7 @@ def _bytes_hash(data: bytes) -> str:
 
 
 def _round_trip_mismatches(expected: AgentGraph, actual: AgentGraph) -> list[str]:
-    kinds = {change.key[0] for change in graph_diff(expected, actual)}
+    kinds: set[str] = {change.key[0] for change in graph_diff(expected, actual)}
     if expected.default_model != actual.default_model:
         kinds.add("model")
     return sorted(kinds)
@@ -72,10 +76,10 @@ class _State:
     def __init__(
         self,
         graph: AgentGraph,
-        version: dict | None,
+        version: AgentVersionRow | None,
         source: bytes | None = None,
         path: Path | None = None,
-        previous: dict | None = None,
+        previous: AgentVersionRow | None = None,
     ):
         self.graph = graph
         self.version = version
@@ -101,14 +105,14 @@ class AgentVersionService:
         self._importers = importer_registry
         self._exporters = exporter_registry
 
-    def load(self, agent_id: str) -> tuple[dict, AgentGraph, dict]:
+    def load(self, agent_id: str) -> tuple[AgentRow, AgentGraph, AgentVersionRow]:
         agent = self._require_agent(agent_id)
         with self._versions.read_lock(agent_id):
             state = self._read_state(agent)
             if state.version is None:
                 with self._versions.locked(agent_id):
                     state = self._current_state(agent)
-        return agent, state.graph, state.version
+        return agent, state.graph, cast(AgentVersionRow, state.version)
 
     def commit(
         self,
@@ -118,7 +122,7 @@ class AgentVersionService:
         origin: str = ORIGIN_EDIT,
         created_by: str | None = None,
         fix_attempt_id: str | None = None,
-    ) -> tuple[AgentGraph, dict]:
+    ) -> tuple[AgentGraph, AgentVersionRow]:
         agent = self._require_agent(agent_id)
         with self._versions.locked(agent_id):
             state = self._current_state(agent, record_missing=origin != ORIGIN_IMPORT)
@@ -164,11 +168,11 @@ class AgentVersionService:
     def create_candidate(
         self,
         agent_id: str,
-        base_version_id: str,
+        base_version_id: str | None,
         graph: AgentGraph,
         fix_attempt_id: str | None = None,
         created_by: str = CREATED_BY_FIX_LOOP,
-    ) -> dict:
+    ) -> AgentVersionRow:
         self._require_agent(agent_id)
         graph = _validated(graph)
         with self._versions.locked(agent_id):
@@ -187,11 +191,11 @@ class AgentVersionService:
     def promote(
         self,
         agent_id: str,
-        base_version_id: str,
+        base_version_id: str | None,
         changes: list[PromptChange],
         fix_attempt_id: str | None = None,
         created_by: str | None = None,
-    ) -> tuple[AgentGraph, dict]:
+    ) -> tuple[AgentGraph, AgentVersionRow]:
         def apply(graph: AgentGraph) -> AgentGraph:
             modified, _applied, skipped = apply_changes(graph, changes)
             if skipped:
@@ -213,7 +217,7 @@ class AgentVersionService:
 
     def revert(
         self, agent_id: str, version_id: str, created_by: str | None = None
-    ) -> tuple[AgentGraph, dict]:
+    ) -> tuple[AgentGraph, AgentVersionRow]:
         agent = self._require_agent(agent_id)
         target = self._versions.get(version_id)
         if target is None or target["agent_id"] != agent_id:
@@ -222,7 +226,7 @@ class AgentVersionService:
 
         with self._versions.locked(agent_id):
             state = self._current_state(agent)
-            current = state.version
+            current = cast(AgentVersionRow, state.version)
             graph, source = target_graph, None
             if state.path is not None:
                 self._require_writable(state)
@@ -248,20 +252,22 @@ class AgentVersionService:
                 source_hash=_bytes_hash(source) if source is not None else None,
             )
 
-    def find_version(self, agent_id: str, graph: AgentGraph) -> dict | None:
+    def find_version(self, agent_id: str, graph: AgentGraph) -> AgentVersionRow | None:
         return self._versions.find_by_content_hash(agent_id, content_hash(_validated(graph)))
 
-    def list_versions(self, agent_id: str) -> list[dict]:
+    def list_versions(self, agent_id: str) -> list[AgentVersionRow]:
         self._require_agent(agent_id)
         return self._versions.list_for_agent(agent_id)
 
-    def get_version(self, version_id: str) -> dict:
+    def get_version(self, version_id: str) -> dict[str, Any]:
         version = self._versions.get(version_id)
         if version is None:
             raise ValueError(f"Version not found: {version_id}")
         return {**version, "graph": self._version_graph(version_id).model_dump(mode="json")}
 
-    def graph_at(self, agent_id: str, version_id: str | None = None) -> tuple[dict, AgentGraph]:
+    def graph_at(
+        self, agent_id: str, version_id: str | None = None
+    ) -> tuple[AgentVersionRow, AgentGraph]:
         if version_id is None:
             _agent, graph, version = self.load(agent_id)
             return version, graph
@@ -280,8 +286,8 @@ class AgentVersionService:
             version_number=version["number"] if version else None,
         )
 
-    def diff(self, agent_id: str, from_version_id: str, to_version_id: str) -> list[dict]:
-        graphs = []
+    def diff(self, agent_id: str, from_version_id: str, to_version_id: str) -> list[dict[str, Any]]:
+        graphs: list[AgentGraph] = []
         for version_id in (from_version_id, to_version_id):
             version = self._versions.get(version_id)
             if version is None or version["agent_id"] != agent_id:
@@ -289,16 +295,16 @@ class AgentVersionService:
             graphs.append(self._version_graph(version_id))
         return [change.model_dump() for change in graph_diff(graphs[0], graphs[1])]
 
-    def _require_agent(self, agent_id: str) -> dict:
+    def _require_agent(self, agent_id: str) -> AgentRow:
         agent = self._agents.get(agent_id)
         if not agent:
             raise ValueError(f"Agent not found: {agent_id}")
         return agent
 
     def _version_graph(self, version_id: str) -> AgentGraph:
-        return AgentGraph.model_validate_json(self._versions.get_graph_json(version_id))
+        return AgentGraph.model_validate_json(cast(str, self._versions.get_graph_json(version_id)))
 
-    def _linked_path(self, agent: dict) -> Path | None:
+    def _linked_path(self, agent: AgentRow) -> Path | None:
         source_path = agent.get("source_path")
         if not source_path:
             return None
@@ -307,7 +313,7 @@ class AgentVersionService:
             raise FileNotFoundError(f"Agent file not found: {path}")
         return path
 
-    def _read_state(self, agent: dict) -> _State:
+    def _read_state(self, agent: AgentRow) -> _State:
         current = self._versions.get_current(agent["id"])
         path = self._linked_path(agent)
         if path is None:
@@ -319,7 +325,7 @@ class AgentVersionService:
             return _State(self._version_graph(current["id"]), current, source, path)
         return _State(self._importers.import_agent(path), None, source, path, previous=current)
 
-    def _current_state(self, agent: dict, record_missing: bool = True) -> _State:
+    def _current_state(self, agent: AgentRow, record_missing: bool = True) -> _State:
         state = self._read_state(agent)
         if state.version is not None:
             return state
@@ -356,7 +362,7 @@ class AgentVersionService:
 
     def _linked_format(self, state: _State) -> str | None:
         try:
-            importer = self._importers.auto_detect(json.loads(state.source))
+            importer = self._importers.auto_detect(json.loads(cast(bytes, state.source)))
         except (TypeError, ValueError):
             return None
         if importer is None:
@@ -369,11 +375,12 @@ class AgentVersionService:
 
     def _write_linked(self, state: _State, graph: AgentGraph) -> tuple[AgentGraph, bytes]:
         self._require_writable(state)
-        format_id = self._linked_format(state)
+        format_id = cast(str, self._linked_format(state))
         base = json.loads(self._exporters.export(state.graph, format_id))
         new = json.loads(self._exporters.export(graph, format_id))
-        merged = three_way_merge(json.loads(state.source), base, new)
-        return self._replace_file(state, dumps_like(merged, state.source), expected=graph)
+        source = cast(bytes, state.source)
+        merged = three_way_merge(json.loads(source), base, new)
+        return self._replace_file(state, dumps_like(merged, source), expected=graph)
 
     def _replace_file(
         self,
@@ -381,7 +388,7 @@ class AgentVersionService:
         data: bytes,
         expected: AgentGraph | None = None,
     ) -> tuple[AgentGraph, bytes]:
-        path = state.path
+        path = cast(Path, state.path)
         if not os.access(path, os.W_OK):
             raise ReadOnlyAgentError(f"Cannot write to linked file: {path}")
         temp = path.with_name(f".{path.stem}.{uuid4().hex}.tmp{path.suffix}")

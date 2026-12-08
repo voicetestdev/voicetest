@@ -4,6 +4,8 @@ import asyncio
 import difflib
 import os
 from pathlib import Path
+from typing import Any
+from typing import cast
 
 from textual.app import App
 from textual.app import ComposeResult
@@ -18,6 +20,7 @@ from textual.widgets import RichLog
 from textual.widgets import Static
 
 from voicetest.config import get_settings_path
+from voicetest.models.results import Message
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
 from voicetest.runner import load_test_cases
@@ -54,7 +57,7 @@ API_KEY_NAMES = [
 class ConfigPanel(Static):
     """Panel showing current configuration."""
 
-    def __init__(self, settings_service: SettingsService, **kwargs):
+    def __init__(self, settings_service: SettingsService, **kwargs: Any):
         super().__init__("", **kwargs)
         self._agent: Path | None = None
         self._tests: Path | None = None
@@ -143,7 +146,7 @@ class ConfigPanel(Static):
         )
 
 
-class VoicetestShell(App):
+class VoicetestShell(App[None]):
     """Interactive shell for voicetest."""
 
     CSS = """
@@ -422,7 +425,7 @@ class VoicetestShell(App):
                 test_cases = config_panel.test_cases
 
             if args.strip():
-                indices = []
+                indices: list[int] = []
                 for part in args.split():
                     try:
                         idx = int(part) - 1
@@ -455,7 +458,7 @@ class VoicetestShell(App):
 
                 transcript_len = 0
 
-                async def on_turn(transcript):
+                async def on_turn(transcript: list[Message]) -> None:
                     nonlocal transcript_len
                     if self._cancel_requested:
                         raise asyncio.CancelledError()
@@ -563,7 +566,7 @@ class VoicetestShell(App):
         """Log message to output."""
         self.query_one("#output", RichLog).write(message)
 
-    def _format_message(self, msg) -> None:
+    def _format_message(self, msg: Message) -> None:
         """Format a transcript message with bubble styling."""
         content = msg.content if hasattr(msg, "content") else str(msg)
         role = msg.role if hasattr(msg, "role") else "unknown"
@@ -591,8 +594,8 @@ class VoicetestShell(App):
         if not text:
             return [""]
         words = text.split()
-        lines = []
-        current = []
+        lines: list[str] = []
+        current: list[str] = []
         current_len = 0
         for word in words:
             if current_len + len(word) + 1 > width and current:
@@ -618,7 +621,7 @@ class VoicetestShell(App):
         """Show ASCII representation of agent graph."""
 
         try:
-            graph = await self.services.agents.import_agent(config_panel.agent_path)
+            graph = await self.services.agents.import_agent(cast(Path, config_panel.agent_path))
 
             self._log(f"[bold]Agent: {graph.source_type}[/bold]")
             self._log(f"  Entry: [cyan]{graph.entry_node_id}[/cyan]")

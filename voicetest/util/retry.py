@@ -8,7 +8,9 @@ import random
 import time
 
 from dspy.utils.exceptions import AdapterParseError
-import litellm
+from litellm.exceptions import APIConnectionError
+from litellm.exceptions import RateLimitError
+from litellm.exceptions import Timeout
 import openai
 
 
@@ -42,9 +44,9 @@ OnErrorCallback = Callable[[RetryError], Awaitable[None] | None]
 # Exceptions that should trigger a retry. Callers must be idempotent — see
 # docs/development.md § Retry and idempotency.
 RETRYABLE_EXCEPTIONS = (
-    litellm.RateLimitError,
-    litellm.Timeout,
-    litellm.APIConnectionError,
+    RateLimitError,
+    Timeout,
+    APIConnectionError,
     openai.APITimeoutError,
     AdapterParseError,
 )
@@ -100,14 +102,14 @@ def _retry_decision(
     return retry_after, error_info
 
 
-async def with_retry(
-    func: Callable[[], Awaitable],
+async def with_retry[T](
+    func: Callable[[], Awaitable[T]],
     max_attempts: int = 8,
     base_delay: float = 1.0,
     max_delay: float = 60.0,
     on_error: OnErrorCallback | None = None,
     max_attempts_by_exception: dict[type, int] | None = None,
-):
+) -> T | None:
     """Execute an async function with exponential backoff retry on rate limit errors.
 
     Default delays: 1s, 2s, 4s, 8s, 16s, 32s, 60s = 123s total before giving up.
@@ -132,14 +134,14 @@ async def with_retry(
             await asyncio.sleep(retry_after)
 
 
-def with_retry_sync(
-    func: Callable,
+def with_retry_sync[T](
+    func: Callable[[], T],
     max_attempts: int = 8,
     base_delay: float = 1.0,
     max_delay: float = 60.0,
     on_error: Callable[[RetryError], None] | None = None,
     max_attempts_by_exception: dict[type, int] | None = None,
-):
+) -> T | None:
     """Execute a sync function with exponential backoff retry on rate limit errors."""
     for attempt in range(1, max_attempts + 1):
         try:

@@ -16,6 +16,8 @@ non-empty heard text.
 """
 
 import asyncio
+from typing import Any
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -37,16 +39,19 @@ def _greeting_graph() -> AgentGraph:
     return AgentGraph(
         source_type="custom",
         entry_node_id="greeting",
-        nodes={
-            "greeting": {
-                "id": "greeting",
-                "node_type": "conversation",
-                "state_prompt": "You are a store assistant. Greet the caller and help.",
-                "transitions": [],
-                "tools": [],
-                "metadata": {},
-            }
-        },
+        nodes=cast(
+            Any,
+            {
+                "greeting": {
+                    "id": "greeting",
+                    "node_type": "conversation",
+                    "state_prompt": "You are a store assistant. Greet the caller and help.",
+                    "transitions": [],
+                    "tools": [],
+                    "metadata": {},
+                }
+            },
+        ),
     )
 
 
@@ -82,7 +87,7 @@ async def test_simulated_audio_call_records_both_sides_heard():
         "status": "connecting",
     }
 
-    manager = CallManager(_Settings(), _config())
+    manager = CallManager(cast(Any, _Settings()), _config())
     call_id: str | None = None
 
     try:
@@ -96,7 +101,9 @@ async def test_simulated_audio_call_records_both_sides_heard():
             max_turns=3,
         )
         call_id = call_info["call_id"]
+        assert call_id is not None
         active_call = manager.get_active_call(call_id)
+        assert active_call is not None
 
         # Generous window: both cascades cold-start whisper + LLM + kokoro, plus
         # two observer STT passes, across several turns with no human driving.

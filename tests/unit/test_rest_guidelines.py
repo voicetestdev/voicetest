@@ -1,4 +1,5 @@
 import io
+from typing import Any
 from unittest.mock import AsyncMock
 from unittest.mock import patch
 import zipfile
@@ -17,12 +18,12 @@ from voicetest.storage.repositories import FindingRepository
 from voicetest.storage.repositories import RunRepository
 
 
-TRANSCRIPT = [
+TRANSCRIPT: list[Any] = [
     {"role": "assistant", "content": "Hello!", "metadata": {"node_id": "greeting"}},
     {"role": "user", "content": "I want a refund"},
     {"role": "assistant", "content": "Cannot help.", "metadata": {"node_id": "greeting"}},
 ]
-FAILED = {"metric": "Resolves billing", "passed": False, "reasoning": "refused", "score": 0.2}
+FAILED: Any = {"metric": "Resolves billing", "passed": False, "reasoning": "refused", "score": 0.2}
 
 GREETING = Anchor(kind=AnchorKind.NODE_PROMPT, node_id="greeting")
 

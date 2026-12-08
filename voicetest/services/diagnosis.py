@@ -13,6 +13,7 @@ from voicetest.models.diagnosis import GroupedFailure
 from voicetest.models.diagnosis import GroupedFinding
 from voicetest.models.diagnosis import PromptChange
 from voicetest.models.diagnosis import ProposedGuideline
+from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
@@ -47,7 +48,7 @@ class DiagnosisService:
     async def diagnose_failure(
         self,
         graph: AgentGraph,
-        transcript: list,
+        transcript: list[Message],
         nodes_visited: list[str],
         failed_metrics: list[MetricResult],
         test_scenario: str,
@@ -77,7 +78,7 @@ class DiagnosisService:
     async def diagnose(
         self,
         graph: AgentGraph,
-        transcript: list,
+        transcript: list[Message],
         nodes_visited: list[str],
         failed_metrics: list[MetricResult],
         test_scenario: str,

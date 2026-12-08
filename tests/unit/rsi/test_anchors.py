@@ -218,6 +218,7 @@ class TestLabels:
 
     def test_edge_label_by_source_and_target_finds_first_edge(self, graph):
         anchor = parse_label("edge greeting -> billing", graph)
+        assert anchor is not None
         assert anchor.edge_id == "greeting__billing__0"
         incomplete = Anchor(
             kind=AnchorKind.EDGE_CONDITION, node_id="greeting", target_node_id="nowhere"
@@ -235,11 +236,13 @@ class TestCompleteAnchor:
             kind=AnchorKind.EDGE_CONDITION, node_id="greeting", target_node_id="billing"
         )
         completed = complete_anchor(anchor, graph)
+        assert completed is not None
         assert completed.edge_id == "greeting__billing__0"
 
     def test_duplicate_same_target_edges_addressable_by_id(self, graph):
         anchor = Anchor(kind=AnchorKind.EDGE_CONDITION, edge_id="greeting__billing__1")
         completed = complete_anchor(anchor, graph)
+        assert completed is not None
         assert completed.node_id == "greeting"
         assert resolve(completed, graph).text == "Caller asks about a refund"
 
@@ -263,7 +266,9 @@ class TestLegacyLocationFields:
         assert change.anchor == Anchor(
             kind=AnchorKind.EDGE_CONDITION, node_id="greeting", target_node_id="billing"
         )
-        assert complete_anchor(change.anchor, graph).edge_id == "greeting__billing__0"
+        completed = complete_anchor(change.anchor, graph)
+        assert completed is not None
+        assert completed.edge_id == "greeting__billing__0"
 
     def test_legacy_missing_transition_location_becomes_missing_edge(self):
         location = FaultLocation.model_validate(

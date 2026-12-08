@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from openpyxl import load_workbook
+from openpyxl.workbook.workbook import Workbook
 
 from voicetest.importers.base import ImporterInfo
 from voicetest.models.agent import AgentGraph
@@ -28,7 +29,7 @@ class XLSFormImporter:
             file_patterns=["*.xlsx", "*.xls"],
         )
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Detect XLSForm by checking for survey sheet with required columns."""
         if isinstance(path_or_config, dict):
             return False
@@ -43,13 +44,13 @@ class XLSFormImporter:
                 return False
 
             survey_sheet = wb["survey"]
-            headers = [cell.value for cell in next(survey_sheet.iter_rows(max_row=1))]
+            headers: list[Any] = [cell.value for cell in next(survey_sheet.iter_rows(max_row=1))]
             required_cols = {"type", "name", "label"}
             return required_cols.issubset({h.lower() if h else "" for h in headers})
         except Exception:
             return False
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert XLSForm to AgentGraph."""
         if isinstance(path_or_config, dict):
             raise ValueError("XLSForm importer requires a file path, not a dict")
@@ -63,9 +64,9 @@ class XLSFormImporter:
 
         return self._build_graph(survey_rows, choices, settings, path.stem)
 
-    def _parse_sheet(self, sheet) -> list[dict[str, Any]]:
+    def _parse_sheet(self, sheet: Any) -> list[dict[str, Any]]:
         """Parse a worksheet into list of row dicts."""
-        rows = list(sheet.iter_rows(values_only=True))
+        rows: list[tuple[Any, ...]] = list(sheet.iter_rows(values_only=True))
         if not rows:
             return []
 
@@ -76,7 +77,7 @@ class XLSFormImporter:
             if any(cell for cell in row)
         ]
 
-    def _parse_choices(self, wb) -> dict[str, list[dict[str, str]]]:
+    def _parse_choices(self, wb: Workbook) -> dict[str, list[dict[str, str]]]:
         """Parse choices sheet into {list_name: [{name, label}, ...]}."""
         choices_rows = self._parse_sheet(wb["choices"])
         choices: dict[str, list[dict[str, str]]] = {}
@@ -93,7 +94,7 @@ class XLSFormImporter:
 
         return choices
 
-    def _parse_settings(self, wb) -> dict[str, Any]:
+    def _parse_settings(self, wb: Workbook) -> dict[str, Any]:
         """Parse settings sheet."""
         settings_rows = self._parse_sheet(wb["settings"])
         return settings_rows[0] if settings_rows else {}

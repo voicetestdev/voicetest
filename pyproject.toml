@@ -88,6 +88,19 @@ include = [
     "README.md",
 ]
 
+[tool.basedpyright]
+include = ["voicetest", "tests"]
+pythonVersion = "3.12"
+pythonPlatform = "Linux"
+typeCheckingMode = "strict"
+stubPath = "typings"
+reportMissingTypeStubs = false
+reportMissingModuleSource = false
+reportUnnecessaryTypeIgnoreComment = true
+executionEnvironments = [
+  { root = "tests", reportUnknownMemberType = false, reportUnknownParameterType = false, reportUnknownVariableType = false, reportUnknownArgumentType = false, reportUnknownLambdaType = false, reportMissingParameterType = false, reportMissingTypeArgument = false, reportMissingTypeStubs = false, reportPrivateUsage = false, reportUnusedImport = false, reportUnusedClass = false, reportUnusedFunction = false, reportUnusedVariable = false, reportUntypedFunctionDecorator = false, reportUntypedClassDecorator = false, reportUntypedBaseClass = false, reportUntypedNamedTuple = false, reportUnnecessaryIsInstance = false, reportUnnecessaryCast = false, reportUnnecessaryComparison = false, reportUnnecessaryContains = false, reportConstantRedefinition = false, reportDeprecated = false, reportMatchNotExhaustive = false, reportMissingSuperCall = false, reportPrivateImportUsage = false },
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"
@@ -135,6 +148,9 @@ dev = [
     "boto3>=1.35",
     "cloudpickle>=3.0",
     "mkdocs-material>=9.7.6",
+    "basedpyright>=1.40.2",
+    "types-boto3[s3]>=1.44.20",
+    "botocore-stubs>=1.43.126",
 ]
 
 [tool.uv]

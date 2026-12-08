@@ -16,7 +16,7 @@ class PushFeed:
     def __init__(self) -> None:
         self._bus = BroadcastBus()
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks: set[asyncio.Task[None]] = set()
         self._watched: set[str] = set()
 
     @property
@@ -36,13 +36,13 @@ class PushFeed:
             self._bus.end(channel)
             self._watched.discard(channel)
 
-    def publish(self, channel: str, data: dict) -> None:
+    def publish(self, channel: str, data: dict[str, Any]) -> None:
         loop = self._loop
         if loop is None or loop.is_closed() or not self._bus.subscribers(channel):
             return
         loop.call_soon_threadsafe(self._schedule, channel, data)
 
-    def _schedule(self, channel: str, data: dict) -> None:
+    def _schedule(self, channel: str, data: dict[str, Any]) -> None:
         task = asyncio.ensure_future(self._bus.broadcast(channel, data))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

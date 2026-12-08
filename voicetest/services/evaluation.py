@@ -41,8 +41,8 @@ class EvaluationService:
         judge = MetricJudge(judge_model)
 
         if _mock_mode:
-            judge._mock_mode = True
-            judge._mock_results = [
+            judge._mock_mode = True  # pyright: ignore[reportPrivateUsage]
+            judge._mock_results = [  # pyright: ignore[reportPrivateUsage]
                 MetricResult(metric=m, passed=True, reasoning="Mock evaluation", confidence=0.9)
                 for m in metrics
             ]

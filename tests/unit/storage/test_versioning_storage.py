@@ -56,9 +56,9 @@ def _count(session: Session, model) -> int:
 
 
 def _populate(session: Session, name: str) -> dict[str, str]:
-    agent_id = AgentRepository(session).create(name=name, source_type="custom", graph_json="{}")[
-        "id"
-    ]
+    agent = AgentRepository(session).create(name=name, source_type="custom", graph_json="{}")
+    assert agent is not None
+    agent_id = agent["id"]
     runs = RunRepository(session)
     versions = AgentVersionRepository(session)
     version = versions.insert(
@@ -71,6 +71,7 @@ def _populate(session: Session, name: str) -> dict[str, str]:
         source=b"file",
         source_hash="s",
     )
+    assert version is not None
     source_run = runs.create(agent_id, purpose="import")
     source_result = runs.add_result(
         source_run["id"], TestResult(test_name="call", status="imported", source_kind="imported")
@@ -171,8 +172,11 @@ class TestAgentVersionRepository:
             created_by="cli",
         )
 
+        assert second is not None
         assert second["number"] == 2
-        assert versions.get_current(one)["id"] == second["id"]
+        current = versions.get_current(one)
+        assert current is not None
+        assert current["id"] == second["id"]
         assert AgentRepository(session).get_graph_json(one) == '{"a": 1}'
         assert [v["number"] for v in versions.list_for_agent(two)] == [1]
 
@@ -180,6 +184,7 @@ class TestAgentVersionRepository:
         one = _populate(session, "one")["agent"]
         versions = AgentVersionRepository(session)
         current = versions.get_current(one)
+        assert current is not None
 
         candidate = versions.insert(
             one,
@@ -191,13 +196,17 @@ class TestAgentVersionRepository:
             make_current=False,
         )
 
-        assert versions.get_current(one)["id"] == current["id"]
+        now_current = versions.get_current(one)
+        assert now_current is not None
+        assert candidate is not None
+        assert now_current["id"] == current["id"]
         assert candidate["kind"] == "candidate"
 
     def test_blobs_round_trip_and_listing_omits_them(self, session):
         one = _populate(session, "one")["agent"]
         versions = AgentVersionRepository(session)
         current = versions.get_current(one)
+        assert current is not None
 
         assert versions.get_source(current["id"]) == b"file"
         assert versions.get_graph_json(current["id"]) == "{}"

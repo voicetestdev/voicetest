@@ -2,6 +2,8 @@
 
 import json
 from types import SimpleNamespace
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 from unittest.mock import patch
@@ -84,7 +86,7 @@ class TestStartCallDeferredSave:
         http_request = self._http_request(container)
         request = StartCallRequest(test_id="t1")
 
-        await start_call("agent1", http_request, request)
+        await start_call("agent1", cast(Any, http_request), request)
 
         assert container.counts.get(RunService, 0) == 0
 

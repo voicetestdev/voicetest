@@ -47,7 +47,7 @@ class RunCoordinator:
     def detach(self, run_id: str, websocket: Any) -> None:
         self._bus.detach(run_id, websocket)
 
-    async def broadcast(self, run_id: str, data: dict) -> None:
+    async def broadcast(self, run_id: str, data: dict[str, Any]) -> None:
         await self._bus.broadcast(run_id, data)
 
     def cancel_run(self, run_id: str) -> None:

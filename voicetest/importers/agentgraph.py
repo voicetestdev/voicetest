@@ -27,7 +27,7 @@ class AgentGraphImporter:
         if isinstance(path_or_config, dict):
             return "nodes" in path_or_config and "entry_node_id" in path_or_config
 
-        if isinstance(path_or_config, str | Path):
+        if isinstance(path_or_config, str | Path):  # pyright: ignore[reportUnnecessaryIsInstance]
             path = Path(path_or_config)
             if not path.exists() or path.suffix != ".json":
                 return False

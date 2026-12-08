@@ -5,6 +5,7 @@ from typing import Any
 
 from voicetest.exporters.base import ExporterInfo
 from voicetest.models.agent import AgentGraph
+from voicetest.models.agent import AgentNode
 from voicetest.models.agent import ToolDefinition
 
 
@@ -80,7 +81,7 @@ def _graph_to_prompt(graph: AgentGraph) -> str:
             return f"{general_prompt}\n\n{node.state_prompt}"
         return node.state_prompt or general_prompt
 
-    parts = []
+    parts: list[str] = []
 
     if general_prompt:
         parts.append(general_prompt)
@@ -88,7 +89,7 @@ def _graph_to_prompt(graph: AgentGraph) -> str:
     parts.append("\n## Conversation Flow\n")
     parts.append(f"Start at: **{graph.entry_node_id}**\n")
 
-    ordered_nodes = []
+    ordered_nodes: list[tuple[str, AgentNode]] = []
     if graph.entry_node_id in graph.nodes:
         ordered_nodes.append((graph.entry_node_id, graph.nodes[graph.entry_node_id]))
     for node_id, node in graph.nodes.items():

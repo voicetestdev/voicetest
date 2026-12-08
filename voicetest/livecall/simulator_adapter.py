@@ -8,8 +8,10 @@ ConversationEngine, this one wraps the simulated user.
 
 from __future__ import annotations
 
+from typing import Literal
+
+from livekit.agents import APIConnectOptions
 from livekit.agents import llm as livekit_llm
-from livekit.agents.llm.llm import APIConnectOptions
 
 from voicetest.livecall.delegating_llm import DelegatingLLM
 from voicetest.livecall.delegating_llm import DelegatingLLMStream
@@ -18,7 +20,10 @@ from voicetest.models.results import Message
 from voicetest.simulator.user_sim import UserSimulator
 
 
-_SESSION_TO_VOICETEST_ROLE = {"user": "assistant", "assistant": "user"}
+_SESSION_TO_VOICETEST_ROLE: dict[str, Literal["user", "assistant"]] = {
+    "user": "assistant",
+    "assistant": "user",
+}
 
 
 def to_voicetest_transcript(chat_ctx: livekit_llm.ChatContext) -> list[Message]:

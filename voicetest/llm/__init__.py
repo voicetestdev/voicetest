@@ -1,9 +1,9 @@
 """Centralized LLM call handling."""
 
 from voicetest.llm.base import OnTokenCallback
-from voicetest.llm.base import _call_llm_streaming
-from voicetest.llm.base import _call_llm_sync
-from voicetest.llm.base import _invoke_callback
+from voicetest.llm.base import _call_llm_streaming  # pyright: ignore[reportPrivateUsage]
+from voicetest.llm.base import _call_llm_sync  # pyright: ignore[reportPrivateUsage]
+from voicetest.llm.base import _invoke_callback  # pyright: ignore[reportPrivateUsage]
 from voicetest.llm.base import call_llm
 from voicetest.util.retry import OnErrorCallback
 

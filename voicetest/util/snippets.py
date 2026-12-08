@@ -70,7 +70,7 @@ def find_repeated_text(graph: AgentGraph, min_length: int = 50) -> list[ExactMat
     for sentence, location in pairs:
         groups.setdefault(sentence, []).append(location)
 
-    results = []
+    results: list[ExactMatch] = []
     for text, locations in groups.items():
         unique_locations = list(dict.fromkeys(locations))
         if len(unique_locations) >= 2:
@@ -87,7 +87,7 @@ def find_similar_text(
     if len(pairs) < 2:
         return []
 
-    exact_texts = set()
+    exact_texts: set[str] = set()
     groups: dict[str, list[str]] = {}
     for sentence, location in pairs:
         groups.setdefault(sentence, []).append(location)
@@ -95,7 +95,7 @@ def find_similar_text(
         if len(set(locations)) >= 2:
             exact_texts.add(text)
 
-    results = []
+    results: list[FuzzyMatch] = []
     seen: set[tuple[str, str]] = set()
 
     for i in range(len(pairs)):

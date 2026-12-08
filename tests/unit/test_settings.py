@@ -56,9 +56,11 @@ class TestSettings:
         assert os.environ.get("NEW_KEY") == "new-value"
 
     def test_custom_settings(self):
-        settings = Settings(
-            models={"agent": "ollama/llama3", "simulator": "gemini/gemini-1.5-flash"},
-            run={"max_turns": 10, "verbose": True},
+        settings = Settings.model_validate(
+            {
+                "models": {"agent": "ollama/llama3", "simulator": "gemini/gemini-1.5-flash"},
+                "run": {"max_turns": 10, "verbose": True},
+            }
         )
 
         assert settings.models.agent == "ollama/llama3"
@@ -74,9 +76,11 @@ class TestSettingsPersistence:
     def test_save_and_load(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
 
-        original = Settings(
-            models={"agent": "anthropic/claude-3-haiku"},
-            run={"max_turns": 5},
+        original = Settings.model_validate(
+            {
+                "models": {"agent": "anthropic/claude-3-haiku"},
+                "run": {"max_turns": 5},
+            }
         )
         save_settings(original, settings_file)
 
@@ -96,9 +100,11 @@ class TestSettingsPersistence:
     def test_toml_format(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
 
-        settings = Settings(
-            models={"agent": "test/model"},
-            run={"verbose": True},
+        settings = Settings.model_validate(
+            {
+                "models": {"agent": "test/model"},
+                "run": {"verbose": True},
+            }
         )
         save_settings(settings, settings_file)
 
@@ -114,7 +120,9 @@ class TestSettingsPersistence:
 
     def test_judge_input_roundtrip_toml(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
-        save_settings(Settings(run={"judge_input": JUDGE_INPUT_EVENTS}), settings_file)
+        save_settings(
+            Settings.model_validate({"run": {"judge_input": JUDGE_INPUT_EVENTS}}), settings_file
+        )
 
         assert 'judge_input = "events"' in settings_file.read_text()
         assert Settings.load(settings_file).run.judge_input == JUDGE_INPUT_EVENTS
@@ -128,18 +136,18 @@ class TestSettingsPersistence:
 
     def test_start_speaker_roundtrip_toml(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
-        save_settings(Settings(run={"start_speaker": "user"}), settings_file)
+        save_settings(Settings.model_validate({"run": {"start_speaker": "user"}}), settings_file)
 
         assert 'start_speaker = "user"' in settings_file.read_text()
         assert Settings.load(settings_file).run.start_speaker == "user"
 
     def test_start_speaker_rejects_unknown_value(self):
         with pytest.raises(ValidationError):
-            Settings(run={"start_speaker": "nobody"})
+            Settings.model_validate({"run": {"start_speaker": "nobody"}})
 
     def test_judge_input_rejects_unknown_value(self):
         with pytest.raises(ValidationError):
-            Settings(run={"judge_input": "legacy"})
+            Settings.model_validate({"run": {"judge_input": "legacy"}})
 
     def test_partial_toml_uses_defaults(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
@@ -194,14 +202,14 @@ class TestExportSettings:
 
     def test_export_layout_false(self):
         """export.layout can be set to False."""
-        settings = Settings(export={"layout": False})
+        settings = Settings.model_validate({"export": {"layout": False}})
         assert settings.export.layout is False
 
     def test_export_layout_roundtrip_toml(self, tmp_path):
         """[export] section survives save/load roundtrip."""
         settings_file = tmp_path / ".voicetest.toml"
 
-        original = Settings(export={"layout": False})
+        original = Settings.model_validate({"export": {"layout": False}})
         save_settings(original, settings_file)
 
         content = settings_file.read_text()
@@ -215,7 +223,7 @@ class TestExportSettings:
         """[export] section with layout=true survives save/load."""
         settings_file = tmp_path / ".voicetest.toml"
 
-        original = Settings(export={"layout": True})
+        original = Settings.model_validate({"export": {"layout": True}})
         save_settings(original, settings_file)
 
         loaded = load_settings(settings_file)
@@ -232,8 +240,8 @@ class TestDiagnosisSettings:
 
     def test_roundtrip_toml(self, tmp_path):
         settings_file = tmp_path / ".voicetest.toml"
-        settings = Settings(
-            diagnosis={"score_tolerance": 0.25, "max_calls": 7, "write_skill_to_disk": True}
+        settings = Settings.model_validate(
+            {"diagnosis": {"score_tolerance": 0.25, "max_calls": 7, "write_skill_to_disk": True}}
         )
 
         save_settings(settings, settings_file)

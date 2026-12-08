@@ -1,4 +1,7 @@
+from collections.abc import Awaitable
+from collections.abc import Callable
 from collections.abc import Collection
+from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
@@ -9,6 +12,7 @@ import logging
 import random
 from typing import Any
 from typing import Protocol
+from typing import cast
 from uuid import uuid4
 
 from pydantic import BaseModel
@@ -81,7 +85,13 @@ _VERDICT_RANK = {
 
 
 class LoopReplayer(Protocol):
-    async def replay(self, graph: AgentGraph, calls: list[dict], params: Any, on_outcome=None): ...
+    async def replay(
+        self,
+        graph: AgentGraph,
+        calls: Sequence[Mapping[str, Any]],
+        params: Any,
+        on_outcome: Callable[[int, Any], Awaitable[None]] | None = None,
+    ) -> list[Any]: ...
 
 
 class Fixer(Protocol):
@@ -117,13 +127,15 @@ class FixStore(Protocol):
 
     def create_candidate(
         self, base_version_id: str | None, graph: AgentGraph, attempt_id: str
-    ) -> str | None: ...
+    ) -> str: ...
 
-    def start_run(self, purpose: str, version_id: str | None, calls: list[dict]) -> str | None: ...
+    def start_run(
+        self, purpose: str, version_id: str | None, calls: Sequence[Mapping[str, Any]]
+    ) -> str: ...
 
-    def record_outcome(self, run_id: str | None, index: int, outcome: Any) -> str | None: ...
+    def record_outcome(self, run_id: str, index: int, outcome: Any) -> str: ...
 
-    def finish_run(self, run_id: str | None) -> None: ...
+    def finish_run(self, run_id: str) -> None: ...
 
     def save_attempt(self, attempt: FixAttemptRecord) -> None: ...
 
@@ -136,7 +148,7 @@ class FixStore(Protocol):
 
 @dataclass
 class EvaluationCall:
-    call: dict
+    call: Mapping[str, Any]
     target_keys: frozenset[str] = frozenset()
     judged_turns: dict[str, int] = field(default_factory=dict)
 
@@ -178,7 +190,7 @@ class LoopOutcome(BaseModel):
     usage: UsageReport | None = None
 
 
-def reply_turn(transcript: Sequence[Message | dict], message_index: int) -> int:
+def reply_turn(transcript: Sequence[Message | Mapping[str, Any]], message_index: int) -> int:
     replies = 0
     for message in transcript[:message_index]:
         role = message.role if isinstance(message, Message) else message.get("role")
@@ -191,15 +203,15 @@ def _last_reply_turn(transcript: list[Message]) -> int:
     return max(sum(1 for m in transcript if m.role == "assistant") - 1, 0)
 
 
-def _metrics(call: dict) -> list[MetricResult]:
+def _metrics(call: Mapping[str, Any]) -> list[MetricResult]:
     return [
         with_identity(m if isinstance(m, MetricResult) else MetricResult.model_validate(m))
-        for m in call.get("metrics_json") or []
+        for m in cast(list[Any], call.get("metrics_json") or [])
     ]
 
 
 def check_targets_rejudgeable(calls: list[EvaluationCall], snapshot: MetricsConfig | None) -> None:
-    problems = []
+    problems: list[str] = []
     for call in calls:
         by_key = {m.key: m for m in _metrics(call.call)}
         for key in sorted(call.target_keys):
@@ -217,7 +229,7 @@ def check_targets_rejudgeable(calls: list[EvaluationCall], snapshot: MetricsConf
 def build_evaluation_set(
     loop_id: str,
     targets: list[EvaluationCall],
-    others: list[dict],
+    others: Sequence[Mapping[str, Any]],
     max_calls: int,
     snapshot: MetricsConfig | None = None,
 ) -> tuple[list[EvaluationCall], EvaluationSet]:
@@ -268,17 +280,18 @@ def compare_replays(
     snapshot: MetricsConfig | None = None,
 ) -> CallOutcome:
     failed = patched is None or patched.error is not None
+    replayed = cast(Any, patched)
     point = None
     if not failed:
-        point = divergence(baseline.transcript, patched.result.transcript)
-        if patched.tool_call is not None and (
-            point.tool_call is None or patched.tool_call.turn < point.tool_call.turn
+        point = divergence(baseline.transcript, replayed.result.transcript)
+        if replayed.tool_call is not None and (
+            point.tool_call is None or replayed.tool_call.turn < point.tool_call.turn
         ):
-            point = point.model_copy(update={"tool_call": patched.tool_call})
+            point = point.model_copy(update={"tool_call": replayed.tool_call})
     diverged = _diverged_keys(call, baseline, point)
     metrics = compare_call(
         baseline.metric_results,
-        None if failed else patched.result.metric_results,
+        None if failed else replayed.result.metric_results,
         source_result_id=call.result_id,
         target_keys=call.target_keys,
         diverged_keys=diverged,
@@ -288,8 +301,8 @@ def compare_replays(
     return CallOutcome(
         source_result_id=call.result_id,
         target=bool(call.target_keys),
-        patched_status=None if patched is None else patched.result.status,
-        error=None if patched is None else patched.error,
+        patched_status=None if patched is None else replayed.result.status,
+        error=None if patched is None else replayed.error,
         divergence=point,
         metrics=metrics,
     )
@@ -302,7 +315,7 @@ def _diverged_keys(
     if first is None:
         return set()
     default_turn = _last_reply_turn(baseline.transcript)
-    keys = {with_identity(m).key for m in baseline.metric_results}
+    keys = {cast(str, with_identity(m).key) for m in baseline.metric_results}
     return {key for key in keys if first.turn < call.judged_turns.get(key, default_turn)}
 
 
@@ -324,8 +337,15 @@ def attempt_result(
 ) -> FixAttemptResult:
     targets = [i for i, call in enumerate(record.outcomes) if call.target]
     base_metrics = [m for i in targets for m in baseline[i].metric_results]
-    new_metrics = [m for i in targets if patched[i] is not None for m in patched[i].metric_results]
-    passed = all(patched[i] is not None and patched[i].status == "pass" for i in targets)
+    new_metrics = [
+        m
+        for i in targets
+        if patched[i] is not None
+        for m in cast(TestResult, patched[i]).metric_results
+    ]
+    passed = all(
+        patched[i] is not None and cast(TestResult, patched[i]).status == "pass" for i in targets
+    )
     return FixAttemptResult(
         iteration=record.iteration,
         changes_applied=[a.change for a in record.changes_applied],
@@ -422,7 +442,7 @@ class FixLoop:
             _logger.info("Finding not moved to %s: %s", status.value, e)
 
     async def _replay(
-        self, graph: AgentGraph, calls: list[EvaluationCall], params: Any, run_id: str | None
+        self, graph: AgentGraph, calls: list[EvaluationCall], params: Any, run_id: str
     ) -> tuple[list[Any], list[str | None]]:
         result_ids: list[str | None] = [None] * len(calls)
 
@@ -450,7 +470,8 @@ class FixLoop:
             )
         finally:
             store.finish_run(run_id)
-        kept_calls, kept = [], []
+        kept_calls: list[EvaluationCall] = []
+        kept: list[tuple[TestResult, str | None]] = []
         for call, replay, result_id in zip(inp.calls, replayed, result_ids, strict=True):
             if replay.error is not None or replay.result.status == "error":
                 outcome.evaluation_set.baseline_error_result_ids.append(call.result_id)
@@ -576,7 +597,7 @@ class FixLoop:
         finally:
             store.finish_run(run_id)
 
-        outcomes = []
+        outcomes: list[CallOutcome] = []
         for index, call in enumerate(calls):
             baseline_result, baseline_id = baseline[index]
             compared = compare_replays(
@@ -660,22 +681,24 @@ class MemoryFixStore:
 
     def create_candidate(
         self, base_version_id: str | None, graph: AgentGraph, attempt_id: str
-    ) -> str | None:
+    ) -> str:
         version_id = str(uuid4())
         self.candidates[version_id] = graph
         return version_id
 
-    def start_run(self, purpose: str, version_id: str | None, calls: list[dict]) -> str | None:
+    def start_run(
+        self, purpose: str, version_id: str | None, calls: Sequence[Mapping[str, Any]]
+    ) -> str:
         run_id = str(uuid4())
         self.runs[run_id] = {"purpose": purpose, "version_id": version_id, "results": {}}
         return run_id
 
-    def record_outcome(self, run_id: str | None, index: int, outcome: Any) -> str | None:
+    def record_outcome(self, run_id: str, index: int, outcome: Any) -> str:
         result_id = f"{run_id}:{index}"
         self.runs[run_id]["results"][index] = outcome.result
         return result_id
 
-    def finish_run(self, run_id: str | None) -> None:
+    def finish_run(self, run_id: str) -> None:
         self.runs[run_id]["completed"] = True
 
     def save_attempt(self, attempt: FixAttemptRecord) -> None:

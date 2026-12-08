@@ -1,5 +1,6 @@
 import json
 from typing import Any
+from typing import cast
 
 
 WRAPPER_KEYS = ("conversationFlow", "retellLlmData")
@@ -18,7 +19,7 @@ _MISSING = object()
 def _wrapper(data: Any) -> str | None:
     if isinstance(data, dict):
         for key in WRAPPER_KEYS:
-            if isinstance(data.get(key), dict):
+            if isinstance(cast(dict[str, Any], data).get(key), dict):
                 return key
     return None
 
@@ -28,8 +29,8 @@ def _body(data: Any) -> Any:
     return data[key] if key else data
 
 
-def _identity_key(*lists: list) -> str | None:
-    items = [item for items in lists for item in items]
+def _identity_key(*lists: list[Any]) -> str | None:
+    items: list[Any] = [item for items in lists for item in items]
     if not items or not all(isinstance(item, dict) for item in items):
         return None
     for key in IDENTITY_KEYS:
@@ -42,11 +43,11 @@ def _identity_key(*lists: list) -> str | None:
     return None
 
 
-def _ident(item: dict, key: str) -> str:
+def _ident(item: dict[str, Any], key: str) -> str:
     return json.dumps(item[key], sort_keys=True)
 
 
-def _merge_list(original: list, base: list, new: list) -> list:
+def _merge_list(original: list[Any], base: list[Any], new: list[Any]) -> list[Any]:
     key = _identity_key(original, base, new)
     if key is None:
         if len(original) == len(base) == len(new):
@@ -54,7 +55,7 @@ def _merge_list(original: list, base: list, new: list) -> list:
         return new
     base_by = {_ident(item, key): item for item in base}
     new_by = {_ident(item, key): item for item in new}
-    merged = []
+    merged: list[Any] = []
     for item in original:
         ident = _ident(item, key)
         if ident not in base_by:
@@ -80,9 +81,11 @@ def _merge(original: Any, base: Any, new: Any) -> Any:
     if base == new:
         return original
     if isinstance(original, dict) and isinstance(base, dict) and isinstance(new, dict):
-        merged = dict(original)
-        for key in base.keys() | new.keys():
-            b, n = base.get(key, _MISSING), new.get(key, _MISSING)
+        base_d = cast(dict[Any, Any], base)
+        new_d = cast(dict[Any, Any], new)
+        merged = dict(cast(dict[Any, Any], original))
+        for key in base_d.keys() | new_d.keys():
+            b, n = base_d.get(key, _MISSING), new_d.get(key, _MISSING)
             if b == n:
                 continue
             if n is _MISSING:
@@ -93,14 +96,14 @@ def _merge(original: Any, base: Any, new: Any) -> Any:
                 merged[key] = n
         return merged
     if isinstance(original, list) and isinstance(base, list) and isinstance(new, list):
-        return _merge_list(original, base, new)
+        return _merge_list(cast(list[Any], original), cast(list[Any], base), cast(list[Any], new))
     return new
 
 
 def three_way_merge(original: Any, base: Any, new: Any) -> Any:
     if _wrapper(original) == _wrapper(base) == _wrapper(new):
         return _merge(original, base, new)
-    result = dict(original) if isinstance(original, dict) else original
+    result = dict(cast(dict[Any, Any], original)) if isinstance(original, dict) else original
     body = _merge(_body(original), _body(base), _body(new))
     key = _wrapper(original)
     if key:

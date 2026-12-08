@@ -1,6 +1,8 @@
 """Tests for the shared room-observer mount."""
 
 import asyncio
+from typing import Any
+from typing import cast
 
 from livekit import rtc
 import pytest
@@ -44,19 +46,31 @@ class FakeObserver:
 class TestShouldObserve:
     def test_matches_audio_track_of_target_identity(self):
         assert (
-            should_observe(FakeTrack(rtc.TrackKind.KIND_AUDIO), FakeParticipant("agent"), "agent")
+            should_observe(
+                cast(Any, FakeTrack(rtc.TrackKind.KIND_AUDIO)),
+                cast(Any, FakeParticipant("agent")),
+                "agent",
+            )
             is True
         )
 
     def test_rejects_other_identity(self):
         assert (
-            should_observe(FakeTrack(rtc.TrackKind.KIND_AUDIO), FakeParticipant("user"), "agent")
+            should_observe(
+                cast(Any, FakeTrack(rtc.TrackKind.KIND_AUDIO)),
+                cast(Any, FakeParticipant("user")),
+                "agent",
+            )
             is False
         )
 
     def test_rejects_non_audio_track(self):
         assert (
-            should_observe(FakeTrack(rtc.TrackKind.KIND_VIDEO), FakeParticipant("agent"), "agent")
+            should_observe(
+                cast(Any, FakeTrack(rtc.TrackKind.KIND_VIDEO)),
+                cast(Any, FakeParticipant("agent")),
+                "agent",
+            )
             is False
         )
 
@@ -67,7 +81,7 @@ class TestObserveParticipant:
         monkeypatch.setattr(rtc, "AudioStream", lambda track: track)
         room = FakeRoom()
         tasks = []
-        observe_participant(room, FakeObserver(), "agent", "assistant", tasks)
+        observe_participant(cast(Any, room), cast(Any, FakeObserver()), "agent", "assistant", tasks)
 
         track, participant = FakeTrack(), FakeParticipant("agent")
         room.emit("track_subscribed", track, None, participant)
@@ -81,7 +95,7 @@ class TestObserveParticipant:
         monkeypatch.setattr(rtc, "AudioStream", lambda track: track)
         room = FakeRoom()
         tasks = []
-        observe_participant(room, FakeObserver(), "agent", "assistant", tasks)
+        observe_participant(cast(Any, room), cast(Any, FakeObserver()), "agent", "assistant", tasks)
 
         track, participant = FakeTrack(), FakeParticipant("agent")
         room.emit("track_subscribed", track, None, participant)

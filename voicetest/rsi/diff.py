@@ -9,6 +9,8 @@ NODE_REMOVED = "node_removed"
 EDGE_ADDED = "edge_added"
 EDGE_REMOVED = "edge_removed"
 
+ChangeKey = tuple[str, str | None, str | None, str | None, str | None]
+
 
 class GraphChange(BaseModel):
     kind: str
@@ -20,12 +22,12 @@ class GraphChange(BaseModel):
     after: str | None = None
 
     @property
-    def key(self) -> tuple:
+    def key(self) -> ChangeKey:
         return (self.kind, self.node_id, self.edge_id, self.go_back_id, self.snippet_name)
 
 
-def _texts(graph: AgentGraph) -> dict[tuple, str]:
-    texts: dict[tuple, str] = {
+def _texts(graph: AgentGraph) -> dict[ChangeKey, str]:
+    texts: dict[ChangeKey, str] = {
         (AnchorKind.GENERAL_PROMPT.value, None, None, None, None): graph.source_metadata.get(
             "general_prompt", ""
         )
@@ -54,7 +56,7 @@ def _edges(graph: AgentGraph) -> dict[tuple[str, str | None], str]:
     }
 
 
-def _change(key: tuple, before: str | None, after: str | None) -> GraphChange:
+def _change(key: ChangeKey, before: str | None, after: str | None) -> GraphChange:
     kind, node_id, edge_id, go_back_id, snippet_name = key
     return GraphChange(
         kind=kind,

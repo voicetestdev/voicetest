@@ -1,5 +1,11 @@
 """Voicetest exception types."""
 
+from typing import TYPE_CHECKING
+
+
+if TYPE_CHECKING:
+    from voicetest.models.diagnosis import SkippedChange
+
 
 class QuotaExhaustedError(Exception):
     """Raised when the LLM provider's usage quota is exhausted."""
@@ -29,7 +35,7 @@ class RoundTripError(Exception):
 
 
 class PromoteRefusedError(Exception):
-    def __init__(self, message: str, skipped: list):
+    def __init__(self, message: str, skipped: "list[SkippedChange]"):
         super().__init__(message)
         self.skipped = skipped
 

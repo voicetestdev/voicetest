@@ -7,8 +7,8 @@ live calls behave identically.
 
 from __future__ import annotations
 
+from livekit.agents import APIConnectOptions
 from livekit.agents import llm as livekit_llm
-from livekit.agents.llm.llm import APIConnectOptions
 
 from voicetest.engine.conversation import ConversationEngine
 from voicetest.livecall.delegating_llm import DelegatingLLM

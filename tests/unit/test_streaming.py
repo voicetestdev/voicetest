@@ -1,5 +1,7 @@
 """Unit tests for token streaming functionality."""
 
+from typing import cast
+
 import pytest
 
 from voicetest.engine.session import ConversationRunner
@@ -40,7 +42,7 @@ class TestStreamingPredictor:
         options = RunOptions(streaming=True, simulator_model="openai/gpt-4o-mini")
         runner = ConversationRunner(simple_graph, options, mock_mode=True)
 
-        simulator = UserSimulator("Say hi", options.simulator_model)
+        simulator = UserSimulator("Say hi", cast(str, options.simulator_model))
         simulator._mock_mode = True
         simulator._mock_responses = [
             SimulatorResponse(message="Hello"),

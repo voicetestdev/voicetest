@@ -2,6 +2,8 @@
 
 import dataclasses
 import json
+from typing import Any
+from typing import cast
 from unittest.mock import patch
 import zipfile
 
@@ -1722,7 +1724,7 @@ class TestCLIRunDiagnoseAndGuidelines:
                 test_name=name,
                 status="fail",
                 source_kind="imported",
-                transcript=[{"role": "assistant", "content": "No refunds."}],
+                transcript=cast(Any, [{"role": "assistant", "content": "No refunds."}]),
                 metric_results=[MetricResult(metric="Offers refund", passed=False, reasoning="no")],
                 nodes_visited=["greeting"],
             )

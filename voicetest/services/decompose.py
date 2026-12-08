@@ -35,12 +35,12 @@ class DecomposeService:
         judge = DecomposeJudge(model)
 
         if _mock_plan is not None:
-            judge._mock_mode = True
-            judge._mock_plan = _mock_plan
+            judge._mock_mode = True  # pyright: ignore[reportPrivateUsage]
+            judge._mock_plan = _mock_plan  # pyright: ignore[reportPrivateUsage]
             if _mock_refined_prompt is not None:
-                judge._mock_refined_prompt = _mock_refined_prompt
+                judge._mock_refined_prompt = _mock_refined_prompt  # pyright: ignore[reportPrivateUsage]
             if _mock_node_prompts is not None:
-                judge._mock_node_prompts = _mock_node_prompts
+                judge._mock_node_prompts = _mock_node_prompts  # pyright: ignore[reportPrivateUsage]
 
         # Phase 1: Analyze
         plan = await judge.analyze_graph(graph, requested_num_agents=num_agents)

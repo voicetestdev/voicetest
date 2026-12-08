@@ -8,6 +8,7 @@ import pytest
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import NodeType
+from voicetest.services.agents import AgentService
 from voicetest.settings import DEFAULT_MODEL
 from voicetest.storage.repositories import AgentRepository
 
@@ -108,6 +109,17 @@ class TestAgentsCRUD:
         )
         assert response.status_code == 400
         assert "Could not auto-detect" in response.json()["detail"]
+
+    def test_create_agent_reports_json_decode_errors(self, db_client, tmp_path, monkeypatch):
+        def broken(*_args, **_kwargs):
+            raise json.JSONDecodeError("Expecting value", "", 0)
+
+        monkeypatch.setattr(AgentService, "create_agent", broken)
+
+        response = db_client.post("/api/agents", json={"name": "Broken", "path": str(tmp_path)})
+
+        assert response.status_code == 400
+        assert response.json()["detail"].startswith("Invalid JSON: Expecting value")
 
     def test_create_agent_invalid_config_json(self, db_client, tmp_path, sample_retell_config):
         bad_config = {"nodes": []}

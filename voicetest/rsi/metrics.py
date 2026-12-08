@@ -1,6 +1,10 @@
+from collections.abc import Mapping
 from enum import StrEnum
 import hashlib
 import json
+from typing import Any
+from typing import Literal
+from typing import cast
 
 from voicetest.models.agent import GlobalMetric
 from voicetest.models.agent import MetricsConfig
@@ -99,7 +103,7 @@ def rejudge_criterion(result: MetricResult, snapshot: MetricsConfig | None = Non
             return identified.criterion
         case MetricKind.GLOBAL:
             if snapshot is not None:
-                name = identified.key.removeprefix("global:")
+                name = cast(str, identified.key).removeprefix("global:")
                 metric = next((m for m in snapshot.global_metrics if m.name == name), None)
                 return metric.criteria if metric else None
             return identified.criterion
@@ -118,54 +122,55 @@ def metrics_config_hash(config: MetricsConfig) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def dynamic_variables_hash(values: dict | None) -> str | None:
+def dynamic_variables_hash(values: Mapping[str, Any] | None) -> str | None:
     if not values:
         return None
     canonical = json.dumps(values, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def external_metric(data: dict) -> MetricResult:
-    if not isinstance(data, dict) or not data.get("metric"):
+def external_metric(data: Any) -> MetricResult:
+    fields = cast(dict[str, Any], data)
+    if not isinstance(data, dict) or not fields.get("metric"):
         raise ValueError("Each metric needs a 'metric' name")
-    passed = data.get("passed")
-    score = data.get("score")
-    threshold = data.get("threshold")
+    passed = fields.get("passed")
+    score = fields.get("score")
+    threshold = fields.get("threshold")
     if passed is not None and not isinstance(passed, bool):
-        raise ValueError(f"Metric {data['metric']!r}: 'passed' must be true or false")
+        raise ValueError(f"Metric {fields['metric']!r}: 'passed' must be true or false")
     for field in ("score", "threshold", "confidence"):
-        value = data.get(field)
+        value = fields.get(field)
         if value is not None and (isinstance(value, bool) or not isinstance(value, int | float)):
-            raise ValueError(f"Metric {data['metric']!r}: {field!r} must be a number")
+            raise ValueError(f"Metric {fields['metric']!r}: {field!r} must be a number")
     if passed is None:
         if score is None or threshold is None:
             raise ValueError(
-                f"Metric {data['metric']!r} needs 'passed', or 'score' and 'threshold'"
+                f"Metric {fields['metric']!r} needs 'passed', or 'score' and 'threshold'"
             )
         passed = score >= threshold
     result = MetricResult(
-        metric=data["metric"],
+        metric=fields["metric"],
         passed=passed,
-        reasoning=data.get("reasoning") or "",
+        reasoning=fields.get("reasoning") or "",
         score=score,
         threshold=threshold,
-        confidence=data.get("confidence"),
+        confidence=fields.get("confidence"),
     )
     return tag_external(
-        result, data.get("key") or data["metric"], data.get("criterion") or data["metric"]
+        result, fields.get("key") or fields["metric"], fields.get("criterion") or fields["metric"]
     )
 
 
-def judged_status(metrics: list[MetricResult]) -> str:
+def judged_status(metrics: list[MetricResult]) -> Literal["pass", "fail"]:
     return "pass" if all(m.passed for m in metrics) else "fail"
 
 
-def external_metrics_by_call(data: dict) -> dict[str, list[MetricResult]]:
+def external_metrics_by_call(data: Any) -> dict[str, list[MetricResult]]:
     if not isinstance(data, dict):
         raise ValueError("Metrics must be an object keyed by call ID")
-    parsed = {}
-    for call_id, metrics in data.items():
+    parsed: dict[str, list[MetricResult]] = {}
+    for call_id, metrics in cast(dict[str, Any], data).items():
         if not isinstance(metrics, list):
             raise ValueError(f"Metrics for call {call_id!r} must be a list")
-        parsed[call_id] = [external_metric(m) for m in metrics]
+        parsed[call_id] = [external_metric(m) for m in cast(list[Any], metrics)]
     return parsed

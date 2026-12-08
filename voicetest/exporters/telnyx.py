@@ -5,6 +5,7 @@ from typing import Any
 
 from voicetest.exporters.base import ExporterInfo
 from voicetest.models.agent import AgentGraph
+from voicetest.models.agent import AgentNode
 from voicetest.models.agent import ToolDefinition
 
 
@@ -65,10 +66,10 @@ def _graph_to_instructions(graph: AgentGraph) -> str:
         node = list(graph.nodes.values())[0]
         return node.state_prompt
 
-    parts = []
+    parts: list[str] = []
     parts.append(f"Start at: **{graph.entry_node_id}**\n")
 
-    ordered_nodes = []
+    ordered_nodes: list[tuple[str, AgentNode]] = []
     if graph.entry_node_id in graph.nodes:
         ordered_nodes.append((graph.entry_node_id, graph.nodes[graph.entry_node_id]))
     for node_id, node in graph.nodes.items():

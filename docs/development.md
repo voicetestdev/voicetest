@@ -14,7 +14,7 @@ uv run pre-commit run --all-files
 
 **Pre-commit hooks:**
 
-- **Python**: `ruff` (lint + auto-fix) and `ruff-format`
+- **Python**: `ruff` (lint + auto-fix), `ruff-format`, and `basedpyright` (type checking)
 - **TypeScript/Svelte**: `svelte-check` and `tsc --noEmit`
 - **Markdown**: `mdformat` with MkDocs support
 - **General**: trailing-whitespace, end-of-file-fixer, check-yaml, check-json
@@ -26,6 +26,14 @@ uv run pre-commit run --all-files
 - 2 blank lines after imports
 - No relative parent imports (`from .. import` banned)
 - No unused imports/variables
+
+**Type checking (basedpyright):**
+
+- `voicetest/` is checked in `strict` mode; `tests/` uses the same mode with the rules about unknown or missing annotations turned off, so tests still catch wrong argument types and unsafe `None` access.
+- Run it with `uv run basedpyright`; CI runs the same command.
+- Rows returned by `voicetest/storage` repositories are `TypedDict`s in `voicetest/storage/records.py`; use them rather than bare `dict`.
+- Stubs for untyped dependencies live in `typings/` (a partial `dspy` stub, `re2`, `mlx_audio`). Add to them rather than casting at every call site.
+- Prefer precise annotations; use `typing.cast` only at untyped boundaries (JSON, request bodies, third-party values). `# pyright: ignore[rule]` must name the rule, and stale ignores are reported as errors.
 
 **TypeScript/Svelte style:**
 
@@ -111,6 +119,9 @@ uv run pytest tests/integration
 
 # Lint
 uv run ruff check voicetest/ tests/
+
+# Type check
+uv run basedpyright
 ```
 
 ## LiveKit CLI

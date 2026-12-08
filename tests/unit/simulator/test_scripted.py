@@ -1,5 +1,7 @@
 """Tests for ScriptedUserSimulator."""
 
+from typing import cast
+
 import pytest
 
 from voicetest.models.results import Message
@@ -28,6 +30,9 @@ class TestScriptedUserSimulator:
         second = await sim.generate([])
         third = await sim.generate([])
 
+        assert first is not None
+        assert second is not None
+        assert third is not None
         assert first.message == "I need to cancel my order."
         assert second.message == "ORD-12345."
         assert third.message == "No, thanks."
@@ -81,6 +86,7 @@ class TestScriptedUserSimulator:
 
         response = await sim.generate(live_transcript)
 
+        assert response is not None
         assert response.message == "I need to cancel my order."
 
     @pytest.mark.asyncio
@@ -122,6 +128,6 @@ class TestScriptedSkipsTransferTarget:
             ]
         )
 
-        assert (await sim.generate([])).message == "Transfer me please."
-        assert (await sim.generate([])).message == "Hi Pat."
+        assert cast(SimulatorResponse, await sim.generate([])).message == "Transfer me please."
+        assert cast(SimulatorResponse, await sim.generate([])).message == "Hi Pat."
         assert await sim.generate([]) is None

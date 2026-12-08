@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from typing import Protocol
 from typing import runtime_checkable
 
@@ -21,11 +22,11 @@ class SourceImporter(Protocol):
         """Return metadata about this importer."""
         ...
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Return True if this importer can handle the given input."""
         ...
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert source format to unified AgentGraph."""
         ...
 

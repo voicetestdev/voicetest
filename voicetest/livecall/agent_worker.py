@@ -22,6 +22,7 @@ import traceback
 
 from livekit import rtc
 from livekit.agents.voice import Agent
+from livekit.agents.voice import UserInputTranscribedEvent
 from livekit.plugins import silero
 
 from voicetest.engine.conversation import ConversationEngine
@@ -114,7 +115,7 @@ def main() -> None:
 
         room = rtc.Room()
         observer_room: rtc.Room | None = None
-        observer_tasks: list[asyncio.Task] = []
+        observer_tasks: list[asyncio.Task[None]] = []
 
         try:
             print(f"[agent-worker] connecting to {args.url}", file=sys.stderr, flush=True)
@@ -172,8 +173,8 @@ def main() -> None:
 
             # Listen for user input transcriptions. Assistant transcripts are
             # emitted by VoicetestLLM via set_on_response (immediately, before TTS).
-            @session.on("user_input_transcribed")
-            def on_user_speech(event):
+            @session.on("user_input_transcribed")  # pyright: ignore[reportUnknownMemberType, reportUntypedFunctionDecorator]
+            def on_user_speech(event: UserInputTranscribedEvent):
                 if args.no_user_transcript:
                     return
                 if event.is_final and event.transcript:
@@ -182,7 +183,7 @@ def main() -> None:
             # Register room disconnect handler BEFORE starting session
             disconnect_event = asyncio.Event()
 
-            @room.on("disconnected")
+            @room.on("disconnected")  # pyright: ignore[reportUnknownMemberType, reportUntypedFunctionDecorator]
             def on_disconnect():
                 print("[agent-worker] room disconnected event", file=sys.stderr, flush=True)
                 disconnect_event.set()

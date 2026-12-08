@@ -27,7 +27,7 @@ class LiveKitImporter:
             file_patterns=["*.py"],
         )
 
-    def can_import(self, path_or_config: str | Path | dict) -> bool:
+    def can_import(self, path_or_config: str | Path | dict[str, Any]) -> bool:
         """Detect LiveKit agent Python files."""
         if isinstance(path_or_config, dict):
             return self._can_import_dict(path_or_config)
@@ -42,7 +42,7 @@ class LiveKitImporter:
         except Exception:
             return False
 
-    def _can_import_dict(self, config: dict) -> bool:
+    def _can_import_dict(self, config: dict[str, Any]) -> bool:
         """Check if dict looks like a LiveKit agent config."""
         if "code" in config:
             return self._looks_like_livekit_agent(config["code"])
@@ -60,7 +60,7 @@ class LiveKitImporter:
 
         return has_import or has_agent_class
 
-    def import_agent(self, path_or_config: str | Path | dict) -> AgentGraph:
+    def import_agent(self, path_or_config: str | Path | dict[str, Any]) -> AgentGraph:
         """Convert LiveKit Python agent to AgentGraph."""
         if isinstance(path_or_config, dict):
             content = path_or_config.get("code", "")
@@ -152,7 +152,7 @@ class LiveKitImporter:
             metadata={"livekit_class": class_def.name},
         )
 
-    def _extract_instructions(self, init_method: ast.FunctionDef) -> str:
+    def _extract_instructions(self, init_method: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
         """Extract instructions from __init__ method's super().__init__(instructions=...)."""
         for stmt in ast.walk(init_method):
             if isinstance(stmt, ast.Call) and self._is_super_init_call(stmt):
@@ -175,7 +175,7 @@ class LiveKitImporter:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return node.value
         if isinstance(node, ast.JoinedStr):
-            parts = []
+            parts: list[str] = []
             for value in node.values:
                 if isinstance(value, ast.Constant):
                     parts.append(str(value.value))

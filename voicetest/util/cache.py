@@ -1,9 +1,13 @@
 """Pluggable DSPy cache backend."""
 
+from collections.abc import Callable
+from collections.abc import MutableMapping
 import logging
 import threading
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import Protocol
+from typing import cast
 from typing import runtime_checkable
 
 from cachetools import LRUCache
@@ -12,13 +16,19 @@ import dspy
 from dspy.clients.cache import Cache
 
 
-try:
+if TYPE_CHECKING:
     import boto3
     from botocore.exceptions import ClientError
 
-    _HAS_BOTO3 = True
-except ImportError:
-    _HAS_BOTO3 = False
+    _HAS_BOTO3: bool
+else:
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+
+        _HAS_BOTO3 = True
+    except ImportError:
+        _HAS_BOTO3 = False
 
 
 logger = logging.getLogger(__name__)
@@ -28,14 +38,11 @@ logger = logging.getLogger(__name__)
 class CacheBackend(Protocol):
     """Dict-like interface matching DSPy's disk_cache access pattern."""
 
-    def __contains__(self, key: str) -> bool:
-        pass
+    def __contains__(self, key: str, /) -> bool: ...
 
-    def __getitem__(self, key: str) -> Any:
-        pass
+    def __getitem__(self, key: str, /) -> Any: ...
 
-    def __setitem__(self, key: str, value: Any) -> None:
-        pass
+    def __setitem__(self, key: str, value: Any, /) -> None: ...
 
 
 def _require_boto3() -> None:
@@ -59,7 +66,7 @@ class S3CacheBackend:
         _require_boto3()
         self.bucket = bucket
         self.prefix = prefix
-        self._client = client or boto3.client("s3", region_name=region)
+        self._client = client or boto3.client("s3", region_name=region)  # pyright: ignore[reportUnknownMemberType]
 
     def _s3_key(self, key: str) -> str:
         return f"{self.prefix}{key}"
@@ -69,7 +76,7 @@ class S3CacheBackend:
             self._client.head_object(Bucket=self.bucket, Key=self._s3_key(key))
             return True
         except ClientError as e:
-            code = e.response["Error"]["Code"]
+            code = e.response["Error"]["Code"]  # pyright: ignore[reportTypedDictNotRequiredAccess]
             if code in ("404", "NoSuchKey"):
                 return False
             logger.warning("Cache check failed for key %s: %s", key, e)
@@ -87,7 +94,7 @@ class S3CacheBackend:
             self._client.put_object(
                 Bucket=self.bucket,
                 Key=self._s3_key(key),
-                Body=cloudpickle.dumps(value),
+                Body=cast(Callable[[Any], bytes], cloudpickle.dumps)(value),
                 ContentType="application/octet-stream",
             )
         except (ClientError, Exception):
@@ -117,6 +124,8 @@ class S3CacheBackend:
 class S3Cache(Cache):
     """DSPy Cache subclass that uses S3 for persistent storage."""
 
+    memory_cache: MutableMapping[str, Any]
+
     def __init__(
         self,
         s3_bucket: str,
@@ -145,7 +154,7 @@ class S3Cache(Cache):
         self._lock = threading.RLock()
 
 
-def _reconstruct_last_request(lm: Any) -> tuple[dict | None, str | None]:
+def _reconstruct_last_request(lm: Any) -> tuple[dict[str, Any] | None, str | None]:
     """Rebuild the request dict + fn_identifier used as the cache key on the LM's
     most recent call. Returns (None, None) if reconstruction is impossible.
 
@@ -213,16 +222,17 @@ def try_evict_last_call(lm: Any) -> bool:
             ignored_args_for_cache_key=["api_key", "api_base", "base_url"],
         )
 
+        cache: Any = dspy.cache
         evicted = False
         try:
-            del dspy.cache.memory_cache[key]
+            del cache.memory_cache[key]
             evicted = True
         except KeyError:
             # Cache miss is expected — entry may never have been written, may have
             # already been evicted, or may only live in the disk layer.
             pass
         try:
-            del dspy.cache.disk_cache[key]
+            del cache.disk_cache[key]
             evicted = True
         except KeyError:
             # Cache miss is expected in best-effort eviction; the key may not exist

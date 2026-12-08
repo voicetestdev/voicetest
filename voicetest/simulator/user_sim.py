@@ -7,6 +7,7 @@ using an LLM to simulate realistic user behavior.
 from collections.abc import Awaitable
 from collections.abc import Callable
 import re
+from typing import cast
 import uuid
 
 import dspy
@@ -104,7 +105,7 @@ class UserSimulator:
 
         # Wrap on_token to add source="user"
         async def user_token_callback(token: str) -> None:
-            await _invoke_callback(on_token, token, "user")
+            await _invoke_callback(cast(OnTokenCallback, on_token), token, "user")
 
         # One retry if the LLM returns None for `message`. Pydantic's ValidationError
         # on SimulatorResponse is the signal — we translate to EmptyLLMOutputError
@@ -149,7 +150,7 @@ class UserSimulator:
         if not transcript:
             return "(conversation not started)"
 
-        lines = []
+        lines: list[str] = []
         for msg in transcript:
             lines.append(f"{msg.role.upper()}: {msg.content}")
         return "\n".join(lines)

@@ -1,6 +1,8 @@
 """Tests for live-call transcript helpers."""
 
 import asyncio
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 from unittest.mock import patch
@@ -19,7 +21,7 @@ from voicetest.web.calls import merge_observed_heard
 
 def _add_intended(transcript, turn_messages, role, content, turn_id):
     """Mimic _monitor_agent_output appending an intended turn and indexing it."""
-    message = {"role": role, "content": content}
+    message: dict[str, Any] = {"role": role, "content": content}
     transcript.append(message)
     if turn_id is not None:
         turn_messages[(role, turn_id)] = message
@@ -79,7 +81,7 @@ class TestMergeObservedHeard:
         _add_intended(transcript, turns, "assistant", "hi", turn_id=1)
 
         merge_observed_heard(transcript, turns, "assistant", "", turn_id=1)
-        merge_observed_heard(transcript, turns, None, "x", turn_id=1)
+        merge_observed_heard(transcript, turns, cast(Any, None), "x", turn_id=1)
 
         assert "metadata" not in transcript[0]
         assert len(transcript) == 1
@@ -213,7 +215,7 @@ class TestEndWhenCallerDone:
 
         on_caller_done.assert_awaited_once_with("c1")
         assert active.cancel_event.is_set()
-        _, payload = cm._sessions.close.call_args[0]
+        _, payload = cast(AsyncMock, cm._sessions.close).call_args[0]
         assert payload == {"type": "call_ended", "run_id": "run-1"}
 
     @pytest.mark.asyncio
@@ -227,8 +229,8 @@ class TestEndWhenCallerDone:
 
         await cm._end_when_caller_done("c3", caller, MagicMock(), on_caller_done)
 
-        cm._sessions.close.assert_awaited_once()
-        _, payload = cm._sessions.close.call_args[0]
+        cast(AsyncMock, cm._sessions.close).assert_awaited_once()
+        _, payload = cast(AsyncMock, cm._sessions.close).call_args[0]
         assert payload == {"type": "call_ended", "run_id": None}
 
     @pytest.mark.asyncio
@@ -244,7 +246,7 @@ class TestEndWhenCallerDone:
         await cm._end_when_caller_done("c2", caller, MagicMock(), on_caller_done)
 
         on_caller_done.assert_not_awaited()
-        cm._sessions.close.assert_not_awaited()
+        cast(AsyncMock, cm._sessions.close).assert_not_awaited()
 
 
 class TestEndCall:
@@ -275,7 +277,9 @@ class TestEndCall:
 
 class TestCallerCommand:
     def _manager(self):
-        return CallManager(settings_service=None, config=LiveKitConfig(voice_backend="local"))
+        return CallManager(
+            settings_service=cast(Any, None), config=LiveKitConfig(voice_backend="local")
+        )
 
     def test_caller_cmd_targets_caller_worker_with_persona(self):
         cm = self._manager()

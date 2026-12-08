@@ -16,6 +16,8 @@ STT/LLM nondeterminism: at least one assistant turn must carry non-empty heard.
 """
 
 import asyncio
+from typing import Any
+from typing import cast
 from unittest.mock import MagicMock
 
 from livekit import rtc
@@ -41,16 +43,19 @@ def _greeting_graph() -> AgentGraph:
     return AgentGraph(
         source_type="custom",
         entry_node_id="greeting",
-        nodes={
-            "greeting": {
-                "id": "greeting",
-                "node_type": "conversation",
-                "state_prompt": "You are a helpful assistant. Greet the caller and say hello.",
-                "transitions": [],
-                "tools": [],
-                "metadata": {},
-            }
-        },
+        nodes=cast(
+            Any,
+            {
+                "greeting": {
+                    "id": "greeting",
+                    "node_type": "conversation",
+                    "state_prompt": "You are a helpful assistant. Greet the caller and say hello.",
+                    "transitions": [],
+                    "tools": [],
+                    "metadata": {},
+                }
+            },
+        ),
     )
 
 
@@ -95,7 +100,7 @@ async def test_live_call_records_heard_transcript():
         "status": "connecting",
     }
 
-    manager = CallManager(_Settings(), _config())
+    manager = CallManager(cast(Any, _Settings()), _config())
     caller_room = rtc.Room()
     call_id: str | None = None
 
@@ -107,7 +112,9 @@ async def test_live_call_records_heard_transcript():
             agent_model=AGENT_MODEL,
         )
         call_id = call_info["call_id"]
+        assert call_id is not None
         active_call = manager.get_active_call(call_id)
+        assert active_call is not None
 
         await caller_room.connect(call_info["livekit_url"], call_info["token"])
         # Let the agent worker and its observer join and subscribe before speaking.

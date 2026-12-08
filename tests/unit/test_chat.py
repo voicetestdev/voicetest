@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+from typing import Any
+from typing import cast
 from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 
@@ -23,7 +25,7 @@ class _EmptySettingsService:
 @pytest.fixture
 def chat_manager():
     """Create a ChatManager instance."""
-    return ChatManager(_EmptySettingsService())
+    return ChatManager(cast(Any, _EmptySettingsService()))
 
 
 @pytest.fixture

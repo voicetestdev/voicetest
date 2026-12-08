@@ -1,6 +1,8 @@
 """Tests for voicetest.platforms.retell module."""
 
 from types import SimpleNamespace
+from typing import Any
+from typing import cast
 
 from voicetest.platforms.retell import RetellPlatformClient
 
@@ -125,7 +127,7 @@ class TestRetellPlatformClient:
         response = SimpleNamespace(items=flows, pagination_key=None, has_more=False)
         client = SimpleNamespace(conversation_flow=SimpleNamespace(list=lambda: response))
 
-        result = RetellPlatformClient().list_agents(client)
+        result = RetellPlatformClient().list_agents(cast(Any, client))
 
         assert result == [
             {"id": "cf_a", "name": "Flow A"},
@@ -136,6 +138,6 @@ class TestRetellPlatformClient:
         response = SimpleNamespace(items=None, pagination_key=None, has_more=False)
         client = SimpleNamespace(conversation_flow=SimpleNamespace(list=lambda: response))
 
-        result = RetellPlatformClient().list_agents(client)
+        result = RetellPlatformClient().list_agents(cast(Any, client))
 
         assert result == []

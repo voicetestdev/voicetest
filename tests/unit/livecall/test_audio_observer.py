@@ -1,6 +1,8 @@
 """Tests for the LiveKit audio observer's STT-event consumption."""
 
 from collections.abc import AsyncIterable
+from typing import Any
+from typing import cast
 
 from livekit.agents.stt import SpeechData
 from livekit.agents.stt import SpeechEvent
@@ -30,11 +32,15 @@ def _interim(text: str) -> SpeechEvent:
     )
 
 
+def _stt() -> Any:
+    return object()
+
+
 class TestRecordSpeechEvents:
     @pytest.mark.asyncio
     async def test_records_only_final_transcripts(self):
         transcript = ObserverTranscript()
-        observer = AudioObserver(stt=object(), transcript=transcript)
+        observer = AudioObserver(stt=_stt(), transcript=transcript)
 
         await observer.record_speech_events(
             _aiter([_interim("hel"), _final("hello"), _interim("the"), _final("there")]),
@@ -48,7 +54,7 @@ class TestRecordSpeechEvents:
     @pytest.mark.asyncio
     async def test_ignores_finals_with_no_alternatives(self):
         transcript = ObserverTranscript()
-        observer = AudioObserver(stt=object(), transcript=transcript)
+        observer = AudioObserver(stt=_stt(), transcript=transcript)
 
         empty_final = SpeechEvent(type=SpeechEventType.FINAL_TRANSCRIPT, alternatives=[])
         await observer.record_speech_events(_aiter([empty_final]), "user")
@@ -58,7 +64,7 @@ class TestRecordSpeechEvents:
     @pytest.mark.asyncio
     async def test_role_is_attributed(self):
         transcript = ObserverTranscript()
-        observer = AudioObserver(stt=object(), transcript=transcript)
+        observer = AudioObserver(stt=_stt(), transcript=transcript)
 
         await observer.record_speech_events(_aiter([_final("hi")]), "user")
 
@@ -83,7 +89,9 @@ class TestTurnIdCapture:
         transcript = _RecordingTranscript()
         turn = {"n": 1}
         observer = AudioObserver(
-            stt=object(), transcript=transcript, turn_id_provider=lambda: turn["n"]
+            stt=_stt(),
+            transcript=cast(Any, transcript),
+            turn_id_provider=lambda: turn["n"],
         )
 
         async def events():
@@ -98,7 +106,9 @@ class TestTurnIdCapture:
     @pytest.mark.asyncio
     async def test_turn_id_falls_back_to_final_when_no_speech_start(self):
         transcript = _RecordingTranscript()
-        observer = AudioObserver(stt=object(), transcript=transcript, turn_id_provider=lambda: 5)
+        observer = AudioObserver(
+            stt=_stt(), transcript=cast(Any, transcript), turn_id_provider=lambda: 5
+        )
 
         await observer.record_speech_events(_aiter([_final("hi")]), "user")
 

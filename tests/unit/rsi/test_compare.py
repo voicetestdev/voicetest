@@ -1,3 +1,5 @@
+from typing import cast
+
 from voicetest.models.diagnosis import AttemptVerdict
 from voicetest.models.diagnosis import MetricOutcome
 from voicetest.models.diagnosis import MetricOutcomeKind
@@ -11,7 +13,7 @@ from voicetest.rsi.metrics import llm_key
 
 def _metric(score: float | None, passed: bool | None = None, threshold: float = 0.7, name="m"):
     if passed is None:
-        passed = score >= threshold
+        passed = cast(float, score) >= threshold
     return MetricResult(metric=name, passed=passed, reasoning="r", score=score, threshold=threshold)
 
 

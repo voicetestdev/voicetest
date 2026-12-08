@@ -1,5 +1,8 @@
 """Tests for the agent worker's opening turn."""
 
+from typing import Any
+from typing import cast
+
 import pytest
 
 from voicetest.engine.conversation import TurnResult
@@ -22,7 +25,7 @@ class TestOpeningTurn:
         engine = FakeEngine("Hi, how can I help?")
         emitted = []
 
-        text = await opening_turn(engine, emitted.append)
+        text = await opening_turn(cast(Any, engine), emitted.append)
 
         assert engine.advance_calls == 1
         assert text == "Hi, how can I help?"
@@ -33,7 +36,7 @@ class TestOpeningTurn:
         engine = FakeEngine("")
         emitted = []
 
-        text = await opening_turn(engine, emitted.append)
+        text = await opening_turn(cast(Any, engine), emitted.append)
 
         assert text is None
         assert emitted == []

@@ -2,6 +2,8 @@
 
 from datetime import datetime
 from datetime import timedelta
+from typing import Any
+from typing import cast
 
 from pydantic import ValidationError
 import pytest
@@ -26,7 +28,7 @@ class TestJudgeEvent:
 
     def test_rejects_unknown_kind(self):
         with pytest.raises(ValidationError):
-            JudgeEvent(kind="other")
+            JudgeEvent(kind=cast(Any, "other"))
 
     def test_rejects_negative_offset(self):
         with pytest.raises(ValidationError):

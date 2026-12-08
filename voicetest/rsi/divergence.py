@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from pydantic import BaseModel
 
 from voicetest.models.events import EXTRACT_TOOL_NAME
@@ -52,7 +54,7 @@ def first_tool_call(transcript: list[Message]) -> DivergencePoint | None:
 
 
 def _first_difference(
-    baseline: list[Message], patched: list[Message], key
+    baseline: list[Message], patched: list[Message], key: Callable[[Message], object]
 ) -> DivergencePoint | None:
     base, new = _replies(baseline), _replies(patched)
     for turn in range(max(len(base), len(new))):

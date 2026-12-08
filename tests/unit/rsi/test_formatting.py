@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from typing import Any
+
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import EquationClause
@@ -143,7 +146,7 @@ class TestFormatGraphOrLogic:
 
 class TestClassifyDynamicVariables:
     def test_identical_in_every_call_is_static_else_generated(self):
-        calls = [
+        calls: list[Mapping[str, Any]] = [
             {"company": "Acme", "caller_name": "Alice", "tier": "gold"},
             {"company": "Acme", "caller_name": "Bob"},
         ]

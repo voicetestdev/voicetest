@@ -9,10 +9,12 @@ from dataclasses import dataclass
 from dataclasses import field
 import logging
 from typing import Any
+from typing import cast
 from uuid import uuid4
 
 from voicetest.engine.conversation import ConversationEngine
 from voicetest.exceptions import QuotaExhaustedError
+from voicetest.llm import OnTokenCallback
 from voicetest.models.agent import AgentGraph
 from voicetest.models.test_case import RunOptions
 from voicetest.services.settings import SettingsService
@@ -30,7 +32,7 @@ class ActiveChat:
     chat_id: str
     agent_id: str
     engine: ConversationEngine
-    transcript: list = field(default_factory=list)
+    transcript: list[dict[str, Any]] = field(default_factory=list)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     # Serializes process_message calls for a single chat. ConversationEngine
     # holds turn-state (transcript, current node, pending tool calls) that
@@ -51,9 +53,9 @@ class ChatManager:
         graph: AgentGraph,
         call_repo: Any,
         agent_model: str | None = None,
-        dynamic_variables: dict | None = None,
+        dynamic_variables: dict[str, Any] | None = None,
         agent_version_id: str | None = None,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Start a text chat session.
 
         Creates a Call record for persistence and instantiates a ConversationEngine."""
@@ -131,7 +133,7 @@ class ChatManager:
 
                 # Process the turn
                 turn_result = await active_chat.engine.advance(
-                    on_token=on_token,
+                    on_token=cast(OnTokenCallback, on_token),
                 )
 
                 # Update transcript with agent response
@@ -172,7 +174,7 @@ class ChatManager:
                     {"type": "error", "message": str(e)},
                 )
 
-    async def end_chat(self, chat_id: str, call_repo: Any) -> dict | None:
+    async def end_chat(self, chat_id: str, call_repo: Any) -> dict[str, Any] | None:
         """End a chat session and clean up resources."""
         active_chat = self._sessions.get(chat_id)
         if active_chat is None:

@@ -1,5 +1,8 @@
 """Textual widgets for voicetest TUI."""
 
+from typing import Any
+from typing import cast
+
 from textual.widgets import ListItem
 from textual.widgets import ListView
 from textual.widgets import Static
@@ -44,7 +47,7 @@ class TestListItem(ListItem):
 class TestList(ListView):
     """List of test cases with status."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any):
         super().__init__(**kwargs)
         self._items: dict[str, TestListItem] = {}
 
@@ -55,7 +58,7 @@ class TestList(ListView):
 
         for tc in test_cases:
             item = TestListItem(tc)
-            self._items[tc.id] = item
+            self._items[cast(Any, tc).id] = item
             self.append(item)
 
     def update_result(self, result: TestResult) -> None:
@@ -73,7 +76,7 @@ class TestList(ListView):
 class ResultsPanel(Static):
     """Summary panel showing pass/fail counts."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any):
         super().__init__("", **kwargs)
         self._passed = 0
         self._failed = 0
@@ -101,7 +104,7 @@ class ResultsPanel(Static):
 class TranscriptViewer(Static):
     """Viewer for test transcript and details."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any):
         super().__init__("Select a test to view details", **kwargs)
 
     def show_result(self, result: TestResult) -> None:

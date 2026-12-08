@@ -77,7 +77,7 @@ class LiveKitPlatformClient:
 
     def _run_lk_command(
         self, args: list[str], credentials: dict[str, str] | None = None
-    ) -> subprocess.CompletedProcess:
+    ) -> subprocess.CompletedProcess[str]:
         """Run a `lk` CLI command."""
         env = os.environ.copy()
         if credentials:

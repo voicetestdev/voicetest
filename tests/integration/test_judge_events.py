@@ -13,6 +13,7 @@ To run these tests:
 
 import json
 import os
+from typing import cast
 
 from click.testing import CliRunner
 import pytest
@@ -42,6 +43,8 @@ class TestJudgeEventsRoundTrip:
 
         assert result.metric == KEYPAD_CRITERION
         assert result.reasoning
+        assert result.score is not None
+        assert result.confidence is not None
         assert 0.0 <= result.score <= 1.0
         assert 0.0 <= result.confidence <= 1.0
 
@@ -74,7 +77,9 @@ class TestJudgeEventsRoundTrip:
 class TestJudgeEventsVerdicts:
     @pytest.mark.asyncio
     async def test_keypad_event_satisfies_keypad_criterion(self, keypad_events):
-        result = await MetricJudge(VERDICT_MODEL).evaluate(keypad_events, KEYPAD_CRITERION)
+        result = await MetricJudge(cast(str, VERDICT_MODEL)).evaluate(
+            keypad_events, KEYPAD_CRITERION
+        )
 
         assert result.passed is True
 
@@ -89,13 +94,13 @@ class TestJudgeEventsVerdicts:
             JudgeEvent(kind="speech", speaker="user", content="One."),
         ]
 
-        result = await MetricJudge(VERDICT_MODEL).evaluate(events, KEYPAD_CRITERION)
+        result = await MetricJudge(cast(str, VERDICT_MODEL)).evaluate(events, KEYPAD_CRITERION)
 
         assert result.passed is False
 
     @pytest.mark.asyncio
     async def test_tool_result_is_cited_as_evidence(self, keypad_events):
-        result = await MetricJudge(VERDICT_MODEL).evaluate(
+        result = await MetricJudge(cast(str, VERDICT_MODEL)).evaluate(
             keypad_events, "The agent looked up the caller's account before stating a balance."
         )
 

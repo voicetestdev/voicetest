@@ -2,6 +2,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
+from typing import cast
 
 from pydantic import BaseModel
 
@@ -63,7 +64,7 @@ class UsageMeter:
             if getattr(entry.get("response"), "cache_hit", False):
                 current.cached_calls += 1
                 continue
-            usage = entry.get("usage") or {}
+            usage: dict[str, Any] = entry.get("usage") or {}
             prompt = _token_count(usage, "prompt_tokens")
             completion = _token_count(usage, "completion_tokens")
             current.prompt_tokens += prompt
@@ -80,16 +81,16 @@ class UsageMeter:
         )
 
 
-def history_mark(lm: Any) -> set[str] | None:
+def history_mark(lm: Any) -> set[str | None] | None:
     if _ACTIVE.get() is None:
         return None
     history = getattr(lm, "history", None)
     if not isinstance(history, list):
         return None
-    return {entry.get("uuid") for entry in history}
+    return {entry.get("uuid") for entry in cast(list[dict[str, Any]], history)}
 
 
-def record_lm_call(lm: Any, mark: set[str] | None) -> None:
+def record_lm_call(lm: Any, mark: set[str | None] | None) -> None:
     active = _ACTIVE.get()
     if active is None:
         return
@@ -98,5 +99,7 @@ def record_lm_call(lm: Any, mark: set[str] | None) -> None:
     if mark is None or not isinstance(history, list):
         meter.record(phase, None)
         return
-    new_entries = [entry for entry in history if entry.get("uuid") not in mark]
+    new_entries: list[dict[str, Any]] = [
+        entry for entry in cast(list[dict[str, Any]], history) if entry.get("uuid") not in mark
+    ]
     meter.record(phase, new_entries or None)
