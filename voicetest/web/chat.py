@@ -61,11 +61,16 @@ class ChatManager:
         room_name = f"chat-{chat_id[:8]}"
 
         settings = self._settings.get_settings()
-        if agent_model is None:
-            agent_model = settings.models.agent
 
-        # Resolve model: settings agent_model, then graph default, then fallback
-        model = resolve_model(agent_model, graph.default_model)
+        model = (
+            agent_model
+            if agent_model is not None
+            else resolve_model(
+                settings.models.agent,
+                graph.default_model,
+                settings.run.global_model_precedence,
+            )
+        )
 
         engine = ConversationEngine(graph, model, RunOptions(), dynamic_variables=dynamic_variables)
 

@@ -44,45 +44,32 @@ def resolve_run_options(
     options: RunOptions | None,
     settings_service: SettingsService,
 ) -> RunOptions:
-    """Fill missing model fields from settings.
+    """Fill whatever the caller left unset from settings.
 
-    If options is None, all run params come from settings too. If options
-    is provided, only the None model fields and an unset judge_input or
-    no_cache are filled — caller's run params (max_turns, timeout, etc.) are respected."""
+    Model fields are filled when None; run params (max_turns, timeout, etc.)
+    are filled when the caller didn't set them explicitly."""
     settings = settings_service.get_settings()
-    if options is None:
-        return RunOptions(
-            agent_model=settings.models.agent,
-            simulator_model=settings.models.simulator,
-            judge_model=settings.models.judge,
-            max_turns=settings.run.max_turns,
-            turn_timeout_seconds=settings.run.turn_timeout_seconds,
-            verbose=settings.run.verbose,
-            flow_judge=settings.run.flow_judge,
-            streaming=settings.run.streaming,
-            test_model_precedence=settings.run.test_model_precedence,
-            audio_eval=settings.run.audio_eval,
-            no_cache=settings.run.no_cache,
-            pattern_engine=settings.run.pattern_engine,
-            judge_input=settings.run.judge_input,
-            default_start_speaker=settings.run.start_speaker,
-        )
+    run = settings.run
+    run_defaults = {
+        "max_turns": run.max_turns,
+        "turn_timeout_seconds": run.turn_timeout_seconds,
+        "verbose": run.verbose,
+        "flow_judge": run.flow_judge,
+        "streaming": run.streaming,
+        "global_model_precedence": run.global_model_precedence,
+        "audio_eval": run.audio_eval,
+        "no_cache": run.no_cache,
+        "pattern_engine": run.pattern_engine,
+        "judge_input": run.judge_input,
+    }
+    options = options or RunOptions()
     return options.model_copy(
         update={
+            **{k: v for k, v in run_defaults.items() if k not in options.model_fields_set},
             "agent_model": options.agent_model or settings.models.agent,
             "simulator_model": options.simulator_model or settings.models.simulator,
             "judge_model": options.judge_model or settings.models.judge,
-            "judge_input": (
-                options.judge_input
-                if "judge_input" in options.model_fields_set
-                else settings.run.judge_input
-            ),
-            "no_cache": (
-                options.no_cache
-                if "no_cache" in options.model_fields_set
-                else settings.run.no_cache
-            ),
-            "default_start_speaker": (options.default_start_speaker or settings.run.start_speaker),
+            "default_start_speaker": options.default_start_speaker or run.start_speaker,
         }
     )
 
@@ -153,18 +140,18 @@ class TestExecutionService:
         """Run a single test case against an agent."""
         options = resolve_run_options(options, self._settings)
         overrides: list[ModelOverride] = []
-        tmp = options.test_model_precedence
+        gmp = options.global_model_precedence
 
-        resolved_agent = resolve_model(options.agent_model, graph.default_model, tmp)
-        resolved_sim = resolve_model(options.simulator_model, test_case.llm_model, tmp)
+        resolved_agent = resolve_model(options.agent_model, graph.default_model, gmp)
+        resolved_sim = resolve_model(options.simulator_model, test_case.llm_model, gmp)
         resolved_judge = resolve_model(options.judge_model)
 
         overrides.extend(
-            _model_overrides("agent", options.agent_model, graph.default_model, resolved_agent, tmp)
+            _model_overrides("agent", options.agent_model, graph.default_model, resolved_agent)
         )
         overrides.extend(
             _model_overrides(
-                "simulator", options.simulator_model, test_case.llm_model, resolved_sim, tmp
+                "simulator", options.simulator_model, test_case.llm_model, resolved_sim
             )
         )
 
@@ -426,7 +413,6 @@ def _model_overrides(
     settings_value: str | None,
     role_default: str | None,
     resolved: str,
-    test_model_precedence: bool,
 ) -> list[ModelOverride]:
     """Generate diagnostic override records when resolved model differs from inputs."""
     if not role_default or not settings_value:
@@ -448,7 +434,7 @@ def _model_overrides(
                 role=role,
                 requested=settings_value,
                 actual=role_default,
-                reason="role default used (test_model_precedence enabled)",
+                reason=f"{role} default takes precedence over global settings",
             )
         ]
     return [
@@ -456,6 +442,6 @@ def _model_overrides(
             role=role,
             requested=role_default,
             actual=settings_value,
-            reason=f"global settings override {role} default",
+            reason=f"global settings override {role} default (global_model_precedence enabled)",
         )
     ]

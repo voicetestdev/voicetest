@@ -6,7 +6,19 @@
   import { DEFAULT_START_SPEAKER } from "../lib/types";
   import type { Settings, StartSpeaker } from "../lib/types";
   import StartSpeakerToggle from "./StartSpeakerToggle.svelte";
+  import Icon from "./Icon.svelte";
+  import Sun from "@lucide/svelte/icons/sun";
+  import Moon from "@lucide/svelte/icons/moon";
+  import Monitor from "@lucide/svelte/icons/monitor";
+  import { themePreference, THEME_PREFERENCES } from "../lib/theme";
+  import type { ThemePreference } from "../lib/theme";
   import { DEFAULT_DIAGNOSIS_SETTINGS, diagnosisSettingsErrors } from "../lib/settings-validation";
+
+  const THEME_OPTIONS: Record<ThemePreference, { label: string; icon: typeof Sun }> = {
+    light: { label: "Light", icon: Sun },
+    dark: { label: "Dark", icon: Moon },
+    system: { label: "System", icon: Monitor },
+  };
 
   let localSettings = $state<Settings>({
     models: {
@@ -19,7 +31,7 @@
       verbose: false,
       flow_judge: false,
       streaming: false,
-      test_model_precedence: false,
+      global_model_precedence: false,
       audio_eval: false,
     },
     audio: {
@@ -132,6 +144,28 @@
     <p>Loading settings...</p>
   {:else}
     <section class="settings-form">
+      <h3>Appearance</h3>
+      <div class="form-group">
+        <span class="field-label" id="theme-label">Theme</span>
+        <div class="theme-options" role="radiogroup" aria-labelledby="theme-label">
+          {#each THEME_PREFERENCES as pref (pref)}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={$themePreference === pref}
+              class:active={$themePreference === pref}
+              onclick={() => themePreference.set(pref)}
+            >
+              <Icon icon={THEME_OPTIONS[pref].icon} />
+              {THEME_OPTIONS[pref].label}
+            </button>
+          {/each}
+        </div>
+        <span class="hint">System follows your operating system's light or dark setting. Saved in this browser.</span>
+      </div>
+    </section>
+
+    <section class="settings-form">
       <h3>Model Configuration</h3>
       <p class="hint">
         Use <a href="https://docs.litellm.ai/docs/providers" target="_blank">LiteLLM format</a>
@@ -145,9 +179,9 @@
           type="text"
           value={modelValue(localSettings.models.agent)}
           oninput={(e) => setModel("agent", e.currentTarget.value)}
-          placeholder="Leave empty to use agent/test defaults"
+          placeholder="Leave empty to use the built-in default"
         />
-        <span class="hint">Model used to generate agent responses. Leave empty to use agent's imported default.</span>
+        <span class="hint">Generates agent responses for agents that don't set their own model.</span>
       </div>
 
       <div class="form-group">
@@ -157,9 +191,9 @@
           type="text"
           value={modelValue(localSettings.models.simulator)}
           oninput={(e) => setModel("simulator", e.currentTarget.value)}
-          placeholder="Leave empty to use test defaults"
+          placeholder="Leave empty to use the built-in default"
         />
-        <span class="hint">Model used to simulate user behavior. Leave empty to use test's llm_model.</span>
+        <span class="hint">Simulates the caller for tests that don't set their own model (llm_model).</span>
       </div>
 
       <div class="form-group">
@@ -172,6 +206,17 @@
           placeholder="Leave empty to use default"
         />
         <span class="hint">Model used to evaluate test metrics.</span>
+      </div>
+
+      <div class="form-group checkbox">
+        <input
+          id="global-model-precedence"
+          type="checkbox"
+          bind:checked={localSettings.run.global_model_precedence}
+          onchange={saveSettings}
+        />
+        <label for="global-model-precedence">Use these models even when an agent or test sets its own</label>
+        <span class="hint checkbox-hint">Off: an agent's or test's own model wins, and these fill in when it has none</span>
       </div>
     </section>
 
@@ -232,17 +277,6 @@
         />
         <label for="streaming">Streaming</label>
         <span class="hint checkbox-hint">Stream tokens as they are generated (experimental)</span>
-      </div>
-
-      <div class="form-group checkbox">
-        <input
-          id="test-model-precedence"
-          type="checkbox"
-          bind:checked={localSettings.run.test_model_precedence}
-          onchange={saveSettings}
-        />
-        <label for="test-model-precedence">Test/agent models take precedence</label>
-        <span class="hint checkbox-hint">When enabled, agent and test LLM settings override global settings</span>
       </div>
 
       <div class="form-group checkbox">
@@ -430,6 +464,40 @@
   .checkbox-hint {
     margin: 0;
     margin-left: auto;
+  }
+
+  .theme-options {
+    display: inline-flex;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+  }
+
+  .theme-options button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.85rem;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: none;
+    border-radius: 0;
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+
+  .theme-options button + button {
+    border-left: 1px solid var(--border-color);
+  }
+
+  .theme-options button:hover:not(.active) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .theme-options button.active {
+    background: var(--accent);
+    color: #fff;
   }
 
   .hint {

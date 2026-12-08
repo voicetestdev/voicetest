@@ -50,7 +50,7 @@ def export_telnyx_config(graph: AgentGraph) -> dict[str, Any]:
     if entry_node and entry_node.metadata and "greeting" in entry_node.metadata:
         result["greeting"] = entry_node.metadata["greeting"]
 
-    if graph.default_model and "model" not in result:
+    if graph.default_model:
         result["model"] = graph.default_model
 
     return result

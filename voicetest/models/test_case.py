@@ -42,7 +42,7 @@ class RunOptions(BaseModel):
     verbose: bool = False
     flow_judge: bool = False
     streaming: bool = False
-    test_model_precedence: bool = False
+    global_model_precedence: bool = False
     audio_eval: bool = False
     no_cache: bool = False
     pattern_engine: str = "fnmatch"

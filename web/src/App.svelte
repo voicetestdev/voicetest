@@ -40,11 +40,11 @@
   import Toasts from "./components/Toasts.svelte";
   import { pushToast } from "./lib/toast";
   import { errorMessage, rejectionMessage } from "./lib/errors";
+  import { theme } from "./lib/theme";
 
   let initialized = $state(false);
   let error = $state<string | null>(null);
   let mobileNavOpen = $state(false);
-  let theme = $state<"light" | "dark">("dark");
 
   // Use $derived to create reactive values from stores
   // This ensures Svelte 5 properly tracks store changes
@@ -53,29 +53,13 @@
   let agentId = $derived($currentAgentId);
   let testRecords = $derived($testCaseRecords);
 
-  function initTheme() {
-    const stored = localStorage.getItem("theme");
-    if (stored === "light" || stored === "dark") {
-      theme = stored;
-    } else if (window.matchMedia("(prefers-color-scheme: light)").matches) {
-      theme = "light";
-    }
-  }
-
-  function toggleTheme() {
-    theme = theme === "dark" ? "light" : "dark";
-    localStorage.setItem("theme", theme);
-  }
-
   $effect(() => {
-    document.documentElement.dataset.theme = theme;
+    document.documentElement.dataset.theme = $theme;
   });
 
   onMount(() => startAgentsFeed());
 
   onMount(async () => {
-    initTheme();
-
     // Surface otherwise-silent fire-and-forget rejections (e.g. an unawaited
     // agent selection) as a non-fatal toast instead of losing them.
     // rejectionMessage filters out value-less/aborted rejections that are noise.
@@ -136,7 +120,7 @@
 
   <nav class:open={mobileNavOpen}>
     <a href="/" class="logo-link">
-      <img src={theme === "dark" ? "/logo-dark.svg" : "/logo-light.svg"} alt="voicetest" class="logo" />
+      <img src={$theme === "dark" ? "/logo-dark.svg" : "/logo-light.svg"} alt="voicetest" class="logo" />
     </a>
 
     <div class="nav-section">
@@ -173,11 +157,6 @@
       >
         <Icon icon={Settings} />
         Settings
-      </button>
-      <button class="theme-toggle" onclick={toggleTheme} title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
-        <span class="toggle-track">
-          <span class="toggle-thumb"></span>
-        </span>
       </button>
     </div>
   </nav>
@@ -221,7 +200,7 @@
             {#if view === "config" && $historySelection}
               <HistoryView />
             {:else if view === "config"}
-              <AgentView {theme} />
+              <AgentView theme={$theme} />
             {:else if view === "tests"}
               <TestsView />
             {:else if view === "metrics"}
@@ -539,44 +518,6 @@
   .import-btn.active {
     background: var(--accent) !important;
     color: #ffffff !important;
-  }
-
-  .theme-toggle {
-    display: flex !important;
-    align-items: center;
-    justify-content: center;
-    padding: var(--space-2) var(--space-3) !important;
-    background: transparent !important;
-  }
-
-  .theme-toggle:hover {
-    background: var(--bg-hover) !important;
-  }
-
-  .toggle-track {
-    width: 36px;
-    height: 20px;
-    background: var(--bg-tertiary);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
-    position: relative;
-    transition: background 80ms ease-out;
-  }
-
-  .toggle-thumb {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
-    background: var(--text-secondary);
-    border-radius: 50%;
-    transition: transform 80ms ease-out, background 80ms ease-out;
-  }
-
-  :global([data-theme="light"]) .toggle-thumb {
-    transform: translateX(16px);
-    background: var(--text-primary);
   }
 
   main {

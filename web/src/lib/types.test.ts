@@ -8,7 +8,7 @@ import {
   resolveStartSpeakerWithSource,
   startSpeakerOverrideFor,
   describeStartSpeaker,
-  describeAgentModel,
+  agentModelStatus,
   shortPath,
   describeSourceFormat,
 } from "./types";
@@ -158,7 +158,7 @@ describe("types", () => {
           verbose: false,
           flow_judge: false,
           streaming: false,
-          test_model_precedence: false,
+          global_model_precedence: false,
           audio_eval: false,
         },
         audio: {
@@ -186,7 +186,7 @@ describe("types", () => {
           verbose: true,
           flow_judge: true,
           streaming: true,
-          test_model_precedence: false,
+          global_model_precedence: false,
           audio_eval: false,
         },
         audio: {
@@ -202,7 +202,7 @@ describe("types", () => {
       expect(settings.models.judge).toBe("groq/llama-3.1-8b-instant");
     });
 
-    it("should support test_model_precedence toggle", () => {
+    it("should support global_model_precedence toggle", () => {
       const settingsOff: Settings = {
         models: { agent: null, simulator: null, judge: null },
         run: {
@@ -210,7 +210,7 @@ describe("types", () => {
           verbose: false,
           flow_judge: false,
           streaming: false,
-          test_model_precedence: false,
+          global_model_precedence: false,
           audio_eval: false,
         },
         audio: {
@@ -228,7 +228,7 @@ describe("types", () => {
           verbose: false,
           flow_judge: false,
           streaming: false,
-          test_model_precedence: true,
+          global_model_precedence: true,
           audio_eval: false,
         },
         audio: {
@@ -239,8 +239,8 @@ describe("types", () => {
         env: {},
       };
 
-      expect(settingsOff.run.test_model_precedence).toBe(false);
-      expect(settingsOn.run.test_model_precedence).toBe(true);
+      expect(settingsOff.run.global_model_precedence).toBe(false);
+      expect(settingsOn.run.global_model_precedence).toBe(true);
     });
 
     it("should allow mixed null and explicit model values", () => {
@@ -255,7 +255,7 @@ describe("types", () => {
           verbose: false,
           flow_judge: false,
           streaming: false,
-          test_model_precedence: false,
+          global_model_precedence: false,
           audio_eval: false,
         },
         audio: {
@@ -328,22 +328,48 @@ describe("types", () => {
     });
   });
 
-  describe("describeAgentModel", () => {
-    it("is silent when the agent's own model is used", () => {
-      expect(describeAgentModel({ agent: "a/m", global: null, effective: "a/m", source: "agent" })).toBe("");
+  describe("agentModelStatus", () => {
+    it("uses the agent's own model with nothing to compare", () => {
+      expect(agentModelStatus({ agent: "a/m", global: null, effective: "a/m", source: "agent" })).toEqual({
+        agentInUse: true,
+        note: "in use",
+        other: null,
+        mentionsSettings: false,
+      });
     });
 
-    it("says when the global setting overrides the agent's model", () => {
-      expect(describeAgentModel({ agent: "a/m", global: "g/m", effective: "g/m", source: "global" })).toBe(
-        "global setting overrides a/m",
-      );
+    it("shows the global model it beats, struck out", () => {
+      expect(agentModelStatus({ agent: "a/m", global: "g/m", effective: "a/m", source: "agent" })).toEqual({
+        agentInUse: true,
+        note: "in use, takes precedence over global setting",
+        other: { model: "g/m", inUse: false },
+        mentionsSettings: true,
+      });
     });
 
-    it("names the global setting or default as the source", () => {
-      expect(describeAgentModel({ agent: null, global: "g/m", effective: "g/m", source: "global" })).toBe(
-        "from global setting",
+    it("does not compare against an identical global model", () => {
+      expect(agentModelStatus({ agent: "a/m", global: "a/m", effective: "a/m", source: "agent" }).other).toBeNull();
+    });
+
+    it("explains when global precedence overrides the agent's model", () => {
+      expect(agentModelStatus({ agent: "a/m", global: "g/m", effective: "g/m", source: "global" })).toEqual({
+        agentInUse: false,
+        note: "overridden because global models take precedence",
+        other: { model: "g/m", inUse: true },
+        mentionsSettings: true,
+      });
+    });
+
+    it("falls back to the global setting or the default", () => {
+      expect(agentModelStatus({ agent: null, global: "g/m", effective: "g/m", source: "global" }).note).toBe(
+        "using global setting",
       );
-      expect(describeAgentModel({ agent: null, global: null, effective: "d/m", source: "default" })).toBe("default");
+      expect(agentModelStatus({ agent: null, global: null, effective: "d/m", source: "default" })).toEqual({
+        agentInUse: false,
+        note: "using default",
+        other: { model: "d/m", inUse: true },
+        mentionsSettings: false,
+      });
     });
   });
 

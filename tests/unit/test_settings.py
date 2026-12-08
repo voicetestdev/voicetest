@@ -29,7 +29,7 @@ class TestSettings:
         assert settings.models.judge is None
         assert settings.run.max_turns == 50
         assert settings.run.verbose is False
-        assert settings.run.test_model_precedence is False
+        assert settings.run.global_model_precedence is False
         assert settings.env == {}
 
     def test_env_settings(self):
@@ -279,29 +279,29 @@ class TestResolveModel:
     def test_role_default_wins_over_system_default(self):
         assert resolve_model(role_default="anthropic/claude-3-haiku") == "anthropic/claude-3-haiku"
 
-    def test_settings_value_wins_over_role_default(self):
+    def test_role_default_wins_over_settings_value(self):
         result = resolve_model(
             settings_value="openai/gpt-4o", role_default="anthropic/claude-3-haiku"
         )
-        assert result == "openai/gpt-4o"
+        assert result == "anthropic/claude-3-haiku"
 
-    def test_test_model_precedence_makes_role_default_win(self):
+    def test_global_precedence_makes_settings_value_win(self):
         result = resolve_model(
             settings_value="openai/gpt-4o",
             role_default="anthropic/claude-3-haiku",
-            test_model_precedence=True,
-        )
-        assert result == "anthropic/claude-3-haiku"
-
-    def test_test_model_precedence_without_role_default_uses_settings(self):
-        result = resolve_model(
-            settings_value="openai/gpt-4o",
-            test_model_precedence=True,
+            global_precedence=True,
         )
         assert result == "openai/gpt-4o"
 
-    def test_test_model_precedence_no_settings_no_role_returns_default(self):
-        result = resolve_model(test_model_precedence=True)
+    def test_global_precedence_without_settings_uses_role_default(self):
+        result = resolve_model(
+            role_default="anthropic/claude-3-haiku",
+            global_precedence=True,
+        )
+        assert result == "anthropic/claude-3-haiku"
+
+    def test_global_precedence_no_settings_no_role_returns_default(self):
+        result = resolve_model(global_precedence=True)
         assert result == DEFAULT_MODEL
 
 
@@ -312,8 +312,8 @@ class TestResolveModelWithSource:
             (None, None, False, (DEFAULT_MODEL, "default")),
             ("global/m", None, False, ("global/m", "global")),
             (None, "role/m", False, ("role/m", "role")),
-            ("global/m", "role/m", False, ("global/m", "global")),
-            ("global/m", "role/m", True, ("role/m", "role")),
+            ("global/m", "role/m", False, ("role/m", "role")),
+            ("global/m", "role/m", True, ("global/m", "global")),
         ],
     )
     def test_reports_source(self, settings_value, role_default, precedence, expected):

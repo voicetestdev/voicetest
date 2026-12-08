@@ -62,9 +62,12 @@ class RunSettings(BaseModel):
     verbose: bool = Field(default=False, description="Verbose output")
     flow_judge: bool = Field(default=False, description="Run flow judge to validate transitions")
     streaming: bool = Field(default=False, description="Stream tokens as they are generated")
-    test_model_precedence: bool = Field(
+    global_model_precedence: bool = Field(
         default=False,
-        description="When enabled, test-specific llm_model overrides global settings",
+        description=(
+            "When enabled, global [models] settings override an agent's default model "
+            "and a test's llm_model"
+        ),
     )
     audio_eval: bool = Field(
         default=False,
@@ -173,7 +176,7 @@ def _to_toml(settings: Settings) -> str:
     lines.append(f"verbose = {str(settings.run.verbose).lower()}")
     lines.append(f"flow_judge = {str(settings.run.flow_judge).lower()}")
     lines.append(f"streaming = {str(settings.run.streaming).lower()}")
-    lines.append(f"test_model_precedence = {str(settings.run.test_model_precedence).lower()}")
+    lines.append(f"global_model_precedence = {str(settings.run.global_model_precedence).lower()}")
     lines.append(f"audio_eval = {str(settings.run.audio_eval).lower()}")
     lines.append(f"no_cache = {str(settings.run.no_cache).lower()}")
     lines.append(f'pattern_engine = "{settings.run.pattern_engine}"')
@@ -222,9 +225,9 @@ ModelSource = Literal["role", "global", "default"]
 def resolve_model_with_source(
     settings_value: str | None = None,
     role_default: str | None = None,
-    test_model_precedence: bool = False,
+    global_precedence: bool = False,
 ) -> tuple[str, ModelSource]:
-    if test_model_precedence and role_default:
+    if role_default and not global_precedence:
         return role_default, "role"
     if settings_value:
         return settings_value, "global"
@@ -236,10 +239,10 @@ def resolve_model_with_source(
 def resolve_model(
     settings_value: str | None = None,
     role_default: str | None = None,
-    test_model_precedence: bool = False,
+    global_precedence: bool = False,
 ) -> str:
     """Resolve which model to use for a given role."""
-    return resolve_model_with_source(settings_value, role_default, test_model_precedence)[0]
+    return resolve_model_with_source(settings_value, role_default, global_precedence)[0]
 
 
 def load_settings(path: Path | None = None) -> Settings:

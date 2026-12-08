@@ -1179,7 +1179,7 @@ async def get_agent_model(agent_id: str, http_request: Request) -> dict:
         agent_model = None
     settings = _resolve(http_request, SettingsService).get_settings()
     effective, source = resolve_model_with_source(
-        settings.models.agent, agent_model, settings.run.test_model_precedence
+        settings.models.agent, agent_model, settings.run.global_model_precedence
     )
     return {
         "agent": agent_model,

@@ -21,6 +21,8 @@ from voicetest.rsi.diff import graph_diff
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import AgentVersionRepository
 from voicetest.storage.repositories import backfill_node_types
+from voicetest.util.json_merge import dumps_like
+from voicetest.util.json_merge import three_way_merge
 from voicetest.util.pathutil import resolve_path
 
 
@@ -53,6 +55,13 @@ def content_hash(graph: AgentGraph) -> str:
 
 def _bytes_hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _round_trip_mismatches(expected: AgentGraph, actual: AgentGraph) -> list[str]:
+    kinds = {change.key[0] for change in graph_diff(expected, actual)}
+    if expected.default_model != actual.default_model:
+        kinds.add("model")
+    return sorted(kinds)
 
 
 def _validated(graph: AgentGraph) -> AgentGraph:
@@ -339,14 +348,20 @@ class AgentVersionService:
         return AgentGraph.model_validate(data)
 
     def _require_writable(self, state: _State) -> None:
-        if self._linked_format(state.graph) is None:
+        if self._linked_format(state) is None:
             raise ReadOnlyAgentError(
                 f"Linked agent file {state.path} is read-only in voicetest: there is no JSON "
-                f"exporter for its source type {state.graph.source_type!r}. Edit the file directly."
+                "exporter for its format. Edit the file directly."
             )
 
-    def _linked_format(self, graph: AgentGraph) -> str | None:
-        format_id = _SOURCE_TYPE_TO_FORMAT.get(graph.source_type, graph.source_type)
+    def _linked_format(self, state: _State) -> str | None:
+        try:
+            importer = self._importers.auto_detect(json.loads(state.source))
+        except (TypeError, ValueError):
+            return None
+        if importer is None:
+            return None
+        format_id = _SOURCE_TYPE_TO_FORMAT.get(importer.source_type, importer.source_type)
         exporter = self._exporters.get(format_id)
         if exporter is None or not exporter.get_info().ext.endswith("json"):
             return None
@@ -354,17 +369,17 @@ class AgentVersionService:
 
     def _write_linked(self, state: _State, graph: AgentGraph) -> tuple[AgentGraph, bytes]:
         self._require_writable(state)
-        exported = json.loads(self._exporters.export(graph, self._linked_format(state.graph)))
-        data = (json.dumps(exported, indent=2) + "\n").encode()
-        changed = {change.key for change in graph_diff(state.graph, graph)}
-        return self._replace_file(state, data, expected=graph, changed=changed)
+        format_id = self._linked_format(state)
+        base = json.loads(self._exporters.export(state.graph, format_id))
+        new = json.loads(self._exporters.export(graph, format_id))
+        merged = three_way_merge(json.loads(state.source), base, new)
+        return self._replace_file(state, dumps_like(merged, state.source), expected=graph)
 
     def _replace_file(
         self,
         state: _State,
         data: bytes,
         expected: AgentGraph | None = None,
-        changed: set[tuple] | None = None,
     ) -> tuple[AgentGraph, bytes]:
         path = state.path
         if not os.access(path, os.W_OK):
@@ -377,13 +392,12 @@ class AgentVersionService:
             except PermissionError:
                 raise ReadOnlyAgentError(f"Cannot write to linked file: {path}") from None
             reimported = _validated(self._importers.import_agent(temp))
-            if expected is not None and changed:
-                lost = changed & {c.key for c in graph_diff(expected, reimported)}
-                if lost:
-                    kinds = ", ".join(sorted({key[0] for key in lost}))
+            if expected is not None:
+                mismatched = _round_trip_mismatches(expected, reimported)
+                if mismatched:
                     raise RoundTripError(
-                        f"Changes to {kinds} would not survive saving to {path.name}; "
-                        "the file was left unchanged"
+                        f"Changes to {', '.join(mismatched)} would not survive saving to "
+                        f"{path.name}; the file was left unchanged"
                     )
             if _bytes_hash(path.read_bytes()) != state.source_hash:
                 raise VersionConflictError(

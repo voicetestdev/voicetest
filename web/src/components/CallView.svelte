@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { currentAgentId } from "../lib/stores";
+  import { followScroll } from "../lib/follow-scroll";
   import {
     callState,
     startCall,
@@ -85,7 +86,7 @@
         </button>
       </div>
     </div>
-    <div class="transcript">
+    <div class="transcript" use:followScroll>
       {#if callStatus.transcript.length === 0}
         <p class="empty-state">Start speaking...</p>
       {:else}

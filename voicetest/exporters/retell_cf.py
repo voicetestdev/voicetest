@@ -81,6 +81,11 @@ def export_retell_cf(graph: AgentGraph, *, layout_enabled: bool = False) -> dict
     model_config = metadata.get("model_config") or _legacy_model_config(
         metadata, graph.default_model or DEFAULT_RETELL_MODEL
     )
+    if graph.default_model:
+        model_config = {
+            **model_config,
+            "primary": {**model_config.get("primary", {}), "model": graph.default_model},
+        }
 
     begin_message = metadata.get("begin_message", "")
 

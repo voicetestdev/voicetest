@@ -14,7 +14,7 @@ Voicetest uses three distinct LLM roles. Choosing the right model for each is th
 | **Simulator** | Plays the user — generates the next user turn given the persona and goal in the test case                      | Good at sustaining a believable persona, accepting hedging/filler, willing to be uncooperative when the test demands it |
 | **Judge**     | Evaluates the finished transcript against each metric, producing a 0–1 score with reasoning                    | Strong reading comprehension, calibrated scoring, follows scoring rubrics consistently                                  |
 
-Each role can be configured independently in `settings.toml`, in `RunOptions`, or per test case (when `test_model_precedence` is enabled).
+Each role can be configured independently in `settings.toml` or in `RunOptions`. An agent's own model (`default_model`, usually from the imported config) and a test's `llm_model` take precedence over the global agent and simulator models, which fill in when those aren't set. Set `global_model_precedence = true` under `[run]` to make the global models win instead.
 
 ## Quick recommendations
 
@@ -78,7 +78,7 @@ options = RunOptions(
 )
 ```
 
-Or per test case (requires `test_model_precedence = true` in run options):
+Or per test case, for the simulator (used unless `global_model_precedence` is on):
 
 ```json
 {

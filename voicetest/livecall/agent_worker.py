@@ -78,7 +78,7 @@ def main() -> None:
     parser.add_argument(
         "--agent-model",
         default=None,
-        help="LLM model from global settings (overrides graph.default_model)",
+        help="Resolved agent model (overrides graph.default_model)",
     )
     parser.add_argument(
         "--dynamic-variables",
@@ -125,6 +125,7 @@ def main() -> None:
             resolved = resolve_model(
                 settings_value=args.agent_model,
                 role_default=graph.default_model,
+                global_precedence=True,
             )
             print(
                 f"[agent-worker] backend={args.backend}, model={resolved}",

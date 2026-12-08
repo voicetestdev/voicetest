@@ -50,18 +50,18 @@ See the [LiteLLM Vertex AI docs](https://docs.litellm.ai/docs/providers/vertex) 
 
 ## Run options
 
-| Option                  | Default      | Description                                              |
-| ----------------------- | ------------ | -------------------------------------------------------- |
-| `max_turns`             | `50`         | Maximum conversation turns                               |
-| `turn_timeout_seconds`  | `60.0`       | Per-turn timeout (user sim + agent response)             |
-| `no_cache`              | `false`      | Bypass LLM response cache                                |
-| `audio_eval`            | `false`      | TTS/STT round-trip evaluation                            |
-| `flow_judge`            | `false`      | Validate conversation flow                               |
-| `streaming`             | `false`      | Stream tokens as LLM generates                           |
-| `test_model_precedence` | `false`      | Test-level model overrides global model                  |
-| `pattern_engine`        | `fnmatch`    | Pattern matching engine: `fnmatch` or `re2`              |
-| `judge_input`           | `transcript` | Metric judge input: `transcript` or `events` (see below) |
-| `start_speaker`         | unset        | Fallback opener: `agent` or `user` (see below)           |
+| Option                    | Default      | Description                                              |
+| ------------------------- | ------------ | -------------------------------------------------------- |
+| `max_turns`               | `50`         | Maximum conversation turns                               |
+| `turn_timeout_seconds`    | `60.0`       | Per-turn timeout (user sim + agent response)             |
+| `no_cache`                | `false`      | Bypass LLM response cache                                |
+| `audio_eval`              | `false`      | TTS/STT round-trip evaluation                            |
+| `flow_judge`              | `false`      | Validate conversation flow                               |
+| `streaming`               | `false`      | Stream tokens as LLM generates                           |
+| `global_model_precedence` | `false`      | Global models override agent and test models             |
+| `pattern_engine`          | `fnmatch`    | Pattern matching engine: `fnmatch` or `re2`              |
+| `judge_input`             | `transcript` | Metric judge input: `transcript` or `events` (see below) |
+| `start_speaker`           | unset        | Fallback opener: `agent` or `user` (see below)           |
 
 ### Who speaks first
 

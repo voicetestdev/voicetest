@@ -274,7 +274,7 @@ describe("App - View switching reactivity", () => {
         verbose: false,
         flow_judge: false,
         streaming: false,
-        test_model_precedence: false,
+        global_model_precedence: false,
         audio_eval: false,
       },
       audio: {

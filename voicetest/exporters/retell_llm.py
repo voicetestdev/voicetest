@@ -43,6 +43,9 @@ def export_retell_llm(graph: AgentGraph) -> dict[str, Any]:
         if "model_temperature" in graph.source_metadata:
             result["model_temperature"] = graph.source_metadata["model_temperature"]
 
+    if graph.default_model:
+        result["model"] = graph.default_model
+
     terminal_node_ids, terminal_tools = _collect_terminal_nodes(graph)
 
     general_tools = _extract_general_tools(graph, exclude_nodes=terminal_node_ids)

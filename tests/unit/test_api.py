@@ -103,26 +103,9 @@ class TestAgentModelPrecedence:
         assert "role default used" in agent_override.reason
 
     @pytest.mark.asyncio
-    async def test_global_set_overrides_agent_default(self, simple_graph, simple_test_case):
-        """When global is explicitly set, it wins over agent default."""
+    async def test_agent_default_wins_over_global(self, simple_graph, simple_test_case):
         simple_graph.default_model = "openai/gpt-4o"
         options = RunOptions(agent_model="anthropic/claude-3-sonnet")
-
-        result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
-
-        assert result.models_used.agent == "anthropic/claude-3-sonnet"
-        agent_override = next((o for o in result.model_overrides if o.role == "agent"), None)
-        assert agent_override is not None
-        assert agent_override.actual == "anthropic/claude-3-sonnet"
-        assert "global settings override" in agent_override.reason
-
-    @pytest.mark.asyncio
-    async def test_toggle_enabled_agent_default_wins_over_global(
-        self, simple_graph, simple_test_case
-    ):
-        """When toggle enabled, agent default wins even over explicit global."""
-        simple_graph.default_model = "openai/gpt-4o"
-        options = RunOptions(agent_model="anthropic/claude-3-sonnet", test_model_precedence=True)
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
@@ -130,7 +113,20 @@ class TestAgentModelPrecedence:
         agent_override = next((o for o in result.model_overrides if o.role == "agent"), None)
         assert agent_override is not None
         assert agent_override.actual == "openai/gpt-4o"
-        assert "test_model_precedence enabled" in agent_override.reason
+        assert "agent default takes precedence" in agent_override.reason
+
+    @pytest.mark.asyncio
+    async def test_global_precedence_overrides_agent_default(self, simple_graph, simple_test_case):
+        simple_graph.default_model = "openai/gpt-4o"
+        options = RunOptions(agent_model="anthropic/claude-3-sonnet", global_model_precedence=True)
+
+        result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
+
+        assert result.models_used.agent == "anthropic/claude-3-sonnet"
+        agent_override = next((o for o in result.model_overrides if o.role == "agent"), None)
+        assert agent_override is not None
+        assert agent_override.actual == "anthropic/claude-3-sonnet"
+        assert "global_model_precedence enabled" in agent_override.reason
 
     @pytest.mark.asyncio
     async def test_global_matches_agent_default_no_override(self, simple_graph, simple_test_case):
@@ -174,24 +170,9 @@ class TestSimulatorModelPrecedence:
         assert "role default used" in sim_override.reason
 
     @pytest.mark.asyncio
-    async def test_global_set_overrides_test_model(self, simple_graph, simple_test_case):
-        """When global is explicitly set, it wins over test model."""
+    async def test_test_model_wins_over_global(self, simple_graph, simple_test_case):
         simple_test_case.llm_model = "openai/gpt-4o-mini"
         options = RunOptions(simulator_model="anthropic/claude-3-haiku")
-
-        result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
-
-        assert result.models_used.simulator == "anthropic/claude-3-haiku"
-        sim_override = next((o for o in result.model_overrides if o.role == "simulator"), None)
-        assert sim_override is not None
-        assert sim_override.actual == "anthropic/claude-3-haiku"
-        assert "global settings override" in sim_override.reason
-
-    @pytest.mark.asyncio
-    async def test_toggle_enabled_test_model_wins_over_global(self, simple_graph, simple_test_case):
-        """When toggle enabled, test model wins even over explicit global."""
-        simple_test_case.llm_model = "openai/gpt-4o-mini"
-        options = RunOptions(simulator_model="anthropic/claude-3-haiku", test_model_precedence=True)
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
@@ -199,7 +180,22 @@ class TestSimulatorModelPrecedence:
         sim_override = next((o for o in result.model_overrides if o.role == "simulator"), None)
         assert sim_override is not None
         assert sim_override.actual == "openai/gpt-4o-mini"
-        assert "test_model_precedence enabled" in sim_override.reason
+        assert "simulator default takes precedence" in sim_override.reason
+
+    @pytest.mark.asyncio
+    async def test_global_precedence_overrides_test_model(self, simple_graph, simple_test_case):
+        simple_test_case.llm_model = "openai/gpt-4o-mini"
+        options = RunOptions(
+            simulator_model="anthropic/claude-3-haiku", global_model_precedence=True
+        )
+
+        result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
+
+        assert result.models_used.simulator == "anthropic/claude-3-haiku"
+        sim_override = next((o for o in result.model_overrides if o.role == "simulator"), None)
+        assert sim_override is not None
+        assert sim_override.actual == "anthropic/claude-3-haiku"
+        assert "global_model_precedence enabled" in sim_override.reason
 
     @pytest.mark.asyncio
     async def test_global_matches_test_model_no_override(self, simple_graph, simple_test_case):
@@ -267,39 +263,35 @@ class TestCombinedPrecedence:
         assert result.models_used.simulator == "openai/gpt-4o-mini"
 
     @pytest.mark.asyncio
-    async def test_global_overrides_both_agent_and_test_models(
-        self, simple_graph, simple_test_case
-    ):
-        """Global settings override both agent default and test llm_model."""
+    async def test_agent_and_test_models_win_over_global(self, simple_graph, simple_test_case):
         simple_graph.default_model = "openai/gpt-4o"
         simple_test_case.llm_model = "openai/gpt-4o-mini"
         options = RunOptions(
             agent_model="anthropic/claude-3-sonnet",
             simulator_model="anthropic/claude-3-haiku",
-        )
-
-        result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
-
-        assert result.models_used.agent == "anthropic/claude-3-sonnet"
-        assert result.models_used.simulator == "anthropic/claude-3-haiku"
-
-    @pytest.mark.asyncio
-    async def test_toggle_makes_agent_and_test_models_win_over_global(
-        self, simple_graph, simple_test_case
-    ):
-        """Toggle enabled makes both agent default and test model win."""
-        simple_graph.default_model = "openai/gpt-4o"
-        simple_test_case.llm_model = "openai/gpt-4o-mini"
-        options = RunOptions(
-            agent_model="anthropic/claude-3-sonnet",
-            simulator_model="anthropic/claude-3-haiku",
-            test_model_precedence=True,
         )
 
         result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
 
         assert result.models_used.agent == "openai/gpt-4o"
         assert result.models_used.simulator == "openai/gpt-4o-mini"
+
+    @pytest.mark.asyncio
+    async def test_global_precedence_overrides_agent_and_test_models(
+        self, simple_graph, simple_test_case
+    ):
+        simple_graph.default_model = "openai/gpt-4o"
+        simple_test_case.llm_model = "openai/gpt-4o-mini"
+        options = RunOptions(
+            agent_model="anthropic/claude-3-sonnet",
+            simulator_model="anthropic/claude-3-haiku",
+            global_model_precedence=True,
+        )
+
+        result = await run_test(simple_graph, simple_test_case, options, _mock_mode=True)
+
+        assert result.models_used.agent == "anthropic/claude-3-sonnet"
+        assert result.models_used.simulator == "anthropic/claude-3-haiku"
 
 
 class TestEvaluateGlobalMetrics:

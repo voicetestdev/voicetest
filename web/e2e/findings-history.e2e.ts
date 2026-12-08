@@ -249,7 +249,7 @@ async function mockApi(page: Page, overrides: { agent?: typeof agent; graph?: ob
     if (path === "/settings") {
       return json(route, {
         models: { agent: null, simulator: null, judge: "openai/gpt-4o" },
-        run: { max_turns: 10, verbose: false, flow_judge: false, streaming: false, test_model_precedence: false, audio_eval: false },
+        run: { max_turns: 10, verbose: false, flow_judge: false, streaming: false, global_model_precedence: false, audio_eval: false },
         audio: { tts_url: "", stt_url: "" },
         diagnosis: { score_tolerance: 0.1, max_calls: 50, write_skill_to_disk: false },
         env: {},

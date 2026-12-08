@@ -236,7 +236,11 @@ class CallManager:
         for a human caller to join from the browser."""
         settings = self._settings.get_settings()
         if agent_model is None:
-            agent_model = settings.models.agent
+            agent_model = resolve_model(
+                settings.models.agent,
+                graph.default_model,
+                settings.run.global_model_precedence,
+            )
 
         # A persona (even empty) marks the call as simulated: a caller worker
         # drives the user side, so no human joins. None means a human caller.

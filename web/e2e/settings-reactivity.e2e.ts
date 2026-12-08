@@ -27,8 +27,8 @@ test.describe("Settings Reactivity", () => {
     await page.click("button:has-text('Settings')");
     await expect(page.locator("h2:has-text('Settings')")).toBeVisible();
 
-    // Find the test_model_precedence toggle
-    const toggle = page.locator("#test-model-precedence");
+    // Find the global_model_precedence toggle
+    const toggle = page.locator("#global-model-precedence");
     await expect(toggle).toBeVisible();
 
     // Get initial state

@@ -183,6 +183,36 @@ class TestResolveRunOptions:
 
         assert resolve_run_options(options, settings_svc).no_cache is False
 
+    def test_unset_run_params_come_from_settings(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".voicetest").mkdir()
+        settings_svc = SettingsService()
+        settings = settings_svc.get_settings()
+        settings.run.max_turns = 7
+        settings.run.turn_timeout_seconds = 5.0
+        settings.run.flow_judge = True
+        settings_svc.update_settings(settings)
+
+        resolved = resolve_run_options(RunOptions.model_validate({"concurrency": 4}), settings_svc)
+
+        assert resolved.concurrency == 4
+        assert resolved.max_turns == 7
+        assert resolved.turn_timeout_seconds == 5.0
+        assert resolved.flow_judge is True
+
+    def test_explicit_run_params_override_settings(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".voicetest").mkdir()
+        settings_svc = SettingsService()
+        settings = settings_svc.get_settings()
+        settings.run.max_turns = 7
+        settings_svc.update_settings(settings)
+
+        resolved = resolve_run_options(RunOptions(max_turns=3), settings_svc)
+
+        assert resolved.max_turns == 3
+        assert resolve_run_options(resolved, settings_svc).max_turns == 3
+
 
 class TestRunTests:
     @pytest.mark.asyncio

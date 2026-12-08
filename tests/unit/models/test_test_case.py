@@ -15,7 +15,7 @@ class TestRunOptions:
         assert options.max_turns == 50
         assert options.turn_timeout_seconds == 60.0
         assert options.verbose is False
-        assert options.test_model_precedence is False
+        assert options.global_model_precedence is False
         # Models default to None (not configured)
         assert options.agent_model is None
         assert options.simulator_model is None

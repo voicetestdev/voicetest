@@ -47,6 +47,7 @@
   } from "../lib/types";
   import { nextExpectedRole, displayRole, resolveStartSpeaker } from "../lib/types";
   import { setFaviconState, resetFavicon } from "../lib/favicon";
+  import { followScroll } from "../lib/follow-scroll";
   import { onDestroy } from "svelte";
   import DropdownMenu from "./DropdownMenu.svelte";
   import FixLoopConfirm from "./FixLoopConfirm.svelte";
@@ -293,8 +294,6 @@
   let statusFilter = $state<"pass" | "fail" | null>(null);
   let deleting = $state(false);
   let replaying = $state(false);
-  let detailContainer = $state<HTMLElement>();
-  let prevMessageCount = 0;
 
   function selectResult(id: string) {
     userPinned = true;
@@ -476,31 +475,6 @@
   const selectedResult = $derived(
     $currentRunWithResults?.results.find((r) => r.id === $selectedResultId) ?? null
   );
-
-  // Auto-scroll detail view to bottom only when NEW messages arrive
-  $effect(() => {
-    const result = selectedResult;
-    if (result?.transcript_json && detailContainer) {
-      const messages = parseTranscript(result.transcript_json);
-      const messageCount = messages.length;
-
-      // Only scroll if message count increased (new message arrived)
-      if (messageCount > prevMessageCount) {
-        prevMessageCount = messageCount;
-        requestAnimationFrame(() => {
-          if (detailContainer) {
-            detailContainer.scrollTop = detailContainer.scrollHeight;
-          }
-        });
-      }
-    }
-  });
-
-  // Reset message count when switching results
-  $effect(() => {
-    $selectedResultId;
-    prevMessageCount = 0;
-  });
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -714,7 +688,7 @@
         </ul>
       </section>
 
-        <section class="detail" bind:this={detailContainer}>
+        <section class="detail" use:followScroll={$selectedResultId}>
           <h3>Detail View</h3>
           {#if !selectedResult}
             <p class="empty">Select a result to view details</p>

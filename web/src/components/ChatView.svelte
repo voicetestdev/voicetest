@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy } from "svelte";
   import { currentAgentId } from "../lib/stores";
+  import { followScroll } from "../lib/follow-scroll";
   import {
     chatState,
     startChat,
@@ -15,7 +16,6 @@
   let agentId = $derived($currentAgentId);
 
   let inputValue = $state("");
-  let messagesContainer = $state<HTMLDivElement | undefined>(undefined);
   let showLaunchModal = $state(false);
 
   onDestroy(() => {
@@ -55,21 +55,6 @@
       handleSend();
     }
   }
-
-  $effect(() => {
-    // Scroll to bottom when transcript or streaming content changes
-    // Reading these properties establishes reactive tracking
-    if (chat.transcript.length > 0 || chat.streamingContent) {
-      if (messagesContainer) {
-        const container = messagesContainer;
-        tick().then(() => {
-          if (container) {
-            container.scrollTop = container.scrollHeight;
-          }
-        });
-      }
-    }
-  });
 </script>
 
 <button
@@ -105,7 +90,7 @@
         </div>
       {/if}
     </div>
-    <div class="transcript" bind:this={messagesContainer}>
+    <div class="transcript" use:followScroll>
       {#if chat.transcript.length === 0 && !chat.streaming}
         <p class="empty-state">Type a message to start...</p>
       {:else}
