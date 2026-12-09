@@ -7,8 +7,6 @@
     currentAgentId,
     currentRunId,
     now,
-    includeFixRuns,
-    setIncludeFixRuns,
   } from "../lib/stores";
   import { errorMessage } from "../lib/errors";
   import { pushToast } from "../lib/toast";
@@ -22,15 +20,6 @@
   let loadingOlder = $state(false);
 
   const FIX_PURPOSES: Record<string, string> = { fix_baseline: "Fix baseline", fix_attempt: "Fix attempt" };
-
-  async function toggleFixRuns(value: boolean) {
-    if (!$currentAgentId) return;
-    try {
-      await setIncludeFixRuns($currentAgentId, value);
-    } catch (e) {
-      pushToast(errorMessage(e, "Failed to load runs"));
-    }
-  }
 
   async function showOlderRuns() {
     if (!$currentAgentId) return;
@@ -122,14 +111,6 @@
 </script>
 
 <div class="runs-list">
-  <label class="fix-runs-toggle">
-    <input
-      type="checkbox"
-      checked={$includeFixRuns}
-      onchange={(e) => toggleFixRuns(e.currentTarget.checked)}
-    />
-    Show fix runs
-  </label>
   {#if $runHistory.length === 0}
     <div class="empty-state">
       <p>No runs yet</p>
@@ -213,15 +194,6 @@
 </div>
 
 <style>
-  .fix-runs-toggle {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: var(--space-1);
-    margin-bottom: var(--space-2);
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-  }
 
   .purpose-badge {
     margin-left: var(--space-2);
@@ -241,7 +213,7 @@
   .runs-list {
     height: 100%;
     overflow-y: auto;
-    padding: var(--space-4);
+    padding-bottom: var(--space-4);
   }
 
   .empty-state {

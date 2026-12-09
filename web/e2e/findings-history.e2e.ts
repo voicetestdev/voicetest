@@ -307,8 +307,6 @@ test.describe("Findings, fix loops and history", () => {
     const rows = page.locator(".finding-row[data-finding-id]");
     await expect(rows).toHaveCount(2);
     await expect(page.locator(".tab-item", { hasText: "Findings" })).toContainText("2");
-    await expect(page.locator(".chips")).toContainText("v2");
-    await expect(page.locator(".chips")).toContainText("openai/gpt-4o");
 
     const open = page.locator('.finding-row[data-finding-id="f-open"]');
     await expect(open.locator(".evidence-chip")).toHaveText("Evidence: 1");
@@ -369,6 +367,14 @@ test.describe("Findings, fix loops and history", () => {
     await expect(callout).toContainText("Not reproduced");
     await callout.getByRole("button", { name: "Mark false positive" }).click();
     await expect.poll(() => calls.patchFinding).toEqual([{ status: "false_positive" }]);
+  });
+
+  test("shows the current version on the History button", async ({ page }) => {
+    await mockApi(page);
+    await page.goto(`/#/agent/${AGENT_ID}/config`);
+
+    await expect(page.getByRole("button", { name: /^History/ })).toContainText("v2");
+    await expect(page.locator(".chips")).toHaveCount(0);
   });
 
   test("diffs two versions in History and reverts with confirmation", async ({ page }) => {

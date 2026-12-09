@@ -1,8 +1,14 @@
+<script module lang="ts">
+  import type { MetricsConfig } from "../lib/types";
+
+  const configCache = new Map<string, MetricsConfig>();
+</script>
+
 <script lang="ts">
   import { api } from "../lib/api";
   import { errorMessage } from "../lib/errors";
   import { currentAgentId } from "../lib/stores";
-  import type { GlobalMetric, MetricsConfig } from "../lib/types";
+  import type { GlobalMetric } from "../lib/types";
 
   let config = $state<MetricsConfig>({
     threshold: 0.7,
@@ -24,10 +30,13 @@
   });
 
   async function loadConfig(agentId: string) {
-    loading = true;
+    const cached = configCache.get(agentId);
+    if (cached) config = cached;
+    loading = !cached;
     error = "";
     try {
       config = await api.getMetricsConfig(agentId);
+      configCache.set(agentId, config);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -40,6 +49,7 @@
     error = "";
     try {
       config = await api.updateMetricsConfig($currentAgentId, config);
+      configCache.set($currentAgentId, config);
     } catch (e) {
       error = errorMessage(e);
     }
@@ -94,16 +104,11 @@
 </script>
 
 <div class="metrics-view">
-  <div class="header">
-    <h2>Metrics</h2>
-    {#if saving}
-      <span class="save-indicator">Saving...</span>
-    {/if}
-  </div>
+  {#if saving}
+    <span class="save-indicator" role="status">Saving…</span>
+  {/if}
 
-  {#if loading}
-    <p>Loading metrics configuration...</p>
-  {:else}
+  {#if !loading}
     <section class="settings-form">
       <h3>Pass Threshold</h3>
       <p class="hint">
@@ -221,21 +226,14 @@
   .metrics-view {
     overflow-y: auto;
     flex: 1;
-  }
-
-  .header {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    margin-bottom: 1rem;
-  }
-
-  h2 {
-    margin: 0;
+    position: relative;
   }
 
   .save-indicator {
-    font-size: 0.85rem;
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-3);
+    font-size: var(--text-xs);
     color: var(--text-secondary);
   }
 

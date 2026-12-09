@@ -216,6 +216,40 @@ describe("TestsView - Run Selected", () => {
     runConcurrency.set({});
   });
 
+  it("filters the table by name and selects only the matching tests", async () => {
+    const base = get(testCaseRecords)[0];
+    testCaseRecords.set([
+      base,
+      { ...base, id: "test-2", name: "Cancels a visit" },
+      { ...base, id: "test-3", name: "Books a visit" },
+    ]);
+    render(TestsView);
+
+    const filter = screen.getByLabelText("Filter tests by name");
+    await fireEvent.input(filter, { target: { value: "VISIT" } });
+
+    const body = document.querySelector(".test-table tbody") as HTMLElement;
+    expect(body.querySelectorAll("tr")).toHaveLength(2);
+    expect(body.textContent).toContain("Cancels a visit");
+    expect(body.textContent).toContain("Books a visit");
+    expect(body.textContent).not.toContain("Test Case 1");
+
+    const selectAll = document.querySelector(".test-table thead input[type=checkbox]") as HTMLInputElement;
+    await fireEvent.click(selectAll);
+    expect(screen.getByRole("button", { name: "Run Selected (2)" })).toBeTruthy();
+
+    await fireEvent.keyDown(filter, { key: "Escape" });
+    expect(document.querySelectorAll(".test-table tbody tr")).toHaveLength(3);
+  });
+
+  it("says when no test matches the filter", async () => {
+    render(TestsView);
+
+    await fireEvent.input(screen.getByLabelText("Filter tests by name"), { target: { value: "zzz" } });
+
+    expect(screen.getByText('No tests match "zzz".')).toBeTruthy();
+  });
+
   it("runs every test several times when Repeat is set", async () => {
     render(TestsView);
 

@@ -24,12 +24,11 @@
     orderedPair,
     readOnlyReason,
   } from "../lib/versions";
-  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
-  import History from "@lucide/svelte/icons/rotate-ccw-clock";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import Workflow from "@lucide/svelte/icons/workflow";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import ViewToolbar from "./ViewToolbar.svelte";
 
   let versions = $state<AgentVersion[]>([]);
   let exporters = $state<ExporterInfo[] | null>(null);
@@ -155,13 +154,17 @@
 </script>
 
 <div class="history-view">
-  <header class="history-head">
-    <button class="btn-sm back" onclick={closeHistory}><Icon icon={ArrowLeft} /> Agent</button>
-    <h2><Icon icon={History} /> History</h2>
-    <label class="candidates">
-      <input type="checkbox" bind:checked={showCandidates} /> Show fix candidates
-    </label>
-  </header>
+  <ViewToolbar>
+    {#snippet leading()}
+      <button class="toolbar-back" onclick={closeHistory}>&larr; Agent</button>
+      <span class="toolbar-title">History</span>
+    {/snippet}
+    {#snippet actions()}
+      <label class="toolbar-toggle">
+        <input type="checkbox" bind:checked={showCandidates} /> Show fix candidates
+      </label>
+    {/snippet}
+  </ViewToolbar>
 
   {#if readOnly}
     <p class="read-only-note" role="note">{readOnly}</p>
@@ -283,33 +286,8 @@
     font-size: var(--text-sm);
   }
 
-  .history-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
-  }
-
-  .history-head h2 {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    margin: 0;
-    font-size: 1rem;
-  }
-
-  .back {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-  }
-
-  .candidates {
-    margin-left: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    color: var(--text-secondary);
+  .history-view > :global(.view-toolbar) {
+    margin-bottom: 0;
   }
 
   .read-only-note {

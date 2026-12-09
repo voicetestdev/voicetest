@@ -132,7 +132,7 @@ In the Runs tab, **Diagnose** is offered on any failing result, imported calls i
 The agent's **Findings** tab lists its findings, with a count badge and a badge for open ones.
 
 - **Summary cards** — total, open, fix proposed, fixed and not reproduced; click one to filter by it.
-- **Views** — All findings, By run, or By node.
+- **Group by** — no grouping, run, or node, chosen in the filters row.
 - **Filters** — text, status, anchor kind, node, run and source (simulated, live, imported, replay). Filters are remembered per browser.
 - **Table** — status pill, root cause, anchor chips (stale anchors styled as such) and an **Evidence: N** chip. **Select** mode changes the status of several findings at once.
 - **Row actions** — **Retest** starts a fix loop, after confirming the evaluation set's size and an estimate of LLM calls; **Diagnose again**; **Open on plot**.
@@ -172,7 +172,7 @@ Nothing becomes current until you save it. **Save fix** (`POST /api/fix-attempts
 
 A finding's page shows each attempt: the changes applied and those skipped with their reason (text not found, found more than once, inside a snippet or a dynamic variable value, and so on), the verdict, token usage, and one row per call with its baseline and patched outcome, where it diverged, and links to both results. Compare baseline and patched runs here; there is no separate run comparison view. A warning shows when the loop ran with the cache off.
 
-While a loop runs, a chip above the agent tabs shows its progress with **Cancel**; it is restored after a reload. Fix-loop baseline and attempt runs are hidden from the Runs list and count; **Show fix runs** (or `voicetest runs list --include-fix-runs`) shows them.
+While a loop runs, a chip at the right end of the agent tabs shows its progress with **Cancel**; it is restored after a reload. Fix-loop baseline and attempt runs are hidden from the Runs list and count; open them from the finding's attempts, or list them with `voicetest runs list --include-fix-runs`.
 
 ### From the CLI
 
@@ -197,7 +197,7 @@ Every change to a stored agent is saved as a numbered, immutable version: import
 
 For an agent **linked to a file**, the file stays the source of truth. Each version keeps the file's exact bytes, edits made outside voicetest are recorded as `file` versions the next time the agent is loaded, and saves are written atomically. A save changes only the parts of the file you edited; everything else in it, including settings voicetest doesn't model, is left as it was. Linked files in a format voicetest can't write back (for example VAPI or LiveKit) are read-only.
 
-The **History** view under the Agent tab (`#/agent/{id}/config/history`) lists versions (`v<number>`, origin, who made it, and the linked finding). Pick two to diff them (`#/agent/{id}/config/history/{a}..{b}`); the diff is also drawn on the plot. **Revert** makes an earlier version current again as a new `revert` version, restoring a linked file byte for byte; it is disabled, with the reason, for read-only linked agents. A strip above the agent tabs shows the current version, the judge model and any running fix loop.
+The **History** view under the Agent tab (`#/agent/{id}/config/history`) lists versions (`v<number>`, origin, who made it, and the linked finding). Pick two to diff them (`#/agent/{id}/config/history/{a}..{b}`); the diff is also drawn on the plot. **Revert** makes an earlier version current again as a new `revert` version, restoring a linked file byte for byte; it is disabled, with the reason, for read-only linked agents. The **History** button shows the current version.
 
 From the CLI: `voicetest agent versions`, `agent version`, `agent diff` and `agent revert`.
 
@@ -287,7 +287,7 @@ Disable caching for a run with `no_cache = true` in run options or `--no-cache` 
 
 ## Parallel test execution
 
-Tests in a run execute one at a time by default. In the web UI, pick a level from the **Parallel** selector next to **Run All** on the Tests tab; it applies to Run All, Run Selected and Re-run, and is remembered per agent. Through the API, set `concurrency` in the run options to run up to 16 at once:
+Tests in a run execute one at a time by default. In the web UI, pick a level from the **Parallel** selector in the Tests tab's toolbar; it applies to Run All, Run Selected and Re-run, and is remembered per agent. Through the API, set `concurrency` in the run options to run up to 16 at once:
 
 ```bash
 curl -X POST http://localhost:8000/api/agents/<agent-id>/runs \
@@ -303,7 +303,7 @@ Parallel runs are bounded by your provider's rate limits, which are usually set 
 
 LLM conversations vary from run to run, so one pass or fail can be luck. A stability check runs each test several times in one run and reports how consistent the results are.
 
-- **Web UI:** pick a count from the **Repeat** selector next to **Run All** on the Tests tab. It applies to Run All, Run Selected and each row's Run. Or open **Re-run** on a finished run and choose **Check stability**, which runs the run's tests, or only its failures, five times each.
+- **Web UI:** pick a count from the **Repeat** selector in the Tests tab's toolbar. It applies to Run All, Run Selected and each row's Run. Or open **Re-run** on a finished run and choose **Check stability**, which runs the run's tests, or only its failures, five times each.
 - **Results:** the run shows a **Stability** table. For each test it gives passes out of completed repeats, a verdict, and each metric's mean score with its range. Verdicts are **Stable pass**, **Stable fail** or **Flaky**. Click a test to list only its repeats; each result is labelled `#2/5` and so on. Re-running a stability run repeats it the same number of times.
 - **CLI:** `voicetest run --all --repeat 5` prints the same summary after the results. With `--json` or `--output` the report gains a `stability` list, and `--save-run` records which repeat each result was.
 - **API:** set `repeat` (1–20) in the run options. `GET /api/runs/{id}` then includes `stability`, and each result has a `repeat_index`.
@@ -402,6 +402,8 @@ For the workflow walkthrough, see the [Import call history recipe](recipes/impor
 ## Web UI
 
 `voicetest serve` starts a local server at [http://localhost:8000](http://localhost:8000) with visual surfaces for every feature on this page — graph visualization, test management, streaming transcripts, run history, findings and fix loops, agent version history, audio evaluation, and settings.
+
+Each agent has the tabs **Agent**, **Tests**, **Metrics**, **Runs**, **Findings** and **Optimize**. The Agent, Tests and Findings tabs, and the history, run and finding pages, start with a toolbar row in the same place: what you're looking at on the left, actions on the right. On the Tests tab, **Filter tests** narrows the table by name as you type (**Esc** clears it), and the select-all checkbox selects only the matching tests.
 
 The REST API lives at [http://localhost:8000/api](http://localhost:8000/api). Full API documentation: [voicetest.dev/api](https://voicetest.dev/api/).
 

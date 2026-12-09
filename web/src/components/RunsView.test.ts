@@ -142,6 +142,14 @@ describe("RunsView diagnosis", () => {
     selectedResultId.set(null);
   });
 
+  it("names the configured judge in the diagnosis model box", () => {
+    settings.set({ models: { agent: null, simulator: null, judge: "openai/gpt-4o" } } as never);
+    render(RunsView);
+
+    expect(screen.getByPlaceholderText("Judge model (default: openai/gpt-4o)")).toBeTruthy();
+    settings.set(null as never);
+  });
+
   it("ignores a diagnosis that finishes after the selected result changes", async () => {
     let resolveDiagnosis: (value: DiagnoseResponse) => void = () => {};
     apiMock.diagnoseResult.mockImplementation(

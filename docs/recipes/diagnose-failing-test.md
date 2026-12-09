@@ -65,7 +65,7 @@ With `--json`, the output has the `diagnosis`, the loop's `verdict`, `stop_reaso
 The browser keeps every diagnosis and attempt, so it's easier to inspect:
 
 1. Open the failed result in the Runs tab and click **Diagnose**. The panel summarises the finding and links to it. To diagnose every failure in a run at once, click **Diagnose failures (N)** on the run header.
-1. Click **Start fix loop** (or **Retest** on the finding in the Findings tab) to start a fix loop on the server. A chip above the agent tabs shows its progress, with **Cancel**.
+1. Click **Start fix loop** (or **Retest** on the finding in the Findings tab) to start a fix loop on the server. A chip at the right end of the agent tabs shows its progress, with **Cancel**.
 1. Open the finding to follow the attempts timeline: the changes applied and skipped, the verdict, and per test the baseline and patched outcome with links to both results.
 1. Click **Save fix** on the attempt you want. It becomes the agent's new current version. If the agent changed in the meantime and the changes no longer apply, the save is refused with the conflicting changes; **Retest** on the current version.
 

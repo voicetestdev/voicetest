@@ -21,6 +21,7 @@
   import type { TestCase, TestCaseRecord } from "../lib/types";
   import DropdownMenu from "./DropdownMenu.svelte";
   import ListPanel from "./ListPanel.svelte";
+  import ViewToolbar from "./ViewToolbar.svelte";
   import Modal from "./Modal.svelte";
 
   let newTest = $state<Partial<TestCase>>({
@@ -114,6 +115,17 @@
     });
     return records;
   });
+
+  let nameFilter = $state("");
+
+  let visibleRecords = $derived.by(() => {
+    const needle = nameFilter.trim().toLowerCase();
+    return needle ? sortedRecords.filter((r) => r.name.toLowerCase().includes(needle)) : sortedRecords;
+  });
+
+  let allVisibleSelected = $derived(
+    visibleRecords.length > 0 && visibleRecords.every((r) => selectedTestIds.includes(r.id))
+  );
 
   function handleSort(column: TestSortColumn) {
     if (sortColumn === column) {
@@ -405,10 +417,11 @@
   }
 
   function selectAllTests() {
-    if (selectedTestIds.length === $testCaseRecords.length && $testCaseRecords.length > 0) {
-      selectedTestIds = [];
+    const visibleIds = visibleRecords.map((r) => r.id);
+    if (allVisibleSelected) {
+      selectedTestIds = selectedTestIds.filter((id) => !visibleIds.includes(id));
     } else {
-      selectedTestIds = $testCaseRecords.map((r) => r.id);
+      selectedTestIds = [...new Set([...selectedTestIds, ...visibleIds])];
     }
   }
 
@@ -530,58 +543,78 @@
 <svelte:window onkeydown={handleKeydown} />
 
 <div class="tests-view">
-  <div class="header">
-    <h2>Tests for {$currentAgent?.name}</h2>
-    {#if $currentAgentId}
-      <div class="header-actions">
-        <label class="concurrency-picker" title="How many tests run at once">
-          Parallel
-          <select
-            value={concurrency}
-            onchange={(e) => setConcurrency(Number(e.currentTarget.value))}
-          >
-            {#each CONCURRENCY_LEVELS as level}
-              <option value={level}>{level}</option>
-            {/each}
-          </select>
-        </label>
-        <label class="concurrency-picker" title="Run each test this many times to check how stable it is">
-          Repeat
-          <select bind:value={repeat}>
-            {#each REPEAT_LEVELS as level}
-              <option value={level}>{level === 1 ? "Once" : `${level}×`}</option>
-            {/each}
-          </select>
-        </label>
-        <button
-          class="run-btn"
-          onclick={runAllTests}
-          disabled={!$agentGraph || $testCases.length === 0}
-        >
-          Run All
-        </button>
-        <button
-          class="run-btn secondary"
-          onclick={runSelectedTests}
-          disabled={!$agentGraph || selectedTestIds.length === 0}
-        >
-          Run Selected ({selectedTestIds.length})
-        </button>
-        <button class="secondary" onclick={openNewTestModal}>+ New Test</button>
-        <button class="secondary" onclick={openImportModal}>Import</button>
-        <button
-          class="secondary"
-          onclick={openExportModal}
-          disabled={$testCaseRecords.length === 0}
-        >Export</button>
-        {#if selectedTestIds.length > 1}
-          <button class="danger" onclick={deleteSelectedTests}>
-            Delete ({selectedTestIds.length})
-          </button>
-        {/if}
-      </div>
-    {/if}
-  </div>
+  <ViewToolbar sticky>
+    {#snippet leading()}
+      <input
+        type="text"
+        class="test-filter"
+        placeholder="Filter tests"
+        aria-label="Filter tests by name"
+        bind:value={nameFilter}
+        onkeydown={(e) => {
+          if (e.key === "Escape") nameFilter = "";
+        }}
+      />
+      <span class="toolbar-divider" aria-hidden="true"></span>
+    {/snippet}
+    {#snippet actions()}
+      {#if $currentAgentId}
+        <div class="toolbar-group">
+            <label class="concurrency-picker" title="How many tests run at once">
+              Parallel
+              <select
+                value={concurrency}
+                onchange={(e) => setConcurrency(Number(e.currentTarget.value))}
+              >
+                {#each CONCURRENCY_LEVELS as level}
+                  <option value={level}>{level}</option>
+                {/each}
+              </select>
+            </label>
+            <label class="concurrency-picker" title="Run each test this many times to check how stable it is">
+              Repeat
+              <select bind:value={repeat}>
+                {#each REPEAT_LEVELS as level}
+                  <option value={level}>{level === 1 ? "Once" : `${level}×`}</option>
+                {/each}
+              </select>
+            </label>
+        </div>
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <div class="toolbar-group">
+            <button
+              class="run-btn"
+              onclick={runAllTests}
+              disabled={!$agentGraph || $testCases.length === 0}
+            >
+              Run All
+            </button>
+            <button
+              class="run-btn secondary"
+              onclick={runSelectedTests}
+              disabled={!$agentGraph || selectedTestIds.length === 0}
+            >
+              Run Selected ({selectedTestIds.length})
+            </button>
+        </div>
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <div class="toolbar-group">
+            <button class="secondary" onclick={openNewTestModal}>+ New Test</button>
+            <button class="secondary" onclick={openImportModal}>Import</button>
+            <button
+              class="secondary"
+              onclick={openExportModal}
+              disabled={$testCaseRecords.length === 0}
+            >Export</button>
+            {#if selectedTestIds.length > 1}
+              <button class="danger" onclick={deleteSelectedTests}>
+                Delete ({selectedTestIds.length})
+              </button>
+            {/if}
+        </div>
+      {/if}
+    {/snippet}
+  </ViewToolbar>
 
   {#if importProgress}
     <div class="import-progress">
@@ -619,6 +652,8 @@
       <ListPanel>
         {#if $testCaseRecords.length === 0}
           <p class="empty">No test cases yet. Click "New Test" or "Import" to add tests.</p>
+        {:else if visibleRecords.length === 0}
+          <p class="empty">No tests match "{nameFilter.trim()}".</p>
         {:else}
           <table class="test-table">
             <thead>
@@ -626,7 +661,7 @@
                 <th class="col-select">
                   <input
                     type="checkbox"
-                    checked={selectedTestIds.length === $testCaseRecords.length && $testCaseRecords.length > 0}
+                    checked={allVisibleSelected}
                     onchange={selectAllTests}
                   />
                 </th>
@@ -658,7 +693,7 @@
               </tr>
             </thead>
             <tbody>
-              {#each sortedRecords as record}
+              {#each visibleRecords as record}
                 <tr class:selected={selectedTestIds.includes(record.id)}>
                   <td class="col-select">
                     <input
@@ -1011,38 +1046,20 @@
     flex: 1;
   }
 
-  .header {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.5rem 0;
-    margin-bottom: 1rem;
-    background: var(--bg-primary);
-  }
-
-  h2 {
-    margin: 0;
-  }
-
   h3 {
     margin: 0;
     font-size: 1rem;
     color: var(--text-secondary);
   }
 
-  .header-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
+
+  .test-filter {
+    flex: 1 1 auto;
+    width: 0;
+    min-width: 6rem;
   }
 
-  .header-actions button {
+  .tests-view :global(.toolbar-group button) {
     white-space: nowrap;
   }
 

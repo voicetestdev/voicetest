@@ -53,6 +53,7 @@
   import FixLoopConfirm from "./FixLoopConfirm.svelte";
   import StatusPill from "./StatusPill.svelte";
   import StabilityTable from "./StabilityTable.svelte";
+  import ViewToolbar from "./ViewToolbar.svelte";
 
   let audioEvalLoading = $state<string | null>(null);
 
@@ -517,153 +518,159 @@
       <p class="hint">Run tests from the Tests tab to see results here.</p>
     </div>
   {:else}
-    <div class="run-header">
-      <button class="back-btn" onclick={() => clearCurrentRun()}>
-        &larr; Runs
-      </button>
-      {#if $currentRunWithResults}
-        <span class="run-date">{formatRelativeTime($currentRunWithResults.started_at, $now)}</span>
-      {/if}
-      {#if $currentRunWithResults}
-        {#if !$currentRunWithResults.completed_at}
-          <span class="status-badge running">
-            <span class="mini-spinner"></span>
-            Running
-            {#if ($concurrencyByRunId[$currentRunWithResults.id] ?? 1) > 1}
-              · {$concurrencyByRunId[$currentRunWithResults.id]} at a time
-            {/if}
-          </span>
-        {:else}
-          {@const summary = getRunSummary($currentRunWithResults.results)}
-          <span class="summary">
-            <button
-              type="button"
-              class="filter-btn pass"
-              class:active={statusFilter === "pass"}
-              onclick={() => toggleStatusFilter("pass")}
-            >{summary.passed} passed</button>
-            {#if summary.failed > 0}
+    <ViewToolbar>
+      {#snippet leading()}
+        <button class="toolbar-back" onclick={() => clearCurrentRun()}>
+          &larr; Runs
+        </button>
+        {#if $currentRunWithResults}
+          <span class="run-date">{formatRelativeTime($currentRunWithResults.started_at, $now)}</span>
+        {/if}
+        {#if $currentRunWithResults}
+          {#if !$currentRunWithResults.completed_at}
+            <span class="status-badge running">
+              <span class="mini-spinner"></span>
+              Running
+              {#if ($concurrencyByRunId[$currentRunWithResults.id] ?? 1) > 1}
+                · {$concurrencyByRunId[$currentRunWithResults.id]} at a time
+              {/if}
+            </span>
+          {:else}
+            {@const summary = getRunSummary($currentRunWithResults.results)}
+            <span class="summary">
               <button
                 type="button"
-                class="filter-btn fail"
-                class:active={statusFilter === "fail"}
-                onclick={() => toggleStatusFilter("fail")}
-              >{summary.failed} failed</button>
-            {/if}
-            {#if summary.errors > 0}
-              <span class="error">{summary.errors} errors</span>
-            {/if}
-          </span>
+                class="filter-btn pass"
+                class:active={statusFilter === "pass"}
+                onclick={() => toggleStatusFilter("pass")}
+              >{summary.passed} passed</button>
+              {#if summary.failed > 0}
+                <button
+                  type="button"
+                  class="filter-btn fail"
+                  class:active={statusFilter === "fail"}
+                  onclick={() => toggleStatusFilter("fail")}
+                >{summary.failed} failed</button>
+              {/if}
+              {#if summary.errors > 0}
+                <span class="error">{summary.errors} errors</span>
+              {/if}
+            </span>
+          {/if}
         {/if}
-        {#if $currentRunWithResults.completed_at && rerunnableResults.length > 0}
-          <div class="rerun-dropdown">
-            <DropdownMenu minWidth="220px">
-              {#snippet trigger(toggle)}
-                <button class="rerun-btn" onclick={toggle} title="Re-run tests">
-                  Re-run
-                  <span class="caret"></span>
-                </button>
-              {/snippet}
-                <li>
-                  <button onclick={rerunAll}>
-                    Re-run all tests ({rerunTestIds.length})
+      {/snippet}
+      {#snippet actions()}
+        {#if $currentRunWithResults}
+          {#if $currentRunWithResults.completed_at && rerunnableResults.length > 0}
+            <div class="rerun-dropdown">
+              <DropdownMenu minWidth="220px">
+                {#snippet trigger(toggle)}
+                  <button class="rerun-btn" onclick={toggle} title="Re-run tests">
+                    Re-run
+                    <span class="caret"></span>
                   </button>
-                </li>
-                {#if failedTestIds.length > 0}
+                {/snippet}
                   <li>
-                    <button onclick={rerunFailed}>
-                      Re-run failed tests ({failedTestIds.length})
+                    <button onclick={rerunAll}>
+                      Re-run all tests ({rerunTestIds.length})
                     </button>
                   </li>
-                {/if}
-                {#if selectedRerunResult}
+                  {#if failedTestIds.length > 0}
+                    <li>
+                      <button onclick={rerunFailed}>
+                        Re-run failed tests ({failedTestIds.length})
+                      </button>
+                    </li>
+                  {/if}
+                  {#if selectedRerunResult}
+                    <li>
+                      <button onclick={rerunSelected}>
+                        Re-run {selectedRerunResult.test_name.length > 30
+                          ? selectedRerunResult.test_name.slice(0, 30) + "..."
+                          : selectedRerunResult.test_name}
+                      </button>
+                    </li>
+                  {/if}
+                  <li class="menu-separator"></li>
                   <li>
-                    <button onclick={rerunSelected}>
-                      Re-run {selectedRerunResult.test_name.length > 30
-                        ? selectedRerunResult.test_name.slice(0, 30) + "..."
-                        : selectedRerunResult.test_name}
+                    <button onclick={() => rerunTests(rerunTestIds, true)}>
+                      Re-run all without cache ({rerunTestIds.length})
                     </button>
                   </li>
-                {/if}
-                <li class="menu-separator"></li>
-                <li>
-                  <button onclick={() => rerunTests(rerunTestIds, true)}>
-                    Re-run all without cache ({rerunTestIds.length})
-                  </button>
-                </li>
-                {#if failedTestIds.length > 0}
+                  {#if failedTestIds.length > 0}
+                    <li>
+                      <button onclick={() => rerunTests(failedTestIds, true)}>
+                        Re-run failed without cache ({failedTestIds.length})
+                      </button>
+                    </li>
+                  {/if}
+                  {#if selectedRerunResult}
+                    <li>
+                      <button onclick={() => rerunTests([selectedRerunResult.test_case_id!], true)}>
+                        Re-run without cache: {selectedRerunResult.test_name.length > 20
+                          ? selectedRerunResult.test_name.slice(0, 20) + "..."
+                          : selectedRerunResult.test_name}
+                      </button>
+                    </li>
+                  {/if}
+                  <li class="menu-separator"></li>
                   <li>
-                    <button onclick={() => rerunTests(failedTestIds, true)}>
-                      Re-run failed without cache ({failedTestIds.length})
+                    <button onclick={() => rerunTests(rerunTestIds, false, STABILITY_REPEAT)}>
+                      Check stability: run all {STABILITY_REPEAT} times ({rerunTestIds.length})
                     </button>
                   </li>
-                {/if}
-                {#if selectedRerunResult}
-                  <li>
-                    <button onclick={() => rerunTests([selectedRerunResult.test_case_id!], true)}>
-                      Re-run without cache: {selectedRerunResult.test_name.length > 20
-                        ? selectedRerunResult.test_name.slice(0, 20) + "..."
-                        : selectedRerunResult.test_name}
-                    </button>
-                  </li>
-                {/if}
-                <li class="menu-separator"></li>
-                <li>
-                  <button onclick={() => rerunTests(rerunTestIds, false, STABILITY_REPEAT)}>
-                    Check stability: run all {STABILITY_REPEAT} times ({rerunTestIds.length})
-                  </button>
-                </li>
-                {#if failedTestIds.length > 0}
-                  <li>
-                    <button onclick={() => rerunTests(failedTestIds, false, STABILITY_REPEAT)}>
-                      Check stability: run failed {STABILITY_REPEAT} times ({failedTestIds.length})
-                    </button>
-                  </li>
-                {/if}
-            </DropdownMenu>
-          </div>
+                  {#if failedTestIds.length > 0}
+                    <li>
+                      <button onclick={() => rerunTests(failedTestIds, false, STABILITY_REPEAT)}>
+                        Check stability: run failed {STABILITY_REPEAT} times ({failedTestIds.length})
+                      </button>
+                    </li>
+                  {/if}
+              </DropdownMenu>
+            </div>
+          {/if}
+          {#if $currentRunWithResults.completed_at && diagnosableResults.length > 0}
+            <button
+              class="replay-btn"
+              onclick={diagnoseRunFailures}
+              disabled={runDiagnosing}
+              title={diagnoseCap !== null && diagnosableResults.length > diagnoseCap
+                ? `Diagnoses the first ${diagnoseCap} failing results ([diagnosis] max_calls)`
+                : "Diagnose every failing result and merge them into findings"}
+            >
+              {runDiagnosing
+                ? "Diagnosing…"
+                : `Diagnose failures (${diagnoseCap !== null ? Math.min(diagnosableResults.length, diagnoseCap) : diagnosableResults.length}${diagnoseCap !== null && diagnosableResults.length > diagnoseCap ? ` of ${diagnosableResults.length}` : ""})`}
+            </button>
+          {/if}
+          {#if $currentRunWithResults.completed_at}
+            <button
+              class="replay-btn"
+              onclick={replayRun}
+              disabled={replaying || $currentRunWithResults.results.length === 0}
+              title="Replay this run's user turns against the agent's current version and judge them again"
+            >
+              {replaying ? "Replaying..." : "Replay"}
+            </button>
+            <button
+              class="delete-run-btn"
+              onclick={deleteRun}
+              disabled={deleting}
+              title="Delete run"
+            >
+              {deleting ? "Deleting..." : "Delete"}
+            </button>
+          {:else}
+            <button
+              class="cancel-run-btn"
+              onclick={cancelRun}
+              disabled={$cancelPending.run}
+              title="Cancel run"
+            >{$cancelPending.run ? "Cancelling…" : "Cancel"}</button>
+          {/if}
         {/if}
-        {#if $currentRunWithResults.completed_at && diagnosableResults.length > 0}
-          <button
-            class="replay-btn"
-            onclick={diagnoseRunFailures}
-            disabled={runDiagnosing}
-            title={diagnoseCap !== null && diagnosableResults.length > diagnoseCap
-              ? `Diagnoses the first ${diagnoseCap} failing results ([diagnosis] max_calls)`
-              : "Diagnose every failing result and merge them into findings"}
-          >
-            {runDiagnosing
-              ? "Diagnosing…"
-              : `Diagnose failures (${diagnoseCap !== null ? Math.min(diagnosableResults.length, diagnoseCap) : diagnosableResults.length}${diagnoseCap !== null && diagnosableResults.length > diagnoseCap ? ` of ${diagnosableResults.length}` : ""})`}
-          </button>
-        {/if}
-        {#if $currentRunWithResults.completed_at}
-          <button
-            class="replay-btn"
-            onclick={replayRun}
-            disabled={replaying || $currentRunWithResults.results.length === 0}
-            title="Replay this run's user turns against the agent's current version and judge them again"
-          >
-            {replaying ? "Replaying..." : "Replay"}
-          </button>
-          <button
-            class="delete-run-btn"
-            onclick={deleteRun}
-            disabled={deleting}
-            title="Delete run"
-          >
-            {deleting ? "Deleting..." : "Delete"}
-          </button>
-        {:else}
-          <button
-            class="cancel-run-btn"
-            onclick={cancelRun}
-            disabled={$cancelPending.run}
-            title="Cancel run"
-          >{$cancelPending.run ? "Cancelling…" : "Cancel"}</button>
-        {/if}
-      {/if}
-    </div>
+      {/snippet}
+    </ViewToolbar>
 
     {#if runDiagnosis}
       <div class="run-diagnosis" role="status" data-testid="run-diagnosis">
@@ -970,7 +977,9 @@
                   <input
                     type="text"
                     class="model-input"
-                    placeholder="Judge model (default from settings)"
+                    placeholder={$settings?.models?.judge
+                      ? `Judge model (default: ${$settings.models.judge})`
+                      : "Judge model (default from settings)"}
                     bind:value={diagnosisModel}
                   />
                   <div class="diagnosis-buttons">
@@ -1101,27 +1110,8 @@
     flex-direction: column;
   }
 
-  .back-btn {
-    padding: var(--space-1) var(--space-2);
-    background: none;
-    border: none;
-    color: var(--text-secondary);
-    font-size: var(--text-sm);
-    cursor: pointer;
-    border-radius: var(--radius-sm);
-  }
 
-  .back-btn:hover {
-    color: var(--text-primary);
-    background: var(--bg-tertiary);
-  }
 
-  .run-header {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    margin-bottom: 1rem;
-  }
 
   .run-date {
     font-size: 0.9rem;
@@ -1240,8 +1230,6 @@
     display: flex;
     align-items: center;
     gap: 0.35rem;
-    padding: 0.25rem 0.6rem !important;
-    font-size: 0.75rem !important;
     background: var(--status-pass-bg) !important;
     color: var(--color-pass) !important;
     border: 1px solid rgba(63, 185, 80, 0.3) !important;
@@ -1266,8 +1254,6 @@
   .delete-run-btn {
     background: var(--danger-bg) !important;
     color: var(--danger-text) !important;
-    padding: 0.25rem 0.5rem !important;
-    font-size: 0.75rem !important;
   }
 
   .delete-run-btn:hover:not(:disabled) {
@@ -1282,8 +1268,6 @@
   .cancel-run-btn {
     background: var(--danger-bg) !important;
     color: var(--danger-text) !important;
-    padding: 0.25rem 0.5rem !important;
-    font-size: 0.75rem !important;
   }
 
   .cancel-run-btn:hover:not(:disabled) {
@@ -1299,8 +1283,6 @@
     background: var(--bg-tertiary);
     border: 1px solid var(--border-color);
     color: var(--text-secondary);
-    padding: 0.25rem 0.5rem;
-    font-size: 0.75rem;
   }
 
   .replay-btn:hover:not(:disabled) {
@@ -1710,6 +1692,10 @@
   }
 
   .dynamic-vars {
+    display: grid;
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
+    gap: 0.35rem 0.75rem;
+    align-items: start;
     background: var(--bg-primary);
     padding: 0.5rem;
     border-radius: 4px;
@@ -1717,20 +1703,14 @@
   }
 
   .var-row {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin-bottom: 0.25rem;
-  }
-
-  .var-row:last-child {
-    margin-bottom: 0;
+    display: contents;
   }
 
   .var-key {
     color: var(--text-secondary);
     font-size: 0.85rem;
-    min-width: 80px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   .var-key::after {
@@ -1740,6 +1720,9 @@
   .var-value {
     font-family: var(--font-mono, monospace);
     font-size: 0.85rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .models-used {
@@ -1812,13 +1795,6 @@
     background: rgba(34, 197, 94, 0.2);
     color: #22c55e;
     text-decoration: none;
-  }
-
-  @media (max-width: 768px) {
-    .run-header {
-      flex-wrap: wrap;
-      gap: var(--space-2);
-    }
   }
 
   .diagnosis-controls {

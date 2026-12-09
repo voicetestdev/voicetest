@@ -99,10 +99,6 @@
 </script>
 
 <div class="optimize-view">
-  <p class="view-intro">
-    Optimize your agent's graph for maintainability and modularity.
-  </p>
-
   <!-- Snippets Section -->
   <div class="section">
     <div class="section-header">Snippets (DRY)</div>
@@ -215,11 +211,6 @@
     flex: 1;
   }
 
-  .view-intro {
-    color: var(--text-secondary);
-    margin: 0 0 1.5rem 0;
-    font-size: var(--text-sm);
-  }
 
   .section {
     background: var(--bg-secondary);
