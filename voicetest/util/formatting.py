@@ -2,6 +2,8 @@
 
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
+from voicetest.models.stability import StabilityVerdict
+from voicetest.models.stability import TestStability
 
 
 def status_icon(status: str) -> str:
@@ -68,4 +70,36 @@ def format_run(run: TestRun) -> list[str]:
         lines.append("")
     lines.append("\u2500" * 50)
     lines.append(format_run_summary(run))
+    return lines
+
+
+_VERDICT_STYLE = {
+    StabilityVerdict.STABLE_PASS: ("green", "stable pass"),
+    StabilityVerdict.STABLE_FAIL: ("red", "stable fail"),
+    StabilityVerdict.FLAKY: ("yellow", "flaky"),
+    StabilityVerdict.PENDING: ("white", "pending"),
+    StabilityVerdict.ERROR: ("yellow", "error"),
+}
+
+
+def format_stability(stability: list[TestStability]) -> list[str]:
+    lines = ["[bold]Stability[/bold]"]
+    for test in stability:
+        color, label = _VERDICT_STYLE[test.verdict]
+        completed = test.passed + test.failed
+        errors = f", {test.errored} error{'s' if test.errored != 1 else ''}" if test.errored else ""
+        lines.append(
+            f"[{color}]{label}[/{color}] [bold]{test.name}[/bold] "
+            f"{test.passed}/{completed} passed{errors}"
+        )
+        for metric in test.metrics:
+            spread = (
+                f" {metric.mean:.2f} ± {metric.stddev:.2f} ({metric.min:.2f}–{metric.max:.2f})"
+                if metric.mean is not None
+                and metric.stddev is not None
+                and metric.min is not None
+                and metric.max is not None
+                else ""
+            )
+            lines.append(f"  {metric.metric}{spread}, {metric.passed}/{metric.runs} passed")
     return lines

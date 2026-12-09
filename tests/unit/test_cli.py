@@ -313,6 +313,102 @@ class TestCLIRunWithAgentId:
         assert result.exit_code == 0, result.output
         assert run_test_calls[0]["options"].no_cache is True
 
+    def test_repeat_runs_each_test_and_prints_stability(
+        self, cli_runner, tmp_path, monkeypatch, temp_agent_file, single_test_file, run_test_calls
+    ):
+        monkeypatch.chdir(tmp_path)
+
+        result = cli_runner.invoke(
+            main,
+            [
+                "run",
+                "--agent",
+                str(temp_agent_file),
+                "--tests",
+                str(single_test_file),
+                "--all",
+                "--repeat",
+                "3",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert len(run_test_calls) == 3
+        assert {c["options"].no_cache for c in run_test_calls} == {True}
+        assert "Stability" in result.output
+        assert "3/3" in result.output
+
+    def test_repeat_json_includes_stability(
+        self, cli_runner, tmp_path, monkeypatch, temp_agent_file, single_test_file, run_test_calls
+    ):
+        monkeypatch.chdir(tmp_path)
+
+        result = cli_runner.invoke(
+            main,
+            [
+                "--json",
+                "run",
+                "--agent",
+                str(temp_agent_file),
+                "--tests",
+                str(single_test_file),
+                "--all",
+                "--repeat",
+                "2",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output[result.output.index("{") :])
+        assert len(data["results"]) == 2
+        [stability] = data["stability"]
+        assert (stability["name"], stability["runs"], stability["verdict"]) == (
+            "Asks for help",
+            2,
+            "stable_pass",
+        )
+
+    def test_save_run_records_repeat_index(
+        self,
+        cli_runner,
+        tmp_path,
+        monkeypatch,
+        sample_retell_config,
+        temp_agent_file,
+        single_test_file,
+        container,
+        app_services,
+        run_test_calls,
+    ):
+        monkeypatch.chdir(tmp_path)
+        agent_id = _create_agent_for_cli(container, sample_retell_config)
+        app_services.test_cases.create_test(
+            agent_id, TestCase(name="Asks for help", user_prompt="Ask for help.")
+        )
+
+        result = cli_runner.invoke(
+            main,
+            [
+                "run",
+                "--agent",
+                str(temp_agent_file),
+                "--tests",
+                str(single_test_file),
+                "--all",
+                "--repeat",
+                "2",
+                "--save-run",
+                "--agent-id",
+                agent_id,
+            ],
+            obj={"services": app_services},
+        )
+
+        assert result.exit_code == 0, result.output
+        run = app_services.runs.list_runs(agent_id)[0]
+        saved = app_services.runs.get_run(run["id"])["results"]
+        assert sorted(r["repeat_index"] for r in saved) == [1, 2]
+
 
 class TestCLIMain:
     """Tests for main entry point."""

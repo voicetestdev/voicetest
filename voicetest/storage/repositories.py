@@ -999,6 +999,7 @@ class RunRepository:
             source_result_id=result.source_result_id,
             call_ref=result.call_ref,
             source_metadata=result.source_metadata or None,
+            repeat_index=result.repeat_index,
             created_at=now,
         )
         self.session.add(db_result)
@@ -1031,7 +1032,13 @@ class RunRepository:
         row = query.first()
         return (row[0], row[1]) if row else None
 
-    def create_pending_result(self, run_id: str, test_case_id: str | None, test_name: str) -> str:
+    def create_pending_result(
+        self,
+        run_id: str,
+        test_case_id: str | None,
+        test_name: str,
+        repeat_index: int | None = None,
+    ) -> str:
         """Create a pending result for an in-progress test."""
         result_id = str(uuid4())
         now = datetime.now(UTC)
@@ -1043,6 +1050,7 @@ class RunRepository:
             test_name=test_name,
             status="running",
             transcript_json=[],
+            repeat_index=repeat_index,
             created_at=now,
         )
         self.session.add(db_result)
@@ -1281,6 +1289,7 @@ class RunRepository:
             "source_result_id": result.source_result_id,
             "call_ref": result.call_ref,
             "source_metadata": result.source_metadata,
+            "repeat_index": result.repeat_index,
             "voicetest_version": result.voicetest_version,
             "created_at": _serialize_datetime(result.created_at),
         }

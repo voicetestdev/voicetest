@@ -56,6 +56,7 @@ from voicetest.models.results import Message
 from voicetest.models.results import ModelRole
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
+from voicetest.models.test_case import MAX_REPEAT
 from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
 from voicetest.rsi.anchors import complete_anchor
@@ -79,6 +80,7 @@ from voicetest.services.replay import Replayer
 from voicetest.services.replay import ReplayParams
 from voicetest.services.runs import PURPOSE_TEST
 from voicetest.services.testing.execution import resolve_run_options
+from voicetest.services.testing.stability import stability_from_results
 from voicetest.services.versions import ACTOR
 from voicetest.services.versions import CREATED_BY_CLI
 from voicetest.services.versions import AgentVersionService
@@ -89,6 +91,7 @@ from voicetest.tui import VoicetestApp
 from voicetest.tui import VoicetestShell
 from voicetest.util.cache import setup_cache_from_settings
 from voicetest.util.formatting import format_run
+from voicetest.util.formatting import format_stability
 from voicetest.util.retry import RetryError
 from voicetest.util.snippets import suggest_snippets
 
@@ -192,6 +195,12 @@ def main(ctx: click.Context, json_mode: bool):
 @click.option("--test", "test_names", multiple=True, help="Run specific test(s) by name")
 @click.option("--max-turns", type=int, default=None, help="Maximum conversation turns")
 @click.option("--no-cache", is_flag=True, help="Bypass the LLM response cache")
+@click.option(
+    "--repeat",
+    type=click.IntRange(1, MAX_REPEAT),
+    default=1,
+    help="Run each test this many times and report how stable the results are",
+)
 @click.option("--save-run", is_flag=True, help="Save run to database (requires --agent-id)")
 @click.option(
     "--agent-id",
@@ -211,6 +220,7 @@ def run(
     test_names: tuple[str, ...],
     max_turns: int | None,
     no_cache: bool,
+    repeat: int,
     save_run: bool,
     agent_id: str | None,
 ):
@@ -232,6 +242,7 @@ def run(
                 test_names,
                 max_turns,
                 no_cache=no_cache,
+                repeat=repeat,
                 json_mode=json_mode,
                 save_run=save_run,
                 agent_id=agent_id,
@@ -275,6 +286,7 @@ async def _run_cli(
     max_turns: int | None,
     *,
     no_cache: bool = False,
+    repeat: int = 1,
     json_mode: bool = False,
     save_run: bool = False,
     agent_id: str | None = None,
@@ -283,7 +295,7 @@ async def _run_cli(
     svc = _services()
     settings = svc.settings.get_settings()
     setup_cache_from_settings(settings.cache)
-    options = resolve_run_options(None, svc.settings)
+    options = resolve_run_options(RunOptions(repeat=repeat), svc.settings)
     updates: dict[str, Any] = {
         "verbose": verbose or options.verbose,
         "no_cache": no_cache or options.no_cache,
@@ -320,7 +332,8 @@ async def _run_cli(
         return
 
     # Run
-    _echo(f"[bold]Running {run_ctx.total_tests} tests...[/bold]")
+    times = f" {repeat} times each" if repeat > 1 else ""
+    _echo(f"[bold]Running {run_ctx.total_tests} tests{times}...[/bold]")
     _echo("")
 
     def on_error(error: RetryError) -> None:
@@ -344,15 +357,23 @@ async def _run_cli(
         run_svc.complete(db_run["id"])
         _echo(f"[dim]Run saved to database: {db_run['id']}[/dim]")
 
-    # Display
+    stability = stability_from_results(run_result.results) if repeat > 1 else []
+    payload = run_result.model_dump(mode="json")
+    if stability:
+        payload["stability"] = [s.model_dump(mode="json") for s in stability]
+    report = json.dumps(payload, indent=2)
+
     if json_mode:
-        click.echo(run_result.model_dump_json(indent=2))
+        click.echo(report)
     else:
         _display_results(run_result)
+        if stability:
+            console.print("")
+            for line in format_stability(stability):
+                console.print(line)
 
-    # Write output
     if output:
-        output.write_text(run_result.model_dump_json(indent=2))
+        output.write_text(report)
         _echo(f"\n[dim]Results written to {output}[/dim]")
 
     # Exit non-zero when tests fail

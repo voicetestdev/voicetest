@@ -299,6 +299,23 @@ The response's `concurrency` is the number actually used: never more than the ru
 
 Parallel runs are bounded by your provider's rate limits, which are usually set per organization or project rather than per API key. Throttled calls retry with backoff, and if a provider reports its quota exhausted, queued tests are cancelled while the ones already running record their own error. Local models (MLX, or a local STT for audio evaluation) share one machine, so parallel tests mostly queue on the hardware.
 
+## Stability checks
+
+LLM conversations vary from run to run, so one pass or fail can be luck. A stability check runs each test several times in one run and reports how consistent the results are.
+
+- **Web UI:** pick a count from the **Repeat** selector next to **Run All** on the Tests tab. It applies to Run All, Run Selected and each row's Run. Or open **Re-run** on a finished run and choose **Check stability**, which runs the run's tests, or only its failures, five times each.
+- **Results:** the run shows a **Stability** table. For each test it gives passes out of completed repeats, a verdict, and each metric's mean score with its range. Verdicts are **Stable pass**, **Stable fail** or **Flaky**. Click a test to list only its repeats; each result is labelled `#2/5` and so on. Re-running a stability run repeats it the same number of times.
+- **CLI:** `voicetest run --all --repeat 5` prints the same summary after the results. With `--json` or `--output` the report gains a `stability` list, and `--save-run` records which repeat each result was.
+- **API:** set `repeat` (1–20) in the run options. `GET /api/runs/{id}` then includes `stability`, and each result has a `repeat_index`.
+
+Repeats always bypass the [LLM response cache](#llm-response-cache), otherwise every repeat would return the cached first answer. Errored and cancelled repeats are counted but left out of the pass rate. Repeats share the run's **Parallel** setting.
+
+```bash
+curl -X POST http://localhost:8000/api/agents/<agent-id>/runs \
+  -H 'Content-Type: application/json' \
+  -d '{"test_ids": ["<test-id>"], "options": {"repeat": 5, "concurrency": 4}}'
+```
+
 ## Transcript import & replay
 
 Voicetest can ingest real production call transcripts as Runs, alongside the simulated runs the harness generates. Imported transcripts share the same storage and UI surfaces as simulated runs, and can be **replayed** against the agent's current graph to detect behavioral drift.

@@ -73,6 +73,7 @@ def resolve_run_options(
         update={
             **{k: v for k, v in run_defaults.items() if k not in options.model_fields_set},
             "default_start_speaker": options.default_start_speaker or run.start_speaker,
+            **({"no_cache": True} if options.repeat > 1 else {}),
         }
     )
 

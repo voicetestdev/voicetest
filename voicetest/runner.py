@@ -55,8 +55,13 @@ async def run_tests_streaming(
 ) -> AsyncIterator[TestResult]:
     """Run tests and yield results in test order."""
 
-    async def run_one(test_case: TestCase) -> TestResult:
-        return await services.test_execution.run_test(
+    repeat = options.repeat if options else 1
+    repeats = range(1, repeat + 1) if repeat > 1 else [None]
+    items = [(repeat_index, test_case) for repeat_index in repeats for test_case in test_cases]
+
+    async def run_one(item: tuple[int | None, TestCase]) -> TestResult:
+        repeat_index, test_case = item
+        result = await services.test_execution.run_test(
             graph,
             test_case,
             options,
@@ -64,9 +69,10 @@ async def run_tests_streaming(
             _mock_mode=mock_mode,
             on_error=on_error,
         )
+        return result.model_copy(update={"repeat_index": repeat_index})
 
     concurrency = options.concurrency if options else 1
-    async for _, result in run_bounded(test_cases, run_one, concurrency, ordered=True):
+    async for _, result in run_bounded(items, run_one, concurrency, ordered=True):
         yield result
 
 

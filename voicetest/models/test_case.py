@@ -16,6 +16,7 @@ TestType = Literal["llm", "rule"]
 StartSpeaker = Literal["agent", "user"]
 DEFAULT_START_SPEAKER: StartSpeaker = "agent"
 MAX_CONCURRENCY = 16
+MAX_REPEAT = 20
 
 
 def resolve_start_speaker(
@@ -42,6 +43,12 @@ class RunOptions(BaseModel):
         ge=1,
         le=MAX_CONCURRENCY,
         description="Number of tests to run at once",
+    )
+    repeat: int = Field(
+        default=1,
+        ge=1,
+        le=MAX_REPEAT,
+        description="Times to run each test, to check how stable its result is",
     )
     verbose: bool = False
     flow_judge: bool = False

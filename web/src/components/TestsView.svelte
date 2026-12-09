@@ -65,6 +65,9 @@
 
   // Sorting state
   let concurrency = $derived(concurrencyFor($currentAgentId, $runConcurrency));
+  const REPEAT_LEVELS = [1, 3, 5, 10];
+  let repeat = $state(1);
+  let runOptions = $derived(repeat > 1 ? { concurrency, repeat } : { concurrency });
 
   function setConcurrency(level: number) {
     const agentId = $currentAgentId;
@@ -416,7 +419,7 @@
     currentView.set("runs");
 
     try {
-      await startRun($currentAgentId, undefined, { concurrency });
+      await startRun($currentAgentId, undefined, runOptions);
     } catch (e) {
       runError = errorMessage(e);
     }
@@ -433,7 +436,7 @@
     runError = "";
 
     try {
-      await startRun($currentAgentId, testIds, { concurrency });
+      await startRun($currentAgentId, testIds, runOptions);
     } catch (e) {
       runError = errorMessage(e);
     }
@@ -539,6 +542,14 @@
           >
             {#each CONCURRENCY_LEVELS as level}
               <option value={level}>{level}</option>
+            {/each}
+          </select>
+        </label>
+        <label class="concurrency-picker" title="Run each test this many times to check how stable it is">
+          Repeat
+          <select bind:value={repeat}>
+            {#each REPEAT_LEVELS as level}
+              <option value={level}>{level === 1 ? "Once" : `${level}×`}</option>
             {/each}
           </select>
         </label>

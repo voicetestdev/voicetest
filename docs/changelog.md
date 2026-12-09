@@ -6,6 +6,10 @@ description: What shipped in each voicetest release. User-facing changes, in rev
 
 User-facing changes by release. For the full commit log, see the [GitHub releases](https://github.com/voicetestdev/voicetest/releases).
 
+## Unreleased
+
+- **Stability checks.** Run each test several times in one run and see whether it passes consistently: a **Repeat** selector on the Tests tab, **Check stability** in a run's Re-run menu, `voicetest run --repeat N`, and `repeat` in the API's run options. The run shows each test's passes out of its repeats, a Stable pass / Stable fail / Flaky verdict and the spread of each metric's score. Repeats bypass the LLM cache. Asking for the same test twice in one run now runs it once instead of leaving a result stuck as running.
+
 ## v0.59 — Diagnose and fix
 
 - **The agent list updates itself.** Agents created, renamed or deleted through the REST API appear in the web UI's sidebar without reloading, over a new `/api/agents/ws` WebSocket that sends `agents_changed`.

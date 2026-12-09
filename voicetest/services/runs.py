@@ -176,9 +176,15 @@ class RunService:
         if ref:
             self._feed.publish(ref[0], {"type": "run_deleted", "run_id": run_id})
 
-    def create_pending_result(self, run_id: str, test_case_id: str | None, test_name: str) -> str:
+    def create_pending_result(
+        self,
+        run_id: str,
+        test_case_id: str | None,
+        test_name: str,
+        repeat_index: int | None = None,
+    ) -> str:
         """Create a pending result placeholder for a test."""
-        result_id = self._runs.create_pending_result(run_id, test_case_id, test_name)
+        result_id = self._runs.create_pending_result(run_id, test_case_id, test_name, repeat_index)
         self._publish(run_id=run_id)
         return result_id
 

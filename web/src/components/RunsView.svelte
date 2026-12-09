@@ -52,6 +52,7 @@
   import DropdownMenu from "./DropdownMenu.svelte";
   import FixLoopConfirm from "./FixLoopConfirm.svelte";
   import StatusPill from "./StatusPill.svelte";
+  import StabilityTable from "./StabilityTable.svelte";
 
   let audioEvalLoading = $state<string | null>(null);
 
@@ -292,6 +293,16 @@
 
   let userPinned = $state(false);
   let statusFilter = $state<"pass" | "fail" | null>(null);
+  let stabilityKey = $state<string | null>(null);
+  let stabilityRunId: string | null = null;
+
+  $effect(() => {
+    const runId = $currentRunWithResults?.id ?? null;
+    if (runId !== stabilityRunId) {
+      stabilityRunId = runId;
+      stabilityKey = null;
+    }
+  });
   let deleting = $state(false);
   let replaying = $state(false);
 
@@ -434,8 +445,17 @@
     rerunnableResults.filter((r) => r.status === "fail" || r.status === "error")
   );
 
+  const stability = $derived($currentRunWithResults?.stability ?? []);
+
+  const repeatCount = $derived(
+    Math.max(1, ...($currentRunWithResults?.results ?? []).map((r) => r.repeat_index ?? 1))
+  );
+
   const filteredResults = $derived(() => {
-    const results = $currentRunWithResults?.results ?? [];
+    const all = $currentRunWithResults?.results ?? [];
+    const results = stabilityKey
+      ? all.filter((r) => (r.test_case_id ?? r.test_name) === stabilityKey)
+      : all;
     if (!statusFilter) return results;
     if (statusFilter === "fail") return results.filter((r) => r.status === "fail" || r.status === "error");
     return results.filter((r) => r.status === statusFilter);
@@ -449,22 +469,33 @@
     rerunnableResults.find((r) => r.id === $selectedResultId) ?? null
   );
 
-  async function rerunTests(testIds: string[], noCache = false) {
+  const STABILITY_REPEAT = 5;
+
+  function testIdsOf(results: RunResultRecord[]): string[] {
+    return [...new Set(results.map((r) => r.test_case_id!))];
+  }
+
+  const rerunTestIds = $derived(testIdsOf(rerunnableResults));
+  const failedTestIds = $derived(testIdsOf(failedResults));
+
+  async function rerunTests(testIds: string[], noCache = false, repeat = repeatCount) {
     const agentId = $currentAgentId;
     if (!agentId || testIds.length === 0) return;
     currentView.set("runs");
     const concurrency = concurrencyFor(agentId, $runConcurrency);
-    await startRun(agentId, testIds, noCache ? { no_cache: true, concurrency } : { concurrency });
+    await startRun(agentId, testIds, {
+      ...(noCache ? { no_cache: true } : {}),
+      concurrency,
+      ...(repeat > 1 ? { repeat } : {}),
+    });
   }
 
   function rerunAll() {
-    const ids = rerunnableResults.map((r) => r.test_case_id!);
-    rerunTests(ids);
+    rerunTests(rerunTestIds);
   }
 
   function rerunFailed() {
-    const ids = failedResults.map((r) => r.test_case_id!);
-    rerunTests(ids);
+    rerunTests(failedTestIds);
   }
 
   function rerunSelected() {
@@ -535,13 +566,13 @@
               {/snippet}
                 <li>
                   <button onclick={rerunAll}>
-                    Re-run all tests ({rerunnableResults.length})
+                    Re-run all tests ({rerunTestIds.length})
                   </button>
                 </li>
-                {#if failedResults.length > 0}
+                {#if failedTestIds.length > 0}
                   <li>
                     <button onclick={rerunFailed}>
-                      Re-run failed tests ({failedResults.length})
+                      Re-run failed tests ({failedTestIds.length})
                     </button>
                   </li>
                 {/if}
@@ -556,14 +587,14 @@
                 {/if}
                 <li class="menu-separator"></li>
                 <li>
-                  <button onclick={() => rerunTests(rerunnableResults.map(r => r.test_case_id!), true)}>
-                    Re-run all without cache ({rerunnableResults.length})
+                  <button onclick={() => rerunTests(rerunTestIds, true)}>
+                    Re-run all without cache ({rerunTestIds.length})
                   </button>
                 </li>
-                {#if failedResults.length > 0}
+                {#if failedTestIds.length > 0}
                   <li>
-                    <button onclick={() => rerunTests(failedResults.map(r => r.test_case_id!), true)}>
-                      Re-run failed without cache ({failedResults.length})
+                    <button onclick={() => rerunTests(failedTestIds, true)}>
+                      Re-run failed without cache ({failedTestIds.length})
                     </button>
                   </li>
                 {/if}
@@ -573,6 +604,19 @@
                       Re-run without cache: {selectedRerunResult.test_name.length > 20
                         ? selectedRerunResult.test_name.slice(0, 20) + "..."
                         : selectedRerunResult.test_name}
+                    </button>
+                  </li>
+                {/if}
+                <li class="menu-separator"></li>
+                <li>
+                  <button onclick={() => rerunTests(rerunTestIds, false, STABILITY_REPEAT)}>
+                    Check stability: run all {STABILITY_REPEAT} times ({rerunTestIds.length})
+                  </button>
+                </li>
+                {#if failedTestIds.length > 0}
+                  <li>
+                    <button onclick={() => rerunTests(failedTestIds, false, STABILITY_REPEAT)}>
+                      Check stability: run failed {STABILITY_REPEAT} times ({failedTestIds.length})
                     </button>
                   </li>
                 {/if}
@@ -643,6 +687,9 @@
         <pre>{runDiagnosisError}</pre>
       </div>
     {/if}
+    {#if stability.length > 0}
+      <StabilityTable {stability} selectedKey={stabilityKey} onSelect={(key) => (stabilityKey = key)} />
+    {/if}
     {#if $currentRunWithResults}
     <div class="layout">
       <section class="results">
@@ -663,6 +710,9 @@
                     </span>
                   {/if}
                   <span class="test-name">{result.test_name}</span>
+                  {#if result.repeat_index}
+                    <span class="repeat-index">#{result.repeat_index}/{repeatCount}</span>
+                  {/if}
                   {#if result.duration_ms}
                     <span class="duration">{result.duration_ms}ms</span>
                   {/if}
@@ -1342,6 +1392,12 @@
     background: var(--bg-tertiary);
     color: var(--text-secondary);
     border-color: var(--border-color);
+  }
+
+  .repeat-index {
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
   }
 
   .test-name {

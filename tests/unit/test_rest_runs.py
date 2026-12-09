@@ -1193,17 +1193,8 @@ class TestRunRunnerLifecycle:
         test_records = [tests_by_id[tid] for tid in test_ids]
 
         run = run_svc.create_run(agent_id)
-        result_ids: dict[str, str] = {}
-        for tr in test_records:
-            result_ids[tr["id"]] = run_svc.create_pending_result(run["id"], tr["id"], tr["name"])
-
-        job = RunJob(
-            run_id=run["id"],
-            agent_id=agent_id,
-            test_records=test_records,
-            result_ids=result_ids,
-            options=options or RunOptions(),
-        )
+        job = RunJob.create(run_svc, run["id"], agent_id, test_records, options or RunOptions())
+        result_ids = {item.test_record["id"]: item.result_id for item in job.items}
         return job, result_ids
 
     def test_runrunner_skips_cancelled_test(self, db_client, two_tests_agent, monkeypatch):
@@ -1459,6 +1450,108 @@ class TestRunRunnerLifecycle:
 
         assert resp.status_code == 200
         assert resp.json()["concurrency"] == 2
+
+    def test_start_run_repeats_each_test(self, db_client, two_tests_agent, monkeypatch):
+        broadcasts, completed = self._spy_broadcasts(_get_coordinator(db_client), monkeypatch)
+        results = iter(
+            [TestResult(test_name="Patched", status="fail", transcript=[])]
+            + [TestResult(test_name="Patched", status="pass", transcript=[])] * 5
+        )
+
+        async def fake_run_test(*args, **kwargs):
+            return next(results)
+
+        with patch(
+            "voicetest.services.testing.execution.TestExecutionService.run_test",
+            side_effect=fake_run_test,
+        ):
+            resp = db_client.post(
+                f"/api/agents/{two_tests_agent['agent_id']}/runs",
+                json={"test_ids": two_tests_agent["test_ids"], "options": {"repeat": 3}},
+            )
+            assert completed.wait(timeout=5), f"run never completed; broadcasts: {broadcasts}"
+
+        body = resp.json()
+        assert (body["test_count"], body["repeat"]) == (6, 3)
+        run = db_client.get(f"/api/runs/{body['id']}").json()
+        results = run["results"]
+        assert len({r["id"] for r in results}) == 6
+        assert "running" not in {r["status"] for r in results}
+        indexes = sorted((r["test_case_id"], r["repeat_index"]) for r in results)
+        assert indexes == sorted((tid, i) for tid in two_tests_agent["test_ids"] for i in (1, 2, 3))
+        assert sorted(s["runs"] for s in run["stability"]) == [3, 3]
+        started = [c for c in broadcasts if c.get("type") == "test_started"]
+        assert [c["repeat_index"] for c in started[:2]] == [1, 1]
+
+    def test_start_run_runs_a_repeated_test_id_once(self, db_client, two_tests_agent, monkeypatch):
+        _broadcasts, completed = self._spy_broadcasts(_get_coordinator(db_client), monkeypatch)
+
+        async def fake_run_test(*args, **kwargs):
+            return TestResult(test_name="Patched", status="pass", transcript=[])
+
+        first = two_tests_agent["test_ids"][0]
+        with patch(
+            "voicetest.services.testing.execution.TestExecutionService.run_test",
+            side_effect=fake_run_test,
+        ):
+            resp = db_client.post(
+                f"/api/agents/{two_tests_agent['agent_id']}/runs",
+                json={"test_ids": [first, first]},
+            )
+            assert completed.wait(timeout=5)
+
+        assert resp.json()["test_count"] == 1
+
+    def test_single_run_has_no_repeat_index_or_stability(
+        self, db_client, two_tests_agent, monkeypatch
+    ):
+        _broadcasts, completed = self._spy_broadcasts(_get_coordinator(db_client), monkeypatch)
+
+        async def fake_run_test(*args, **kwargs):
+            return TestResult(test_name="Patched", status="pass", transcript=[])
+
+        with patch(
+            "voicetest.services.testing.execution.TestExecutionService.run_test",
+            side_effect=fake_run_test,
+        ):
+            resp = db_client.post(
+                f"/api/agents/{two_tests_agent['agent_id']}/runs",
+                json={"test_ids": two_tests_agent["test_ids"]},
+            )
+            assert completed.wait(timeout=5)
+
+        run = db_client.get(f"/api/runs/{resp.json()['id']}").json()
+        assert {r["repeat_index"] for r in run["results"]} == {None}
+        assert "stability" not in run
+
+    def test_repeated_run_bypasses_the_llm_cache(self, db_client, two_tests_agent, monkeypatch):
+        _broadcasts, completed = self._spy_broadcasts(_get_coordinator(db_client), monkeypatch)
+        seen: list[RunOptions] = []
+
+        async def fake_run_test(*args, **kwargs):
+            seen.append(kwargs["options"])
+            return TestResult(test_name="Patched", status="pass", transcript=[])
+
+        with patch(
+            "voicetest.services.testing.execution.TestExecutionService.run_test",
+            side_effect=fake_run_test,
+        ):
+            db_client.post(
+                f"/api/agents/{two_tests_agent['agent_id']}/runs",
+                json={"test_ids": two_tests_agent["test_ids"][:1], "options": {"repeat": 2}},
+            )
+            assert completed.wait(timeout=5)
+
+        assert [o.no_cache for o in seen] == [True, True]
+
+    @pytest.mark.parametrize("repeat", [0, 21])
+    def test_start_run_rejects_out_of_range_repeat(self, db_client, two_tests_agent, repeat):
+        resp = db_client.post(
+            f"/api/agents/{two_tests_agent['agent_id']}/runs",
+            json={"options": {"repeat": repeat}},
+        )
+
+        assert resp.status_code == 422
 
     @pytest.mark.parametrize("concurrency", [0, 17])
     def test_start_run_rejects_out_of_range_concurrency(

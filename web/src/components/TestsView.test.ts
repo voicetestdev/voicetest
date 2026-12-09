@@ -166,7 +166,9 @@ describe("TestsView - Run Selected", () => {
     render(TestsView);
 
     expect(screen.getByRole("button", { name: "Run All" }).hasAttribute("disabled")).toBe(false);
-    expect(screen.getByRole("combobox").hasAttribute("disabled")).toBe(false);
+    for (const picker of screen.getAllByRole("combobox")) {
+      expect(picker.hasAttribute("disabled")).toBe(false);
+    }
     const rowRun = screen.getAllByRole("button", { name: "Run" })[0];
     expect(rowRun.hasAttribute("disabled")).toBe(false);
   });
@@ -212,6 +214,17 @@ describe("TestsView - Run Selected", () => {
       expect(startRunMock).toHaveBeenCalledWith("agent-1", undefined, { concurrency: 8 });
     });
     runConcurrency.set({});
+  });
+
+  it("runs every test several times when Repeat is set", async () => {
+    render(TestsView);
+
+    await fireEvent.change(screen.getByLabelText("Repeat"), { target: { value: "5" } });
+    await fireEvent.click(screen.getByRole("button", { name: /Run All/i }));
+
+    await waitFor(() => {
+      expect(startRunMock).toHaveBeenCalledWith("agent-1", undefined, { concurrency: 1, repeat: 5 });
+    });
   });
 
   it("shows secondary row actions in a menu that closes after a choice", async () => {

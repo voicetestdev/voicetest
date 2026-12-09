@@ -5,11 +5,13 @@ from datetime import datetime
 from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
 from voicetest.models.results import TestRun
+from voicetest.services.testing.stability import stability_from_results
 from voicetest.util.formatting import format_flow
 from voicetest.util.formatting import format_result_detail
 from voicetest.util.formatting import format_result_line
 from voicetest.util.formatting import format_run
 from voicetest.util.formatting import format_run_summary
+from voicetest.util.formatting import format_stability
 from voicetest.util.formatting import status_color
 from voicetest.util.formatting import status_icon
 
@@ -186,3 +188,35 @@ class TestFormatRun:
         assert any("Test B" in line for line in lines)
         assert any("1 passed" in line for line in lines)
         assert any("1 failed" in line for line in lines)
+
+
+class TestFormatStability:
+    def test_lists_each_test_with_pass_count_verdict_and_metric_spread(self):
+        def result(passed: bool, score: float) -> TestResult:
+            return TestResult(
+                test_name="Greets",
+                status="pass" if passed else "fail",
+                metric_results=[
+                    MetricResult(metric="Polite", passed=True, reasoning="", score=score)
+                ],
+            )
+
+        results = [result(True, 0.9), result(False, 0.5), result(True, 0.7)]
+
+        text = "\n".join(format_stability(stability_from_results(results)))
+
+        assert "Greets" in text
+        assert "2/3 passed" in text
+        assert "flaky" in text
+        assert "Polite 0.70 ± 0.16 (0.50–0.90)" in text
+
+    def test_mentions_errors(self):
+        results = [
+            TestResult(test_name="Greets", status="pass"),
+            TestResult(test_name="Greets", status="error"),
+        ]
+
+        text = "\n".join(format_stability(stability_from_results(results)))
+
+        assert "1/1 passed" in text
+        assert "1 error" in text

@@ -116,6 +116,7 @@ from voicetest.services.snippets import SnippetService
 from voicetest.services.testing.cases import TestCaseService
 from voicetest.services.testing.execution import TestExecutionService
 from voicetest.services.testing.execution import resolve_run_options
+from voicetest.services.testing.stability import stability_from_rows
 from voicetest.services.versions import ACTOR
 from voicetest.services.versions import CREATED_BY_API
 from voicetest.services.versions import CREATED_BY_UI
@@ -1476,7 +1477,11 @@ async def get_run(run_id: str, http_request: Request) -> dict[str, Any]:
             if owns:
                 _cleanup_orphaned_run(http_request, run_id, orphaned_result_ids)
 
-    return cast(dict[str, Any], run)
+    response = cast(dict[str, Any], run)
+    stability = stability_from_rows(run["results"])
+    if stability:
+        response["stability"] = [s.model_dump(mode="json") for s in stability]
+    return response
 
 
 def _cleanup_orphaned_run(http_request: Request, run_id: str, result_ids: list[str]) -> None:
@@ -2397,7 +2402,9 @@ async def start_run(
 
     if request.test_ids:
         tests_by_id = {t["id"]: t for t in all_tests}
-        test_records = [tests_by_id[tid] for tid in request.test_ids if tid in tests_by_id]
+        test_records = [
+            tests_by_id[tid] for tid in dict.fromkeys(request.test_ids) if tid in tests_by_id
+        ]
     else:
         test_records = all_tests
 
@@ -2406,28 +2413,12 @@ async def start_run(
 
     run_svc = _resolve(http_request, RunService)
     run = run_svc.create_run(agent_id, purpose=PURPOSE_TEST)
-
-    # Create all pending results upfront so they appear immediately in UI
-    # Map test_case_id -> result_id for the background task to use
-    result_ids: dict[str, str] = {}
-    for test_record in test_records:
-        result_id = run_svc.create_pending_result(run["id"], test_record["id"], test_record["name"])
-        result_ids[test_record["id"]] = result_id
-
     options = resolve_run_options(request.options, _resolve(http_request, SettingsService))
+    job = RunJob.create(run_svc, run["id"], agent_id, test_records, options)
 
     # Register the run with the coordinator BEFORE the background task starts
     # so WebSocket connections can register immediately.
     _resolve(http_request, RunCoordinator).start(run["id"])
-
-    # Create job and submit to executor
-    job = RunJob(
-        run_id=run["id"],
-        agent_id=agent_id,
-        test_records=test_records,
-        result_ids=result_ids,
-        options=options,
-    )
 
     background_tasks.add_task(_resolve(http_request, RunRunner).execute, job)
 
@@ -2435,8 +2426,9 @@ async def start_run(
         "id": run["id"],
         "agent_id": agent_id,
         "started_at": run["started_at"],
-        "test_count": len(test_records),
-        "concurrency": min(options.concurrency, len(test_records)),
+        "test_count": len(job.items),
+        "repeat": options.repeat,
+        "concurrency": min(options.concurrency, len(job.items)),
     }
 
 
