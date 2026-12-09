@@ -39,6 +39,7 @@
   import Stethoscope from "@lucide/svelte/icons/stethoscope";
   import X from "@lucide/svelte/icons/x";
   import Icon from "./Icon.svelte";
+  import ViewToolbar from "./ViewToolbar.svelte";
   import StatusPill from "./StatusPill.svelte";
   import FindingDetail from "./FindingDetail.svelte";
   import FixLoopConfirm from "./FixLoopConfirm.svelte";
@@ -179,20 +180,24 @@
   {#if $selectedFindingId && agentId}
     <FindingDetail findingId={$selectedFindingId} {agentId} />
   {:else}
-    <div class="section-switch" role="tablist" aria-label="Findings sections">
-      <button
-        role="tab"
-        aria-selected={section === "findings"}
-        class:active={section === "findings"}
-        onclick={() => (section = "findings")}
-      >Findings</button>
-      <button
-        role="tab"
-        aria-selected={section === "skill"}
-        class:active={section === "skill"}
-        onclick={() => (section = "skill")}
-      >Improvement skill</button>
-    </div>
+    <ViewToolbar>
+      {#snippet leading()}
+        <div class="section-switch" role="tablist" aria-label="Findings sections">
+          <button
+            role="tab"
+            aria-selected={section === "findings"}
+            class:active={section === "findings"}
+            onclick={() => (section = "findings")}
+          >Findings</button>
+          <button
+            role="tab"
+            aria-selected={section === "skill"}
+            class:active={section === "skill"}
+            onclick={() => (section = "skill")}
+          >Improvement skill</button>
+        </div>
+      {/snippet}
+    </ViewToolbar>
 
     {#if section === "skill" && agentId}
       <SkillPanel {agentId} />
@@ -383,6 +388,10 @@
 </section>
 
 <style>
+  .findings-view > :global(.view-toolbar) {
+    margin-bottom: 0;
+  }
+
   .findings-view {
     display: flex;
     flex-direction: column;
@@ -401,7 +410,6 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     overflow: hidden;
-    align-self: flex-start;
   }
 
   .section-switch button {

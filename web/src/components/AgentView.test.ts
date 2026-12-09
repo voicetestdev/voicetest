@@ -176,6 +176,20 @@ describe("AgentView plot", () => {
     return container;
   }
 
+  it("shows the current version on the History button", async () => {
+    agents.set([{ id: "a1", name: "Pizza Agent", source_type: "custom", source_path: null, current_version_id: "ver-2" } as never]);
+    vi.mocked(api.listAgentVersions).mockResolvedValueOnce([
+      { id: "ver-1", number: 1, kind: "saved" },
+      { id: "ver-2", number: 2, kind: "saved" },
+    ] as never);
+
+    render(AgentView);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /History/ }).textContent).toContain("v2");
+    });
+  });
+
   it("draws the plot from the plot endpoint and maps edge labels by data-id", async () => {
     const container = await renderedPlot();
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/svelte";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/svelte";
 import { tick } from "svelte";
 
 const apiMock = vi.hoisted(() => ({
@@ -10,6 +10,7 @@ const apiMock = vi.hoisted(() => ({
   listFixLoops: vi.fn(),
   listFindings: vi.fn(),
   replayRun: vi.fn(),
+  startRun: vi.fn(),
   listRunsForAgent: vi.fn(),
   countRunsForAgent: vi.fn(),
   getRun: vi.fn(),
@@ -141,6 +142,14 @@ describe("RunsView diagnosis", () => {
     selectedResultId.set(null);
   });
 
+  it("names the configured judge in the diagnosis model box", () => {
+    settings.set({ models: { agent: null, simulator: null, judge: "openai/gpt-4o" } } as never);
+    render(RunsView);
+
+    expect(screen.getByPlaceholderText("Judge model (default: openai/gpt-4o)")).toBeTruthy();
+    settings.set(null as never);
+  });
+
   it("ignores a diagnosis that finishes after the selected result changes", async () => {
     let resolveDiagnosis: (value: DiagnoseResponse) => void = () => {};
     apiMock.diagnoseResult.mockImplementation(
@@ -267,5 +276,137 @@ describe("RunsView diagnosis", () => {
     expect(apiMock.replayRun).toHaveBeenCalledWith("run-1");
     expect(get(currentRunId)).toBe("replay-1");
     expect(get(concurrencyByRunId)["replay-1"]).toBe(2);
+  });
+});
+
+describe("RunsView stability", () => {
+  function repeated(
+    id: string,
+    testId: string,
+    name: string,
+    status: RunResultRecord["status"],
+    index: number,
+  ): RunResultRecord {
+    return { ...failedResult(id, name), test_case_id: testId, status, repeat_index: index };
+  }
+
+  beforeEach(() => {
+    apiMock.listFixLoops.mockResolvedValue([]);
+    apiMock.listFindings.mockResolvedValue([]);
+    apiMock.startRun.mockResolvedValue({
+      id: "run-2",
+      agent_id: "agent-1",
+      started_at: new Date().toISOString(),
+      test_count: 6,
+      concurrency: 1,
+      repeat: 3,
+    });
+    currentAgentId.set("agent-1");
+    currentRunWithResults.set({
+      id: "run-1",
+      agent_id: "agent-1",
+      started_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+      results: [
+        repeated("a1", "tc-a", "Greets", "pass", 1),
+        repeated("b1", "tc-b", "Books", "pass", 1),
+        repeated("a2", "tc-a", "Greets", "fail", 2),
+        repeated("b2", "tc-b", "Books", "pass", 2),
+        repeated("a3", "tc-a", "Greets", "pass", 3),
+        repeated("b3", "tc-b", "Books", "pass", 3),
+      ],
+      stability: [
+        {
+          key: "tc-a",
+          name: "Greets",
+          runs: 3,
+          passed: 2,
+          failed: 1,
+          errored: 0,
+          pending: 0,
+          pass_rate: 2 / 3,
+          verdict: "flaky",
+          metrics: [
+            { key: "Greets the caller", metric: "Greets the caller", runs: 3, passed: 2, mean: 0.6, min: 0.2, max: 0.9, stddev: 0.3 },
+          ],
+        },
+        {
+          key: "tc-b",
+          name: "Books",
+          runs: 3,
+          passed: 3,
+          failed: 0,
+          errored: 0,
+          pending: 0,
+          pass_rate: 1,
+          verdict: "stable_pass",
+          metrics: [],
+        },
+      ],
+    } as never);
+    selectedResultId.set(null);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    currentRunWithResults.set(null);
+    selectedResultId.set(null);
+  });
+
+  it("summarizes each test's repeats", () => {
+    render(RunsView);
+
+    const table = screen.getByRole("table", { name: "Stability" });
+    expect(table.textContent).toContain("Greets");
+    expect(table.textContent).toContain("2/3");
+    expect(table.textContent).toContain("Flaky");
+    expect(table.textContent).toContain("Stable pass");
+    expect(table.textContent).toContain("0.20–0.90");
+  });
+
+  it("labels each result with its repeat", () => {
+    render(RunsView);
+
+    expect(screen.getAllByText("#2/3")).toHaveLength(2);
+  });
+
+  it("filters results to one test when its stability row is chosen", async () => {
+    render(RunsView);
+
+    const table = screen.getByRole("table", { name: "Stability" });
+    await fireEvent.click(within(table).getByRole("button", { name: "Greets" }));
+
+    const names = Array.from(document.querySelectorAll(".results-list .test-name")).map((n) => n.textContent);
+    expect(names).toEqual(["Greets", "Greets", "Greets"]);
+  });
+
+  it("re-runs each test once per repeat, with the same repeat count", async () => {
+    render(RunsView);
+
+    await fireEvent.click(screen.getByTitle("Re-run tests"));
+    await fireEvent.click(screen.getByRole("button", { name: /Re-run all tests \(2\)/ }));
+
+    await waitFor(() => {
+      expect(apiMock.startRun).toHaveBeenCalledWith("agent-1", ["tc-a", "tc-b"], { concurrency: 1, repeat: 3 });
+    });
+  });
+
+  it("checks stability by running each test five times", async () => {
+    currentRunWithResults.set({
+      id: "run-3",
+      agent_id: "agent-1",
+      started_at: new Date().toISOString(),
+      completed_at: new Date().toISOString(),
+      results: [failedResult("r1", "First test"), failedResult("r2", "Second test")],
+    } as never);
+    render(RunsView);
+
+    await fireEvent.click(screen.getByTitle("Re-run tests"));
+    await fireEvent.click(screen.getByRole("button", { name: /Check stability: run failed 5 times/ }));
+
+    await waitFor(() => {
+      expect(apiMock.startRun).toHaveBeenCalledWith("agent-1", ["tc-r1", "tc-r2"], { concurrency: 1, repeat: 5 });
+    });
   });
 });

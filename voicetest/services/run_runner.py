@@ -28,15 +28,44 @@ from voicetest.util.retry import RetryError
 from voicetest.web.coordinator import RunCoordinator
 
 
+@dataclass(frozen=True)
+class RunItem:
+    test_record: TestCaseRow
+    result_id: str
+    repeat_index: int | None = None
+
+
 @dataclass
 class RunJob:
     """Job data for executing a test run."""
 
     run_id: str
     agent_id: str
-    test_records: list[TestCaseRow]
-    result_ids: dict[str, str]
+    items: list[RunItem]
     options: RunOptions
+
+    @classmethod
+    def create(
+        cls,
+        runs: RunService,
+        run_id: str,
+        agent_id: str,
+        test_records: list[TestCaseRow],
+        options: RunOptions,
+    ) -> "RunJob":
+        repeats = range(1, options.repeat + 1) if options.repeat > 1 else [None]
+        items = [
+            RunItem(
+                test_record=record,
+                result_id=runs.create_pending_result(
+                    run_id, record["id"], record["name"], repeat_index
+                ),
+                repeat_index=repeat_index,
+            )
+            for repeat_index in repeats
+            for record in test_records
+        ]
+        return cls(run_id=run_id, agent_id=agent_id, items=items, options=options)
 
 
 class RunRunner:
@@ -76,11 +105,11 @@ class RunRunner:
         )
         quota_exhausted = asyncio.Event()
 
-        async def run_one(test_record: TestCaseRow) -> None:
-            await self._run_one(job, test_record, graph, options, metrics_config, quota_exhausted)
+        async def run_one(item: RunItem) -> None:
+            await self._run_one(job, item, graph, options, metrics_config, quota_exhausted)
 
         try:
-            async for _ in run_bounded(job.test_records, run_one, job.options.concurrency):
+            async for _ in run_bounded(job.items, run_one, job.options.concurrency):
                 pass
 
             self._runs.complete(job.run_id)
@@ -98,11 +127,11 @@ class RunRunner:
 
     async def _fail_run(self, job: RunJob, message: str) -> None:
         try:
-            for result_id in job.result_ids.values():
-                self._runs.mark_result_error(result_id, message)
+            for item in job.items:
+                self._runs.mark_result_error(item.result_id, message)
                 await self._coordinator.broadcast(
                     job.run_id,
-                    {"type": "test_error", "result_id": result_id, "error": message},
+                    {"type": "test_error", "result_id": item.result_id, "error": message},
                 )
             self._runs.complete(job.run_id)
             await self._coordinator.broadcast(job.run_id, {"type": "run_completed"})
@@ -112,13 +141,14 @@ class RunRunner:
     async def _run_one(
         self,
         job: RunJob,
-        test_record: TestCaseRow,
+        item: RunItem,
         graph: AgentGraph,
         options: RunOptions,
         metrics_config: MetricsConfig | None,
         quota_exhausted: asyncio.Event,
     ) -> None:
-        result_id = job.result_ids[test_record["id"]]
+        test_record = item.test_record
+        result_id = item.result_id
 
         if (
             quota_exhausted.is_set()
@@ -141,6 +171,7 @@ class RunRunner:
                 "result_id": result_id,
                 "test_case_id": test_record["id"],
                 "test_name": test_case.name,
+                "repeat_index": item.repeat_index,
             },
         )
 

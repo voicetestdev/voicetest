@@ -67,7 +67,7 @@ test.describe("Test Case Persistence", () => {
 
     // Navigate to tests view for agent 1
     await page.click("button:has-text('Tests')");
-    await expect(page.locator("h2:has-text('Tests')")).toBeVisible();
+    await expect(page.getByLabel("Filter tests by name")).toBeVisible();
 
     // Import test cases for agent 1
     await page.click("main button:has-text('Import')");
@@ -137,7 +137,7 @@ test.describe("Test Case Persistence", () => {
 
     // Navigate to tests view for agent 2 (should have no tests)
     await page.click("button:has-text('Tests')");
-    await expect(page.locator("h2:has-text('Tests')")).toBeVisible();
+    await expect(page.getByLabel("Filter tests by name")).toBeVisible();
 
     // Agent 2 should have no tests
     await expect(page.locator("text=No test cases")).toBeVisible();
@@ -147,7 +147,7 @@ test.describe("Test Case Persistence", () => {
 
     // Navigate to tests view
     await page.click("button:has-text('Tests')");
-    await expect(page.locator("h2:has-text('Tests')")).toBeVisible();
+    await expect(page.getByLabel("Filter tests by name")).toBeVisible();
 
     // Tests should still be there
     await expect(page.locator("table")).toBeVisible();

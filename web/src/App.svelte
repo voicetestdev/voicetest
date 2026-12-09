@@ -26,7 +26,7 @@
   import OptimizeView from "./components/OptimizeView.svelte";
   import FindingsView from "./components/FindingsView.svelte";
   import HistoryView from "./components/HistoryView.svelte";
-  import AgentChips from "./components/AgentChips.svelte";
+  import FixLoopChips from "./components/FixLoopChips.svelte";
   import Icon from "./components/Icon.svelte";
   import Bot from "@lucide/svelte/icons/bot";
   import Bug from "@lucide/svelte/icons/bug";
@@ -88,8 +88,8 @@
 
   const AGENT_TABS: { view: AgentTab; label: string; icon: typeof Bot }[] = [
     { view: "config", label: "Agent", icon: Workflow },
-    { view: "metrics", label: "Metrics", icon: Gauge },
     { view: "tests", label: "Tests", icon: FlaskConical },
+    { view: "metrics", label: "Metrics", icon: Gauge },
     { view: "runs", label: "Runs", icon: Play },
     { view: "findings", label: "Findings", icon: Bug },
     { view: "optimize", label: "Optimize", icon: Sparkles },
@@ -169,60 +169,58 @@
       </div>
     {:else if !initialized}
       <div class="loading">Loading...</div>
-    {:else}
-      {#key `${view}-${agentId}`}
-        {#if view === "import"}
-          <ImportView />
-        {:else if view === "settings"}
-          <SettingsView />
-        {:else if agentId}
-          <AgentChips />
-          <div class="view-tabs">
-            {#each AGENT_TABS as tab (tab.view)}
-              {@const count = tabCount(tab.view)}
-              <button
-                class="tab-item"
-                class:active={view === tab.view}
-                onclick={() => switchView(tab.view)}
-              >
-                <Icon icon={tab.icon} />
-                {tab.label}
-                {#if count > 0}
-                  <span class="tab-count">{count}</span>
-                {/if}
-                {#if tab.view === "findings" && $findingCounts.open > 0}
-                  <span class="tab-count open-count" title="Open findings">{$findingCounts.open} open</span>
-                {/if}
-              </button>
-            {/each}
-          </div>
-          <div class="view-content">
-            {#if view === "config" && $historySelection}
-              <HistoryView />
-            {:else if view === "config"}
-              <AgentView theme={$theme} />
-            {:else if view === "tests"}
-              <TestsView />
-            {:else if view === "metrics"}
-              <MetricsView />
-            {:else if view === "runs"}
-              {#if $currentRunId}
-                <RunsView />
-              {:else}
-                <RunsList />
-              {/if}
-            {:else if view === "findings"}
-              <FindingsView />
-            {:else if view === "optimize"}
-              <OptimizeView />
+    {:else if view === "import"}
+      <ImportView />
+    {:else if view === "settings"}
+      <SettingsView />
+    {:else if agentId}
+      <div class="view-tabs">
+        {#each AGENT_TABS as tab (tab.view)}
+          {@const count = tabCount(tab.view)}
+          <button
+            class="tab-item"
+            class:active={view === tab.view}
+            onclick={() => switchView(tab.view)}
+          >
+            <Icon icon={tab.icon} />
+            <span class="tab-label" data-label={tab.label}>{tab.label}</span>
+            {#if count > 0}
+              <span class="tab-count">{count}</span>
             {/if}
-          </div>
-        {:else}
-          <div class="empty-state">
-            <p>Select an agent from the sidebar or import a new one.</p>
-          </div>
-        {/if}
+            {#if tab.view === "findings" && $findingCounts.open > 0}
+              <span class="tab-count open-count" title="Open findings">{$findingCounts.open} open</span>
+            {/if}
+          </button>
+        {/each}
+        <FixLoopChips />
+      </div>
+      {#key `${view}-${agentId}`}
+        <div class="view-content">
+          {#if view === "config" && $historySelection}
+            <HistoryView />
+          {:else if view === "config"}
+            <AgentView theme={$theme} />
+          {:else if view === "tests"}
+            <TestsView />
+          {:else if view === "metrics"}
+            <MetricsView />
+          {:else if view === "runs"}
+            {#if $currentRunId}
+              <RunsView />
+            {:else}
+              <RunsList />
+            {/if}
+          {:else if view === "findings"}
+            <FindingsView />
+          {:else if view === "optimize"}
+            <OptimizeView />
+          {/if}
+        </div>
       {/key}
+    {:else}
+      <div class="empty-state">
+        <p>Select an agent from the sidebar or import a new one.</p>
+      </div>
     {/if}
   </main>
 
@@ -259,6 +257,7 @@
     --space-2: 8px;
     --space-3: 12px;
     --space-4: 16px;
+    --toolbar-height: 2.375rem;
     /* Typography */
     --text-xs: 12px;
     --text-sm: 14px;
@@ -562,6 +561,21 @@
     font-weight: 600;
     border-bottom-color: var(--tab-highlight);
     background: transparent;
+  }
+
+  .tab-label {
+    display: inline-flex;
+    flex-direction: column;
+  }
+
+  .tab-label::after {
+    content: attr(data-label);
+    font-weight: 600;
+    height: 0;
+    visibility: hidden;
+    overflow: hidden;
+    user-select: none;
+    pointer-events: none;
   }
 
   .tab-count {

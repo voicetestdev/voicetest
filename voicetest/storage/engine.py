@@ -158,6 +158,13 @@ _MIGRATIONS: list[tuple[int, str, str | list[str], str]] = [
         "SELECT 1 FROM information_schema.columns "
         "WHERE table_name = 'results' AND column_name = 'source_metadata'",
     ),
+    (
+        15,
+        "Add repeat_index to results",
+        "ALTER TABLE results ADD COLUMN repeat_index INTEGER",
+        "SELECT 1 FROM information_schema.columns "
+        "WHERE table_name = 'results' AND column_name = 'repeat_index'",
+    ),
 ]
 
 

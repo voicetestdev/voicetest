@@ -133,6 +133,7 @@ class TestResult(BaseModel):
     source_result_id: str | None = None
     call_ref: str | None = None
     source_metadata: dict[str, Any] = Field(default_factory=dict)
+    repeat_index: int | None = None
 
 
 class TestRun(BaseModel):

@@ -15,6 +15,8 @@
     plotFocus,
     openHistory,
     settings,
+    versionRevision,
+    fixLoopRevision,
   } from "../lib/stores";
   import { errorMessage } from "../lib/errors";
   import { pushToast, SUCCESS_DISMISS_MS } from "../lib/toast";
@@ -65,6 +67,7 @@
   import MetadataEditor from "./MetadataEditor.svelte";
   import NodePromptModal from "./NodePromptModal.svelte";
   import TransitionModal from "./TransitionModal.svelte";
+  import ViewToolbar from "./ViewToolbar.svelte";
 
   interface Props {
     theme?: "light" | "dark";
@@ -281,18 +284,28 @@
     });
   });
 
+  let currentVersion = $derived.by(() => {
+    const id = $currentAgent?.current_version_id;
+    return (id ? versions.find((v) => v.id === id) : null) ?? versions.find((v) => v.kind === "saved") ?? null;
+  });
+
+  $effect(() => {
+    if (!overlayToggles.diff || versions.length === 0) return;
+    untrack(() => {
+      if (!diffTo) diffTo = currentVersionId ?? versions[0]?.id ?? null;
+      if (!diffFrom) diffFrom = versions.find((v) => v.id !== diffTo && v.kind === "saved")?.id ?? null;
+    });
+  });
+
   $effect(() => {
     const agentId = $currentAgentId;
     void $agentGraph;
-    if (!agentId || !overlayToggles.diff) return;
+    void $versionRevision;
+    void $fixLoopRevision;
+    if (!agentId) return;
     let cancelled = false;
     api.listAgentVersions(agentId).then((list) => {
-      if (cancelled) return;
-      versions = list;
-      untrack(() => {
-        if (!diffTo) diffTo = currentVersionId ?? list[0]?.id ?? null;
-        if (!diffFrom) diffFrom = list.find((v) => v.id !== diffTo && v.kind === "saved")?.id ?? null;
-      });
+      if (!cancelled) versions = list;
     }).catch((e) => {
       if (!cancelled) overlayError = errorMessage(e, "Versions could not be loaded");
     });
@@ -907,30 +920,34 @@
   {#if !$currentAgent}
     <p class="placeholder">No agent selected.</p>
   {:else if $agentGraph}
-    <header class="agent-header">
-      {#if editingName}
-        <input
-          type="text"
-          class="name-input"
-          bind:value={editedName}
-          bind:this={nameInput}
-          onblur={saveName}
-          onkeydown={handleNameKeydown}
-          disabled={savingName}
-        />
-      {:else}
-        <button class="editable editable-name" onclick={startEditingName} title={$currentAgent.name}>
-          {$currentAgent.name}
-        </button>
-      {/if}
-      <div class="header-actions">
-        <div class="action-group">
+    <ViewToolbar>
+      {#snippet leading()}
+        {#if editingName}
+          <input
+            type="text"
+            class="name-input"
+            bind:value={editedName}
+            bind:this={nameInput}
+            onblur={saveName}
+            onkeydown={handleNameKeydown}
+            disabled={savingName}
+          />
+        {:else}
+          <button class="editable editable-name" onclick={startEditingName} title={$currentAgent.name}>
+            {$currentAgent.name}
+          </button>
+        {/if}
+      {/snippet}
+      {#snippet actions()}
+        <div class="toolbar-group">
           <div class="session-item"><ChatView /></div>
           <div class="session-item"><CallView /></div>
         </div>
-        <span class="action-divider" aria-hidden="true"></span>
-        <div class="action-group">
-          <button onclick={() => openHistory()}>History</button>
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <div class="toolbar-group">
+          <button onclick={() => openHistory()} title="Open the version history">
+            History{#if currentVersion}<span class="version-tag">v{currentVersion.number}</span>{/if}
+          </button>
           <button onclick={() => (showImportCallsModal = true)}>Import calls…</button>
           <button onclick={() => (showExportModal = true)}>Export…</button>
           {#if syncStatus?.can_sync}
@@ -945,8 +962,8 @@
             </button>
           {/if}
         </div>
-      </div>
-    </header>
+      {/snippet}
+    </ViewToolbar>
 
     <dl class="agent-settings">
       <dt>Source</dt>
@@ -1171,9 +1188,11 @@
   {:else if $agentGraphLoading}
     <p class="placeholder">Loading…</p>
   {:else}
-    <header class="agent-header">
-      <span class="editable-name">{$currentAgent.name}</span>
-    </header>
+    <ViewToolbar>
+      {#snippet leading()}
+        <span class="editable-name">{$currentAgent.name}</span>
+      {/snippet}
+    </ViewToolbar>
 
     <section class="graph-unavailable">
       <h3>Graph unavailable</h3>
@@ -1216,14 +1235,6 @@
   }
 
 
-  .agent-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3) var(--space-4);
-    margin-bottom: var(--space-4);
-  }
 
   .editable {
     background: none;
@@ -1257,8 +1268,8 @@
   .name-input {
     flex: 1 1 16rem;
     min-width: 0;
-    font-size: 1.5rem;
-    font-weight: bold;
+    font-size: 1rem;
+    font-weight: 600;
     line-height: 1.25;
     color: var(--text-primary);
   }
@@ -1267,13 +1278,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .name-input {
-    font-size: 1.5rem;
-    font-weight: bold;
-    line-height: 1.25;
-    color: var(--text-primary);
   }
 
   .name-input {
@@ -1286,24 +1290,8 @@
     min-width: 200px;
   }
 
-  .header-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: var(--space-2);
-  }
 
-  .action-group {
-    display: flex;
-    gap: var(--space-2);
-  }
 
-  .action-divider {
-    align-self: stretch;
-    width: 1px;
-    margin: 0.35rem var(--space-1);
-    background: var(--border-color);
-  }
 
   .source-path {
     overflow: hidden;
@@ -1356,9 +1344,6 @@
   }
 
   @media (max-width: 640px) {
-    .action-divider {
-      display: none;
-    }
 
     .agent-settings {
       grid-template-columns: max-content 1fr;
@@ -1838,4 +1823,11 @@
   }
 
 
+
+  .version-tag {
+    margin-left: var(--space-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
 </style>

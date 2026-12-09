@@ -317,6 +317,7 @@ export interface RunOptions {
   judge_model: string;
   no_cache?: boolean;
   concurrency?: number;
+  repeat?: number;
 }
 
 export interface Settings {
@@ -453,11 +454,39 @@ export interface RunResultRecord {
   source_result_id?: string | null;
   call_ref?: string | null;
   source_metadata?: Record<string, unknown> | null;
+  repeat_index?: number | null;
   created_at: string;
+}
+
+export type StabilityVerdict = "stable_pass" | "stable_fail" | "flaky" | "pending" | "error";
+
+export interface MetricStability {
+  key: string;
+  metric: string;
+  runs: number;
+  passed: number;
+  mean: number | null;
+  min: number | null;
+  max: number | null;
+  stddev: number | null;
+}
+
+export interface TestStability {
+  key: string;
+  name: string;
+  runs: number;
+  passed: number;
+  failed: number;
+  errored: number;
+  pending: number;
+  pass_rate: number | null;
+  verdict: StabilityVerdict;
+  metrics: MetricStability[];
 }
 
 export interface RunWithResults extends RunRecord {
   results: RunResultRecord[];
+  stability?: TestStability[];
 }
 
 export interface StartRunResponse {
@@ -466,6 +495,7 @@ export interface StartRunResponse {
   started_at: string;
   test_count: number;
   concurrency: number;
+  repeat?: number;
 }
 
 export interface LoadDemoResponse {

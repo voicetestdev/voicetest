@@ -166,7 +166,9 @@ describe("TestsView - Run Selected", () => {
     render(TestsView);
 
     expect(screen.getByRole("button", { name: "Run All" }).hasAttribute("disabled")).toBe(false);
-    expect(screen.getByRole("combobox").hasAttribute("disabled")).toBe(false);
+    for (const picker of screen.getAllByRole("combobox")) {
+      expect(picker.hasAttribute("disabled")).toBe(false);
+    }
     const rowRun = screen.getAllByRole("button", { name: "Run" })[0];
     expect(rowRun.hasAttribute("disabled")).toBe(false);
   });
@@ -212,6 +214,51 @@ describe("TestsView - Run Selected", () => {
       expect(startRunMock).toHaveBeenCalledWith("agent-1", undefined, { concurrency: 8 });
     });
     runConcurrency.set({});
+  });
+
+  it("filters the table by name and selects only the matching tests", async () => {
+    const base = get(testCaseRecords)[0];
+    testCaseRecords.set([
+      base,
+      { ...base, id: "test-2", name: "Cancels a visit" },
+      { ...base, id: "test-3", name: "Books a visit" },
+    ]);
+    render(TestsView);
+
+    const filter = screen.getByLabelText("Filter tests by name");
+    await fireEvent.input(filter, { target: { value: "VISIT" } });
+
+    const body = document.querySelector(".test-table tbody") as HTMLElement;
+    expect(body.querySelectorAll("tr")).toHaveLength(2);
+    expect(body.textContent).toContain("Cancels a visit");
+    expect(body.textContent).toContain("Books a visit");
+    expect(body.textContent).not.toContain("Test Case 1");
+
+    const selectAll = document.querySelector(".test-table thead input[type=checkbox]") as HTMLInputElement;
+    await fireEvent.click(selectAll);
+    expect(screen.getByRole("button", { name: "Run Selected (2)" })).toBeTruthy();
+
+    await fireEvent.keyDown(filter, { key: "Escape" });
+    expect(document.querySelectorAll(".test-table tbody tr")).toHaveLength(3);
+  });
+
+  it("says when no test matches the filter", async () => {
+    render(TestsView);
+
+    await fireEvent.input(screen.getByLabelText("Filter tests by name"), { target: { value: "zzz" } });
+
+    expect(screen.getByText('No tests match "zzz".')).toBeTruthy();
+  });
+
+  it("runs every test several times when Repeat is set", async () => {
+    render(TestsView);
+
+    await fireEvent.change(screen.getByLabelText("Repeat"), { target: { value: "5" } });
+    await fireEvent.click(screen.getByRole("button", { name: /Run All/i }));
+
+    await waitFor(() => {
+      expect(startRunMock).toHaveBeenCalledWith("agent-1", undefined, { concurrency: 1, repeat: 5 });
+    });
   });
 
   it("shows secondary row actions in a menu that closes after a choice", async () => {

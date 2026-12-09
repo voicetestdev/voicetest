@@ -17,8 +17,6 @@ import {
   activeFixLoops,
   agents,
   currentAgentId,
-  includeFixRuns,
-  setIncludeFixRuns,
   loadOlderRuns,
   loadRunHistory,
   refreshRunHistory,
@@ -66,7 +64,7 @@ describe("run history paging", () => {
 
     await loadRunHistory("a1");
 
-    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 0, false);
+    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 0);
     expect(get(runHistory).map((r) => r.id)).toEqual(["r3", "r2"]);
     expect(get(runTotal)).toBe(60);
   });
@@ -77,7 +75,7 @@ describe("run history paging", () => {
 
     await loadOlderRuns("a1");
 
-    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 2, false);
+    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 2);
     expect(get(runHistory).map((r) => r.id)).toEqual(["r3", "r2", "r1"]);
   });
 
@@ -88,18 +86,6 @@ describe("run history paging", () => {
     await loadOlderRuns("a1");
 
     expect(get(runHistory).map((r) => r.id)).toEqual(["r3", "r2", "r1"]);
-  });
-
-  it("asks for fix runs only when the toggle is on", async () => {
-    listRuns.mockResolvedValue([]);
-    countRuns.mockResolvedValue({ total: 4 });
-
-    await setIncludeFixRuns("a1", true);
-
-    expect(listRuns).toHaveBeenCalledWith("a1", RUN_PAGE_SIZE, 0, true);
-    expect(countRuns).toHaveBeenCalledWith("a1", true);
-    expect(get(runTotal)).toBe(4);
-    includeFixRuns.set(false);
   });
 });
 

@@ -2,56 +2,14 @@
   import { api } from "../lib/api";
   import { errorMessage } from "../lib/errors";
   import { pushToast } from "../lib/toast";
-  import {
-    activeFixLoops,
-    agentGraph,
-    currentAgent,
-    currentAgentId,
-    fixLoopRevision,
-    openHistory,
-    selectFinding,
-    settings,
-    versionRevision,
-  } from "../lib/stores";
-  import type { AgentVersion, FixLoopUpdatedEvent } from "../lib/types";
-  import GitCommitVertical from "@lucide/svelte/icons/git-commit-vertical";
+  import { activeFixLoops, selectFinding } from "../lib/stores";
+  import type { FixLoopUpdatedEvent } from "../lib/types";
   import LoaderCircle from "@lucide/svelte/icons/loader-circle";
-  import Scale from "@lucide/svelte/icons/scale";
   import Icon from "./Icon.svelte";
 
-  let versions = $state<AgentVersion[]>([]);
   let cancelling = $state<Set<string>>(new Set());
 
-  let agentId = $derived($currentAgentId);
-  let currentVersion = $derived.by(() => {
-    const id = $currentAgent?.current_version_id;
-    return (id ? versions.find((v) => v.id === id) : null) ?? versions.find((v) => v.kind === "saved") ?? null;
-  });
-  let judge = $derived($settings?.models.judge ?? null);
   let loops = $derived(Object.values($activeFixLoops).filter((loop) => loop.status));
-
-  $effect(() => {
-    const id = agentId;
-    void $agentGraph;
-    void $versionRevision;
-    void $fixLoopRevision;
-    if (!id) {
-      versions = [];
-      return;
-    }
-    let cancelled = false;
-    api
-      .listAgentVersions(id)
-      .then((list) => {
-        if (!cancelled) versions = list;
-      })
-      .catch(() => {
-        if (!cancelled) versions = [];
-      });
-    return () => {
-      cancelled = true;
-    };
-  });
 
   function loopLabel(loop: FixLoopUpdatedEvent): string {
     if (loop.status === "queued") return "Fix queued";
@@ -73,16 +31,8 @@
   }
 </script>
 
-{#if agentId}
-  <div class="chips" aria-label="Agent status">
-    {#if currentVersion}
-      <button class="chip" title="Open the version history" onclick={() => openHistory()}>
-        <Icon icon={GitCommitVertical} /> v{currentVersion.number}
-      </button>
-    {/if}
-    <span class="chip" title="Judge model for diagnosis and metrics">
-      <Icon icon={Scale} /> {judge ?? "default judge"}
-    </span>
+{#if loops.length > 0}
+  <div class="chips" aria-label="Running fix loops">
     {#each loops as loop (loop.fix_loop_id)}
       <span class="chip live" data-status={loop.status} data-testid="fix-loop-chip">
         <button class="chip-link" onclick={() => selectFinding(loop.finding_id)} title="Open the finding">
@@ -101,7 +51,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-    margin-bottom: var(--space-2);
+    align-items: center;
+    margin-left: auto;
   }
 
   .chip {
@@ -116,10 +67,6 @@
     font-size: var(--text-xs);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     line-height: 1.6;
-  }
-
-  button.chip:hover {
-    color: var(--text-primary);
   }
 
   .live {

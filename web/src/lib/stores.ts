@@ -234,26 +234,6 @@ if (typeof window !== "undefined") {
   });
 }
 
-function loadIncludeFixRuns(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return localStorage.getItem("includeFixRuns") === "true";
-  } catch {
-    return false;
-  }
-}
-
-export const includeFixRuns = writable(loadIncludeFixRuns());
-let includeFixRunsValue = false;
-includeFixRuns.subscribe((v) => {
-  includeFixRunsValue = v;
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem("includeFixRuns", String(v));
-  } catch {
-    return;
-  }
-});
 
 export interface FindingCounts {
   total: number;
@@ -750,23 +730,17 @@ async function restoreInitialLocation(): Promise<void> {
 }
 
 export async function loadRunHistory(agentId: string): Promise<void> {
-  const fixRuns = includeFixRunsValue;
   const [runs, { total }] = await Promise.all([
-    api.listRunsForAgent(agentId, RUN_PAGE_SIZE, 0, fixRuns),
-    api.countRunsForAgent(agentId, fixRuns),
+    api.listRunsForAgent(agentId, RUN_PAGE_SIZE, 0),
+    api.countRunsForAgent(agentId),
   ]);
   runHistory.set(runs);
   runTotal.set(total);
 }
 
-export async function setIncludeFixRuns(agentId: string, value: boolean): Promise<void> {
-  includeFixRuns.set(value);
-  await loadRunHistory(agentId);
-}
-
 export async function loadOlderRuns(agentId: string): Promise<void> {
   const loaded = get(runHistory);
-  const older = await api.listRunsForAgent(agentId, RUN_PAGE_SIZE, loaded.length, includeFixRunsValue);
+  const older = await api.listRunsForAgent(agentId, RUN_PAGE_SIZE, loaded.length);
   const seen = new Set(loaded.map((r) => r.id));
   runHistory.update((runs) => [...runs, ...older.filter((r) => !seen.has(r.id))]);
 }
@@ -778,12 +752,11 @@ export const now = readable(Date.now(), (set) => {
 });
 
 export async function refreshRunHistory(agentId: string): Promise<void> {
-  const fixRuns = includeFixRunsValue;
   const [head, { total }] = await Promise.all([
-    api.listRunsForAgent(agentId, RUN_PAGE_SIZE, 0, fixRuns),
-    api.countRunsForAgent(agentId, fixRuns),
+    api.listRunsForAgent(agentId, RUN_PAGE_SIZE, 0),
+    api.countRunsForAgent(agentId),
   ]);
-  if (agentId !== currentAgentIdValue || fixRuns !== includeFixRunsValue) return;
+  if (agentId !== currentAgentIdValue) return;
   const headIds = new Set(head.map((r) => r.id));
   const oldest = head.length === RUN_PAGE_SIZE ? Date.parse(head[head.length - 1].started_at) : null;
   runHistory.update((runs) => [

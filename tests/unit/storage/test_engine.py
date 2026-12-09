@@ -267,7 +267,7 @@ class TestMigrateSchema:
 
             # Migration should be recorded
             version = _get_current_version(conn)
-            assert version == 14
+            assert version == 15
 
     def test_runs_pending_migration_on_old_schema(self, tmp_path):
         db_path = tmp_path / "old.duckdb"
@@ -346,7 +346,7 @@ class TestMigrateSchema:
 
             # Migration should be recorded
             version = _get_current_version(conn)
-            assert version == 14
+            assert version == 15
 
     def test_source_kind_backfill(self, tmp_path):
         """Migration 4 adds source_kind and backfills from the status marker."""
@@ -697,6 +697,7 @@ _V7_COLUMNS_ADDED_LATER = {
         "call_ref",
         "dynamic_variables_hash",
         "source_metadata",
+        "repeat_index",
     },
     "calls": {"agent_version_id"},
 }
@@ -778,7 +779,7 @@ class TestVersioningMigrations:
         engine = create_db_engine(url)
 
         with engine.begin() as conn:
-            assert _get_current_version(conn) == 14
+            assert _get_current_version(conn) == 15
             purposes = dict(conn.execute(text("SELECT id, purpose FROM runs")).all())
         assert purposes == {
             "r_test": "test",

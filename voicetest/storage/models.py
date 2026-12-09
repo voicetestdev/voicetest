@@ -225,6 +225,7 @@ class Result(Base):
     source_result_id: Mapped[str | None] = mapped_column(String, nullable=True)
     call_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     source_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    repeat_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
     voicetest_version: Mapped[str | None] = mapped_column(
         String, default=lambda: package_version("voicetest"), nullable=True
     )
@@ -259,6 +260,7 @@ class Result(Base):
             "source_result_id": self.source_result_id,
             "call_ref": self.call_ref,
             "source_metadata": self.source_metadata,
+            "repeat_index": self.repeat_index,
             "voicetest_version": self.voicetest_version,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }

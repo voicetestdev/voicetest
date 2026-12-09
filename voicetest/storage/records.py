@@ -115,6 +115,7 @@ class ResultRow(TypedDict):
     source_result_id: str | None
     call_ref: str | None
     source_metadata: JsonObject | None
+    repeat_index: int | None
     voicetest_version: str | None
     created_at: str | None
 

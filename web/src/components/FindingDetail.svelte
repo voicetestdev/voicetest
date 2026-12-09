@@ -32,13 +32,13 @@
     formatTokens,
     liveEvidence,
   } from "../lib/findings";
-  import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Crosshair from "@lucide/svelte/icons/crosshair";
   import RefreshCw from "@lucide/svelte/icons/refresh-cw";
   import Save from "@lucide/svelte/icons/save";
   import Stethoscope from "@lucide/svelte/icons/stethoscope";
   import TriangleAlert from "@lucide/svelte/icons/triangle-exclamation-point";
   import Icon from "./Icon.svelte";
+  import ViewToolbar from "./ViewToolbar.svelte";
   import StatusPill from "./StatusPill.svelte";
   import FixLoopConfirm from "./FixLoopConfirm.svelte";
   import GuidelineItem from "./GuidelineItem.svelte";
@@ -235,9 +235,11 @@
 </script>
 
 <div class="finding-detail">
-  <button class="back-btn btn-sm" onclick={() => selectFinding(null)}>
-    <Icon icon={ArrowLeft} /> All findings
-  </button>
+  <ViewToolbar>
+    {#snippet leading()}
+      <button class="toolbar-back" onclick={() => selectFinding(null)}>&larr; Findings</button>
+    {/snippet}
+  </ViewToolbar>
 
   {#if loading}
     <p class="state">Loading finding…</p>
@@ -582,12 +584,10 @@
     font-size: var(--text-sm);
   }
 
-  .back-btn {
-    align-self: flex-start;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
+  .finding-detail > :global(.view-toolbar) {
+    margin-bottom: calc(var(--space-3) - var(--space-4));
   }
+
 
   .state {
     color: var(--text-secondary);

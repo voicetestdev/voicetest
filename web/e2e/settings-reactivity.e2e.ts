@@ -163,7 +163,7 @@ test.describe("Agent Config Reactivity", () => {
 
     // Navigate to tests and back to verify persistence
     await page.locator(".view-tabs button:has-text('Tests')").click();
-    await expect(page.locator("h2:has-text('Tests')")).toBeVisible();
+    await expect(page.getByLabel("Filter tests by name")).toBeVisible();
 
     await page.locator(".view-tabs button:has-text('Agent')").click();
     await expect(page.locator(".agent-settings")).toBeVisible();

@@ -16,6 +16,9 @@ voicetest run --agent agent.json --tests tests.json --all --agent-id <agent-id> 
 # Skip the LLM response cache
 voicetest run --agent agent.json --tests tests.json --all --no-cache
 
+# Run each test 5 times and report how stable the results are
+voicetest run --agent agent.json --tests tests.json --all --repeat 5
+
 # Chat with an agent interactively
 voicetest chat -a agent.json --model openai/gpt-4o --var name=Jane --var account=12345
 
