@@ -29,7 +29,8 @@
     anchorLabel,
     evidenceCount,
     formatDate,
-    formatTokens,
+    formatTolerance,
+    formatUsageTokens,
     liveEvidence,
   } from "../lib/findings";
   import Crosshair from "@lucide/svelte/icons/crosshair";
@@ -225,7 +226,7 @@
   }
 
   function callName(call: CallOutcome): string {
-    return resultNames.get(call.source_result_id) ?? call.source_result_id.slice(0, 8);
+    return call.test_name ?? resultNames.get(call.source_result_id) ?? call.source_result_id.slice(0, 8);
   }
 
   function replaceGuideline(updated: Guideline[]) {
@@ -403,7 +404,7 @@
           {/if}
           {#if loop.usage}
             <p class="muted usage">
-              Loop usage: {formatTokens(loop.usage.total.total_tokens)} tokens, {loop.usage.total.calls} LLM calls
+              Loop usage: {formatUsageTokens(loop.usage.total)}, {loop.usage.total.calls} LLM calls
               ({loop.usage.total.cached_calls} cached)
             </p>
           {/if}
@@ -416,11 +417,11 @@
                   {#if attempt.verdict}<StatusPill domain="verdict" status={attempt.verdict} />{/if}
                   <span class="muted">
                     {versionLabel(attempt.base_version_id)} → candidate {versionLabel(attempt.candidate_version_id)}
-                    {#if attempt.tolerance !== null} · tolerance {attempt.tolerance}{/if}
+                    {#if attempt.tolerance !== null} · tolerance {formatTolerance(attempt.tolerance)}{/if}
                   </span>
                   {#if attempt.usage}
                     <span class="muted usage">
-                      {formatTokens(attempt.usage.total.total_tokens)} tokens · {attempt.usage.total.calls} calls
+                      {formatUsageTokens(attempt.usage.total)} · {attempt.usage.total.calls} calls
                       {#if attempt.usage.total.cached_calls > 0}({attempt.usage.total.cached_calls} cached){/if}
                     </span>
                   {/if}

@@ -97,6 +97,40 @@ class RetellTool(BaseModel):
     parameters: dict[str, Any] | None = None
     transfer_destination: dict[str, Any] | None = None
     transfer_option: dict[str, Any] | None = None
+    headers: dict[str, Any] | None = None
+    query_params: dict[str, Any] | None = None
+    parameter_type: str | None = None
+    timeout_ms: int | None = None
+    response_variables: dict[str, Any] | None = None
+    args_at_root: bool | None = None
+    speak_during_execution: bool | None = None
+    speak_after_execution: bool | None = None
+    execution_message_description: str | None = None
+
+
+_TOOL_METADATA_FIELDS = (
+    "method",
+    "headers",
+    "query_params",
+    "parameter_type",
+    "timeout_ms",
+    "response_variables",
+    "args_at_root",
+    "speak_during_execution",
+    "speak_after_execution",
+    "execution_message_description",
+    "transfer_destination",
+    "transfer_option",
+)
+
+_NODE_METADATA_FIELDS = (
+    "tool_id",
+    "tool_type",
+    "wait_for_result",
+    "speak_during_execution",
+    "transfer_destination",
+    "transfer_option",
+)
 
 
 class RetellModelChoice(BaseModel):
@@ -135,6 +169,13 @@ class RetellNode(BaseModel):
     display_position: dict[str, float] | None = None
     variables: list[RetellVariable] = []
     global_node_setting: dict[str, Any] | None = None
+    tool_id: str | None = None
+    tool_type: str | None = None
+    wait_for_result: bool | None = None
+    speak_during_execution: bool | None = None
+    transfer_destination: dict[str, Any] | None = None
+    transfer_option: dict[str, Any] | None = None
+    edge: RetellEdge | None = None
 
 
 class RetellConfig(BaseModel):
@@ -231,6 +272,12 @@ class RetellImporter:
                 metadata["name"] = retell_node.name
             if retell_node.display_position:
                 metadata["display_position"] = retell_node.display_position
+            for field_name in _NODE_METADATA_FIELDS:
+                field_value = getattr(retell_node, field_name)
+                if field_value is not None:
+                    metadata[field_name] = field_value
+            if retell_node.edge:
+                metadata["transfer_failed_edge"] = retell_node.edge.model_dump(exclude_none=True)
 
             variables_to_extract = [
                 VariableExtraction(
@@ -381,10 +428,10 @@ class RetellImporter:
         Transfer tools carry transfer_destination and transfer_option in
         metadata so the CF exporter can emit proper transfer_call nodes."""
         metadata: dict[str, Any] = {}
-        if tool.transfer_destination:
-            metadata["transfer_destination"] = tool.transfer_destination
-        if tool.transfer_option:
-            metadata["transfer_option"] = tool.transfer_option
+        for field_name in _TOOL_METADATA_FIELDS:
+            field_value = getattr(tool, field_name)
+            if field_value is not None and field_value != {}:
+                metadata[field_name] = field_value
         return ToolDefinition(
             name=tool.name,
             description=tool.description,

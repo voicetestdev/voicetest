@@ -936,6 +936,7 @@ export interface AppliedChange {
 
 export interface CallOutcome {
   source_result_id: string;
+  test_name: string | null;
   target: boolean;
   baseline_result_id: string | null;
   patched_result_id: string | null;

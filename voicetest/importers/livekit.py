@@ -87,7 +87,10 @@ class LiveKitImporter:
                     entry_node_id = agent_node.id
 
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == "get_entry_agent":
+            if (
+                isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                and node.name == "get_entry_agent"
+            ):
                 entry_agent = self._extract_entry_agent(node)
                 if entry_agent:
                     entry_node_id = entry_agent
@@ -109,9 +112,20 @@ class LiveKitImporter:
             source_type="livekit",
             source_metadata={
                 "original_code_hash": hash(content),
-                "general_prompt": "",
+                "general_prompt": self._extract_general_prompt(tree),
             },
         )
+
+    def _extract_general_prompt(self, tree: ast.Module) -> str:
+        for stmt in tree.body:
+            if (
+                isinstance(stmt, ast.Assign)
+                and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)
+                and stmt.targets[0].id == "GENERAL_PROMPT"
+            ):
+                return self._extract_string_value(stmt.value)
+        return ""
 
     def _is_agent_class(self, class_def: ast.ClassDef) -> bool:
         """Check if a class inherits from Agent."""
@@ -180,6 +194,8 @@ class LiveKitImporter:
                 if isinstance(value, ast.Constant):
                     parts.append(str(value.value))
             return "".join(parts)
+        if isinstance(node, ast.Call) and node.args:
+            return self._extract_string_value(node.args[0])
         return ""
 
     def _is_function_tool(self, func_def: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -322,7 +338,7 @@ class LiveKitImporter:
             return type_map.get(annotation.id, "string")
         return "string"
 
-    def _extract_entry_agent(self, func_def: ast.FunctionDef) -> str | None:
+    def _extract_entry_agent(self, func_def: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
         """Extract entry agent from get_entry_agent function."""
         for stmt in ast.walk(func_def):
             if isinstance(stmt, ast.Return) and stmt.value:

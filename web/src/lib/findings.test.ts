@@ -1,7 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_FINDINGS_FILTER } from "./stores";
 import type { Finding } from "./types";
-import { evidenceCount, excerpt, filterFindings, groupFindings, findingSources } from "./findings";
+import {
+  evidenceCount,
+  excerpt,
+  filterFindings,
+  formatTolerance,
+  formatUsageTokens,
+  groupFindings,
+  findingSources,
+} from "./findings";
 
 function finding(id: string, overrides: Partial<Finding> = {}): Finding {
   return {
@@ -79,5 +87,17 @@ describe("findings helpers", () => {
   it("shortens a root cause to its first line", () => {
     expect(excerpt("\nFirst line\nsecond")).toBe("First line");
     expect(excerpt("x".repeat(10), 5)).toBe("xxxx…");
+  });
+
+  it("says tokens were not reported when no call reported usage", () => {
+    const usage = { calls: 4, cached_calls: 0, unknown_calls: 4, prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+    expect(formatUsageTokens(usage)).toBe("tokens not reported");
+    expect(formatUsageTokens({ ...usage, unknown_calls: 1, total_tokens: 2500 })).toBe("2.5k+ tokens");
+    expect(formatUsageTokens({ ...usage, unknown_calls: 0, total_tokens: 900 })).toBe("900 tokens");
+  });
+
+  it("drops single-precision noise from the tolerance", () => {
+    expect(formatTolerance(0.10000000149011612)).toBe("0.1");
+    expect(formatTolerance(0.25)).toBe("0.25");
   });
 });

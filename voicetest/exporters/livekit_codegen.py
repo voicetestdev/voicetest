@@ -1,9 +1,348 @@
 """LiveKit code generation exporter."""
 
+from pprint import pformat
+import re
+from typing import Any
+from typing import cast
+
 from voicetest.exporters.base import ExporterInfo
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
+from voicetest.models.agent import NodeType
+from voicetest.models.agent import ToolDefinition
 from voicetest.models.agent import Transition
+from voicetest.models.agent import TransitionCondition
+
+
+_PASS_THROUGH_TYPES = {NodeType.LOGIC, NodeType.EXTRACT, NodeType.FUNCTION}
+_PLACEHOLDER = re.compile(r"\{\{\s*\w+\s*\}\}")
+
+_HEADER = '''"""Generated LiveKit agents from voicetest.
+
+Usage:
+
+    session = AgentSession(userdata=new_call_state(dynamic_variables), ...)
+    await session.start(agent=await get_entry_agent(session), room=ctx.room)
+
+Per-call values live in session.userdata.variables and are rendered into every
+agent's instructions. CONVERSION_WARNINGS lists source settings this file does
+not reproduce; AGENT_CONFIG carries them so the hosting worker can apply them.
+"""
+
+import asyncio
+from dataclasses import dataclass
+from dataclasses import field
+import json
+import logging
+import os
+import re
+from typing import Any
+
+import aiohttp
+from livekit import api
+from livekit import rtc
+from livekit.agents import Agent
+from livekit.agents import AgentSession
+from livekit.agents import RunContext
+from livekit.agents import StopResponse
+from livekit.agents import function_tool
+from livekit.agents import get_job_context
+
+
+logger = logging.getLogger("voicetest.livekit")
+'''
+
+_RUNTIME = """
+_VARIABLE = re.compile(r"\\{\\{\\s*(\\w+)\\s*\\}\\}")
+_background_tasks: set[asyncio.Task[Any]] = set()
+
+
+@dataclass
+class CallState:
+    variables: dict[str, Any] = field(default_factory=dict)
+    config: dict[str, Any] = field(default_factory=dict)
+    origin_stack: list[str] = field(default_factory=list)
+    current_node: str = ""
+    started: bool = False
+    session: AgentSession | None = None
+
+    def history(self):
+        return self.session.history if self.session is not None else None
+
+
+def new_call_state(
+    dynamic_variables: dict[str, Any] | None = None,
+    agent_override: dict[str, Any] | None = None,
+) -> CallState:
+    return CallState(
+        variables={**DEFAULT_DYNAMIC_VARIABLES, **(dynamic_variables or {})},
+        config={**AGENT_CONFIG, **(agent_override or {})},
+    )
+
+
+def render(text: str, variables: dict[str, Any]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        return str(variables[name]) if name in variables else match.group(0)
+
+    return _VARIABLE.sub(replace, text)
+
+
+def compose_instructions(prompt: str, state: CallState) -> str:
+    parts = [part for part in (GENERAL_PROMPT, prompt) if part]
+    return render("\\n\\n".join(parts), state.variables)
+
+
+def matches(left: str, operator: str, right: str, variables: dict[str, Any]) -> bool:
+    if operator == "exists":
+        return left in variables
+    if operator == "not_exist":
+        return left not in variables
+    if left not in variables:
+        return False
+    actual = str(variables[left])
+    expected = str(variables[right]) if right in variables else right
+    if operator == "==":
+        return actual == expected
+    if operator == "!=":
+        return actual != expected
+    if operator == "contains":
+        return expected in actual
+    if operator == "not_contains":
+        return expected not in actual
+    if operator in (">", ">=", "<", "<="):
+        try:
+            left_number = float(actual)
+            right_number = float(expected)
+        except (ValueError, TypeError):
+            return False
+        if operator == ">":
+            return left_number > right_number
+        if operator == ">=":
+            return left_number >= right_number
+        if operator == "<":
+            return left_number < right_number
+        return left_number <= right_number
+    return False
+
+
+def global_tools(node_id: str) -> list[Any]:
+    return [tool for target, tool in GLOBAL_TOOLS.items() if target != node_id]
+
+
+def enter_node(agent: Agent) -> Any:
+    state = agent.session.userdata
+    state.current_node = agent.node_id
+    first_turn = not state.started
+    state.started = True
+    if first_turn and START_SPEAKER == "user":
+        return None
+    return agent.session.generate_reply()
+
+
+async def speak(agent: Agent) -> None:
+    speech = enter_node(agent)
+    if speech is not None:
+        await speech
+
+
+def hand_off(session: AgentSession, agent: Agent | None) -> None:
+    if agent is not None:
+        session.update_agent(agent)
+
+
+async def hand_off_on_user_turn(
+    session: AgentSession, agent: Agent | None, turn_ctx: Any, new_message: Any
+) -> None:
+    if agent is None:
+        return
+    turn_ctx.items.append(new_message)
+    await agent.update_chat_ctx(turn_ctx)
+    session.update_agent(agent)
+    raise StopResponse()
+
+
+async def return_to_origin(session: AgentSession) -> Agent | None:
+    state = session.userdata
+    while state.origin_stack:
+        agent_class = NODE_AGENTS.get(state.origin_stack.pop())
+        if agent_class is not None:
+            return agent_class(state)
+    return None
+
+
+async def _llm_json(session: AgentSession, instruction: str) -> dict[str, Any]:
+    model = session.llm
+    if model is None or not hasattr(model, "chat"):
+        logger.warning("no text LLM on the session; skipping: %s", instruction[:80])
+        return {}
+    chat_ctx = session.history.copy()
+    chat_ctx.add_message(role="user", content=instruction)
+    text = ""
+    async with model.chat(chat_ctx=chat_ctx) as stream:
+        async for chunk in stream:
+            if chunk.delta and chunk.delta.content:
+                text += chunk.delta.content
+    found = re.search(r"\\{.*\\}", text, re.DOTALL)
+    try:
+        parsed = json.loads(found.group(0)) if found else {}
+    except json.JSONDecodeError:
+        parsed = {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+async def extract_variables(session: AgentSession, specs: list[dict[str, Any]]) -> None:
+    state = session.userdata
+    lines = []
+    for spec in specs:
+        choices = f", one of {spec['choices']}" if spec.get("choices") else ""
+        description = render(spec["description"], state.variables)
+        lines.append(f"- {spec['name']} ({spec['type']}{choices}): {description}")
+    result = await _llm_json(
+        session,
+        "Extract the following variables from the conversation so far. Reply with only a "
+        "JSON object keyed by variable name. Use null for any value that is not known.\\n"
+        + "\\n".join(lines),
+    )
+    for spec in specs:
+        value = result.get(spec["name"])
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        state.variables[spec["name"]] = str(value)
+
+
+def _room_name() -> str:
+    try:
+        return get_job_context().room.name
+    except RuntimeError:
+        return ""
+
+
+def _transcript(session: AgentSession) -> str:
+    lines = []
+    for item in session.history.items:
+        if getattr(item, "type", "") == "message" and item.role in ("user", "assistant"):
+            speaker = "Agent" if item.role == "assistant" else "User"
+            lines.append(f"{speaker}: {item.text_content or ''}")
+    return "\\n".join(lines)
+
+
+def _lookup(payload: Any, path: str) -> Any:
+    for key in path.removeprefix("$.").split("."):
+        if isinstance(payload, dict):
+            payload = payload.get(key)
+        elif isinstance(payload, list) and key.isdigit() and int(key) < len(payload):
+            payload = payload[int(key)]
+        else:
+            return None
+    return payload
+
+
+async def _request_tool(session: AgentSession, tool: dict[str, Any], args: dict[str, Any]) -> None:
+    state = session.userdata
+    url = os.environ.get(tool["url_env"]) or tool["url"]
+    if not url:
+        logger.error("tool %s has no URL; set %s", tool["name"], tool["url_env"])
+        return
+    payload: dict[str, Any] = args
+    if not tool["args_at_root"]:
+        payload = {
+            "name": tool["name"],
+            "args": args,
+            "call": {
+                "call_id": _room_name(),
+                "retell_llm_dynamic_variables": state.variables,
+                "transcript": _transcript(session),
+            },
+        }
+    method = tool["method"]
+    headers = {key: render(str(value), state.variables) for key, value in tool["headers"].items()}
+    timeout = aiohttp.ClientTimeout(total=tool["timeout_ms"] / 1000)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as http:
+            async with http.request(
+                method,
+                render(url, state.variables),
+                headers=headers,
+                params=tool["query_params"] or None,
+                json=None if method == "GET" else payload,
+            ) as response:
+                response.raise_for_status()
+                body = await response.json(content_type=None)
+    except Exception:
+        logger.exception("tool %s failed", tool["name"])
+        return
+    for name, path in tool["response_variables"].items():
+        value = _lookup(body, path)
+        if value is not None:
+            state.variables[name] = str(value)
+
+
+async def call_tool(session: AgentSession, tool_id: str, wait_for_result: bool) -> None:
+    tool = TOOLS[tool_id]
+    args: dict[str, Any] = {}
+    if tool["parameters"].get("properties"):
+        args = await _llm_json(
+            session,
+            f"Produce the arguments for the tool {tool['name']} ({tool['description']}) from "
+            "the conversation so far. Reply with only a JSON object matching this JSON schema:\\n"
+            + json.dumps(tool["parameters"]),
+        )
+    if wait_for_result:
+        await _request_tool(session, tool, args)
+        return
+    task = asyncio.create_task(_request_tool(session, tool, args))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+async def hang_up() -> None:
+    try:
+        job = get_job_context()
+    except RuntimeError:
+        logger.warning("no job context; cannot hang up")
+        return
+    await job.api.room.delete_room(api.DeleteRoomRequest(room=job.room.name))
+
+
+async def transfer_call(session: AgentSession, destination: str) -> bool:
+    target = render(destination, session.userdata.variables)
+    if not target:
+        logger.error("transfer has no destination")
+        return False
+    if not target.startswith(("tel:", "sip:")):
+        target = f"tel:{target}"
+    try:
+        job = get_job_context()
+    except RuntimeError:
+        logger.warning("no job context; cannot transfer")
+        return False
+    identity = next(
+        (
+            participant.identity
+            for participant in job.room.remote_participants.values()
+            if participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
+        ),
+        None,
+    )
+    if identity is None:
+        logger.error("no SIP participant to transfer")
+        return False
+    try:
+        await job.api.sip.transfer_sip_participant(
+            api.TransferSIPParticipantRequest(
+                room_name=job.room.name,
+                participant_identity=identity,
+                transfer_to=target,
+            )
+        )
+    except Exception:
+        logger.exception("transfer to %s failed", target)
+        return False
+    return True
+"""
 
 
 class LiveKitExporter:
@@ -24,119 +363,487 @@ class LiveKitExporter:
 
 
 def export_livekit_code(graph: AgentGraph) -> str:
-    """Generate Python code for LiveKit agents from AgentGraph."""
-    # Predecessors of logic nodes generate deterministic routing code instead
-    # of function tools.
-    logic_nodes = {nid: node for nid, node in graph.nodes.items() if node.is_logic_node()}
+    return _Generator(graph).generate()
 
-    lines = [
-        '"""Generated LiveKit agents from voicetest."""',
-        "",
-        "from livekit.agents import Agent, RunContext, function_tool",
-        "",
-    ]
 
-    for _node_id, node in graph.nodes.items():
-        if node.is_logic_node():
-            continue
-        lines.extend(_generate_agent_class(node, graph, logic_nodes))
-        lines.append("")
+def _literal(text: str) -> str:
+    if "\n" not in text:
+        return repr(text)
+    escaped = text.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+    if escaped.endswith('"'):
+        escaped = escaped[:-1] + '\\"'
+    return f'"""{escaped}"""'
 
-    lines.extend(
-        [
-            "",
-            f"# Entry point: {graph.entry_node_id}",
-            "def get_entry_agent():",
-            f"    return Agent_{graph.entry_node_id}()",
-        ]
+
+def _docstring(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+    if escaped.endswith('"'):
+        escaped = escaped[:-1] + '\\"'
+    return f'"""{escaped}"""'
+
+
+def _url_env(tool: ToolDefinition) -> str:
+    return "VOICETEST_TOOL_URL_" + re.sub(r"\W", "_", tool.name).upper()
+
+
+def _constant(name: str, value: Any) -> list[str]:
+    return [f"{name} = {pformat(value, width=96, sort_dicts=False)}", ""]
+
+
+def _condition_expr(condition: TransitionCondition) -> str:
+    if not condition.equations:
+        return "False"
+    joiner = " or " if condition.logical_operator == "or" else " and "
+    return joiner.join(
+        f"matches({eq.left!r}, {eq.operator!r}, {eq.right!r}, variables)"
+        for eq in condition.equations
     )
 
-    return "\n".join(lines)
 
+class _Generator:
+    def __init__(self, graph: AgentGraph) -> None:
+        self.graph = graph
+        self.warnings: list[str] = []
+        self.idents = self._assign_idents()
+        self.tools = self._collect_tools()
 
-def _generate_agent_class(
-    node: AgentNode,
-    graph: AgentGraph,
-    logic_nodes: dict[str, AgentNode] | None = None,
-) -> list[str]:
-    """Generate code for a single agent class."""
-    logic_nodes = logic_nodes or {}
+    def generate(self) -> str:
+        body: list[str] = []
+        for node in self.graph.nodes.values():
+            if node.global_node_setting is not None:
+                body.extend(self._global_tool(node))
+        body.extend(self._global_tool_registry())
+        for node in self.graph.nodes.values():
+            if node.node_type in _PASS_THROUGH_TYPES:
+                body.extend(self._enter_function(node))
+            else:
+                body.extend(self._agent_class(node))
+        body.extend(self._agent_registry())
+        body.extend(self._entry_point())
 
-    # general_prompt is added only to the entry node so it isn't duplicated
-    is_entry = node.id == graph.entry_node_id
-    general_prompt = graph.source_metadata.get("general_prompt", "") if is_entry else ""
+        lines = [_HEADER, ""]
+        lines.extend(self._constants())
+        lines.append(_RUNTIME)
+        lines.extend(body)
+        return "\n".join(lines).rstrip("\n") + "\n"
 
-    if general_prompt and node.state_prompt:
-        full_instructions = f"{general_prompt}\n\n{node.state_prompt}"
-    else:
-        full_instructions = node.state_prompt or general_prompt
+    def _assign_idents(self) -> dict[str, str]:
+        idents: dict[str, str] = {}
+        used: set[str] = set()
+        for node_id in self.graph.nodes:
+            base = re.sub(r"\W", "_", node_id) or "node"
+            ident = base
+            suffix = 2
+            while ident in used:
+                ident = f"{base}_{suffix}"
+                suffix += 1
+            used.add(ident)
+            idents[node_id] = ident
+        return idents
 
-    instructions = full_instructions.replace('"""', '\\"\\"\\"')
+    def _collect_tools(self) -> dict[str, ToolDefinition]:
+        tools: dict[str, ToolDefinition] = {}
+        for node in self.graph.nodes.values():
+            for tool in node.tools:
+                tools.setdefault(tool.tool_id or tool.name, tool)
+        return tools
 
-    lines = [
-        f"class Agent_{node.id}(Agent):",
-        f'    """Agent for node: {node.id}"""',
-        "",
-        "    def __init__(self):",
-        "        super().__init__(",
-        f'            instructions="""{instructions}"""',
-        "        )",
-    ]
+    def _is_pass_through(self, node_id: str) -> bool:
+        return self.graph.nodes[node_id].node_type in _PASS_THROUGH_TYPES
 
-    for transition in node.transitions:
-        target_id = transition.target_node_id
-        if target_id in logic_nodes:
-            lines.extend(_generate_logic_routing(target_id, logic_nodes[target_id]))
+    def _target(self, node_id: str, session: str, state: str) -> str:
+        ident = self.idents[node_id]
+        if self._is_pass_through(node_id):
+            return f"await enter_{ident}({session})"
+        return f"Agent_{ident}({state})"
+
+    def _valid(self, node: AgentNode, transitions: list[Transition]) -> list[Transition]:
+        valid: list[Transition] = []
+        for transition in transitions:
+            if transition.target_node_id in self.graph.nodes:
+                valid.append(transition)
+            else:
+                self.warnings.append(
+                    f"node {node.id}: transition to unknown node "
+                    f"{transition.target_node_id} was dropped"
+                )
+        return valid
+
+    def _description(self, node: AgentNode, text: str, fallback: str) -> str:
+        if _PLACEHOLDER.search(text):
+            self.warnings.append(
+                f"node {node.id}: condition {text!r} references dynamic variables; tool "
+                "descriptions are static, so the placeholder reaches the LLM unrendered"
+            )
+        return _docstring(text.strip() or fallback)
+
+    def _constants(self) -> list[str]:
+        metadata = self.graph.source_metadata
+        envelope = cast(dict[str, Any], metadata.get("agent_envelope") or {})
+        config: dict[str, Any] = {
+            key: metadata[key]
+            for key in (
+                "model_choice",
+                "model_temperature",
+                "model_config",
+                "start_speaker",
+                "knowledge_base_ids",
+            )
+            if key in metadata
+        }
+        config.update(envelope)
+        if envelope:
+            self.warnings.append(
+                "agent settings are recorded in AGENT_CONFIG but not applied by this file: "
+                + ", ".join(sorted(envelope))
+            )
+        analysis_keys = sorted(
+            key for key in envelope if key.startswith("post_call_analysis") or "webhook" in key
+        )
+        if analysis_keys:
+            self.warnings.append(
+                "no end-of-call analysis or webhook delivery is generated for: "
+                + ", ".join(analysis_keys)
+            )
+        if metadata.get("knowledge_base_ids"):
+            self.warnings.append("knowledge_base_ids are not connected to any retrieval")
+
+        function_nodes = [
+            node for node in self.graph.nodes.values() if node.node_type == NodeType.FUNCTION
+        ]
+        tool_table = {
+            tool_id: self._tool_entry(tool_id)
+            for tool_id in dict.fromkeys(
+                cast(str, node.metadata["tool_id"])
+                for node in function_nodes
+                if node.metadata.get("tool_id") in self.tools
+            )
+        }
+
+        lines = [f"GENERAL_PROMPT = {_literal(str(metadata.get('general_prompt') or ''))}", ""]
+        lines.extend(
+            _constant("DEFAULT_DYNAMIC_VARIABLES", metadata.get("default_dynamic_variables") or {})
+        )
+        lines.append(f"START_SPEAKER = {str(metadata.get('start_speaker') or 'agent')!r}")
+        lines.append("")
+        lines.extend(_constant("AGENT_CONFIG", config))
+        lines.extend(_constant("TOOLS", tool_table))
+        lines.extend(_constant("CONVERSION_WARNINGS", self.warnings))
+        return lines
+
+    def _tool_entry(self, tool_id: str) -> dict[str, Any]:
+        tool = self.tools[tool_id]
+        return {
+            "name": tool.name,
+            "description": tool.description,
+            "url_env": _url_env(tool),
+            "url": tool.url or "",
+            "method": str(tool.metadata.get("method") or "POST").upper(),
+            "headers": tool.metadata.get("headers") or {},
+            "query_params": tool.metadata.get("query_params") or {},
+            "timeout_ms": tool.metadata.get("timeout_ms") or 30000,
+            "args_at_root": bool(tool.metadata.get("args_at_root")),
+            "response_variables": tool.metadata.get("response_variables") or {},
+            "parameters": tool.parameters,
+        }
+
+    def _global_tool(self, node: AgentNode) -> list[str]:
+        setting = node.global_node_setting
+        assert setting is not None
+        ident = self.idents[node.id]
+        lines = [
+            "",
+            "@function_tool",
+            f"async def global_{ident}(ctx: RunContext):",
+            f"    {self._description(node, setting.condition, f'Switch to {node.id}')}",
+        ]
+        if setting.go_back_conditions:
+            if self._is_pass_through(node.id):
+                self.warnings.append(
+                    f"global node {node.id} has go-back conditions but is not a conversation "
+                    "node; the conversation does not return to the originating node"
+                )
+            else:
+                lines.append("    ctx.userdata.origin_stack.append(ctx.userdata.current_node)")
+        lines.append(f"    return {self._target(node.id, 'ctx.session', 'ctx.userdata')}")
+        lines.append("")
+        return lines
+
+    def _global_tool_registry(self) -> list[str]:
+        lines = ["", "GLOBAL_TOOLS = {"]
+        for node in self.graph.nodes.values():
+            if node.global_node_setting is not None:
+                lines.append(f"    {node.id!r}: global_{self.idents[node.id]},")
+        lines.extend(["}", ""])
+        return lines
+
+    def _agent_registry(self) -> list[str]:
+        lines = ["", "NODE_AGENTS = {"]
+        for node in self.graph.nodes.values():
+            if node.node_type not in _PASS_THROUGH_TYPES:
+                lines.append(f"    {node.id!r}: Agent_{self.idents[node.id]},")
+        lines.extend(["}", ""])
+        return lines
+
+    def _class_header(self, node: AgentNode, with_tools: bool) -> list[str]:
+        lines = [
+            "",
+            f"class Agent_{self.idents[node.id]}(Agent):",
+            f"    node_id = {node.id!r}",
+            "",
+            "    def __init__(self, state: CallState):",
+            "        super().__init__(",
+            f"            instructions=compose_instructions({_literal(node.state_prompt)}, state),",
+            "            chat_ctx=state.history(),",
+        ]
+        if with_tools:
+            lines.append(f"            tools=global_tools({node.id!r}),")
+        lines.append("        )")
+        return lines
+
+    def _agent_class(self, node: AgentNode) -> list[str]:
+        if node.node_type == NodeType.END:
+            return self._end_class(node)
+        if node.node_type == NodeType.TRANSFER:
+            return self._transfer_class(node)
+        return self._conversation_class(node)
+
+    def _end_class(self, node: AgentNode) -> list[str]:
+        lines = self._class_header(node, with_tools=False)
+        lines.extend(["", "    async def on_enter(self):"])
+        if node.state_prompt.strip():
+            lines.append("        await speak(self)")
+        lines.extend(["        await hang_up()", ""])
+        return lines
+
+    def _transfer_class(self, node: AgentNode) -> list[str]:
+        destination, option = self._transfer_settings(node)
+        number = str(destination.get("number") or "")
+        if destination.get("type") == "inferred" or not number:
+            self.warnings.append(
+                f"transfer node {node.id}: no predefined number; the transfer will fail until "
+                "a destination is filled in"
+            )
+        if destination.get("extension"):
+            number = f"{number};ext={destination['extension']}"
+            self.warnings.append(
+                f"transfer node {node.id}: the extension is sent as a tel: ;ext= parameter, "
+                "which the SIP trunk must honour"
+            )
+        if option.get("type") not in (None, "cold_transfer"):
+            self.warnings.append(
+                f"transfer node {node.id}: {option.get('type')} is performed as a cold SIP "
+                "REFER transfer"
+            )
+        if self._valid(node, node.transitions):
+            self.warnings.append(f"transfer node {node.id}: outgoing transitions are ignored")
+
+        lines = self._class_header(node, with_tools=False)
+        lines.extend(["", "    async def on_enter(self):"])
+        if node.state_prompt.strip():
+            lines.append("        await speak(self)")
+        failed = cast(dict[str, Any], node.metadata.get("transfer_failed_edge") or {})
+        failed_target = failed.get("destination_node_id")
+        if failed_target in self.graph.nodes:
+            target = self._target(cast(str, failed_target), "self.session", "self.session.userdata")
+            lines.extend(
+                [
+                    f"        if not await transfer_call(self.session, {number!r}):",
+                    f"            hand_off(self.session, {target})",
+                ]
+            )
         else:
-            condition = transition.condition.value.replace('"""', '\\"\\"\\"')
+            lines.append(f"        await transfer_call(self.session, {number!r})")
+        lines.append("")
+        return lines
+
+    def _transfer_settings(self, node: AgentNode) -> tuple[dict[str, Any], dict[str, Any]]:
+        if "transfer_destination" in node.metadata:
+            source = node.metadata
+        else:
+            transfer_tools = [tool for tool in node.tools if tool.type == "transfer_call"]
+            source = transfer_tools[0].metadata if len(transfer_tools) == 1 else {}
+        return (
+            cast(dict[str, Any], source.get("transfer_destination") or {}),
+            cast(dict[str, Any], source.get("transfer_option") or {}),
+        )
+
+    def _conversation_class(self, node: AgentNode) -> list[str]:
+        transitions = self._valid(node, node.transitions)
+        always = [t for t in transitions if t.condition.type == "always"]
+        equations = [t for t in transitions if t.condition.type == "equation"]
+        prompted = [t for t in transitions if t.condition.type in ("llm_prompt", "tool_call")]
+        if len(always) > 1:
+            self.warnings.append(f"node {node.id}: only the first always transition is used")
+
+        lines = self._class_header(node, with_tools=True)
+        lines.extend(["", "    async def on_enter(self):"])
+        if always:
+            target = self._target(always[0].target_node_id, "self.session", "self.session.userdata")
+            lines.extend(["        await speak(self)", f"        hand_off(self.session, {target})"])
+        else:
+            lines.append("        enter_node(self)")
+
+        if equations:
+            lines.extend(
+                [
+                    "",
+                    "    async def on_user_turn_completed(self, turn_ctx, new_message):",
+                    "        variables = self.session.userdata.variables",
+                ]
+            )
+            for transition in equations:
+                target = self._target(
+                    transition.target_node_id, "self.session", "self.session.userdata"
+                )
+                lines.extend(
+                    [
+                        f"        if {_condition_expr(transition.condition)}:",
+                        "            await hand_off_on_user_turn(",
+                        f"                self.session, {target}, turn_ctx, new_message",
+                        "            )",
+                        "            return",
+                    ]
+                )
+
+        used: set[str] = set()
+        for transition in prompted:
+            target_id = transition.target_node_id
+            prefix = "route_via" if self.graph.nodes[target_id].is_logic_node() else "route_to"
+            name = self._unique(f"{prefix}_{self.idents[target_id]}", used)
+            description = self._description(
+                node, transition.condition.value, f"Transition to {target_id}"
+            )
             lines.extend(
                 [
                     "",
                     "    @function_tool",
-                    f"    async def route_to_{target_id}(self, ctx: RunContext):",
-                    f'        """{condition}"""',
-                    f"        return Agent_{target_id}(), ''",
+                    f"    async def {name}(self, ctx: RunContext):",
+                    f"        {description}",
+                    f"        return {self._target(target_id, 'ctx.session', 'ctx.userdata')}",
                 ]
             )
 
-    return lines
+        if node.global_node_setting is not None:
+            for go_back in node.global_node_setting.go_back_conditions:
+                name = self._unique("go_back", used)
+                description = self._description(
+                    node, go_back.condition.value, "Return to the previous topic"
+                )
+                lines.extend(
+                    [
+                        "",
+                        "    @function_tool",
+                        f"    async def {name}(self, ctx: RunContext):",
+                        f"        {description}",
+                        "        return await return_to_origin(ctx.session)",
+                    ]
+                )
 
+        lines.append("")
+        return lines
 
-def _generate_logic_routing(
-    logic_node_id: str,
-    logic_node: AgentNode,
-) -> list[str]:
-    """Generate deterministic if/elif/else routing for a logic split node."""
-    lines = [
-        "",
-        f"    # Deterministic routing via logic split: {logic_node_id}",
-        "    @function_tool",
-        f"    async def route_via_{logic_node_id}(self, ctx: RunContext):",
-        '        """Deterministic routing based on variable conditions."""',
-        "        variables = ctx.get('dynamic_variables', {})",
-    ]
+    def _unique(self, base: str, used: set[str]) -> str:
+        name = base
+        suffix = 2
+        while name in used:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        used.add(name)
+        return name
 
-    first = True
-    for transition in logic_node.transitions:
-        target_id = transition.target_node_id
-        if transition.condition.type == "always":
-            lines.append("        else:")
-            lines.append(f"            return Agent_{target_id}(), ''")
-        elif transition.condition.type == "equation":
-            keyword = "if" if first else "elif"
-            condition_expr = _equation_to_python(transition)
-            lines.append(f"        {keyword} {condition_expr}:")
-            lines.append(f"            return Agent_{target_id}(), ''")
-            first = False
+    def _enter_function(self, node: AgentNode) -> list[str]:
+        lines = [
+            "",
+            f"async def enter_{self.idents[node.id]}(session: AgentSession) -> Agent | None:",
+        ]
+        if node.node_type == NodeType.EXTRACT and node.variables_to_extract:
+            specs = [spec.model_dump() for spec in node.variables_to_extract]
+            rendered = pformat(specs, width=88, sort_dicts=False).replace("\n", "\n        ")
+            lines.extend(
+                [
+                    "    await extract_variables(",
+                    "        session,",
+                    f"        {rendered},",
+                    "    )",
+                ]
+            )
+        if node.node_type == NodeType.FUNCTION:
+            lines.extend(self._tool_call(node))
 
-    return lines
+        lines.append("    variables = session.userdata.variables")
+        fallback: Transition | None = None
+        for transition in self._valid(node, node.transitions):
+            target = self._target(transition.target_node_id, "session", "session.userdata")
+            if transition.condition.type == "always":
+                fallback = fallback or transition
+            elif transition.condition.type == "equation":
+                if not transition.condition.equations:
+                    self.warnings.append(
+                        f"node {node.id}: equation transition to {transition.target_node_id} "
+                        "has no structured clauses and never fires"
+                    )
+                lines.extend(
+                    [
+                        f"    if {_condition_expr(transition.condition)}:",
+                        f"        return {target}",
+                    ]
+                )
+            else:
+                self.warnings.append(
+                    f"node {node.id}: {transition.condition.type} transition to "
+                    f"{transition.target_node_id} cannot be evaluated on a "
+                    f"{node.node_type.value} node and was dropped"
+                )
+        if fallback is not None:
+            target = self._target(fallback.target_node_id, "session", "session.userdata")
+            lines.append(f"    return {target}")
+        else:
+            lines.append("    return None")
+        lines.append("")
+        return lines
 
+    def _tool_call(self, node: AgentNode) -> list[str]:
+        tool_id = node.metadata.get("tool_id")
+        if tool_id not in self.tools:
+            self.warnings.append(
+                f"function node {node.id}: no tool is bound to the node, so nothing is invoked"
+            )
+            return []
+        tool = self.tools[cast(str, tool_id)]
+        if not tool.url:
+            self.warnings.append(
+                f"function node {node.id}: tool {tool.name} has no URL; set {_url_env(tool)}"
+            )
+        if node.metadata.get("speak_during_execution") or tool.metadata.get(
+            "speak_during_execution"
+        ):
+            self.warnings.append(
+                f"function node {node.id}: speak_during_execution is not reproduced"
+            )
+        wait = node.metadata.get("wait_for_result", True) is not False
+        return [f"    await call_tool(session, {tool_id!r}, wait_for_result={wait})"]
 
-def _equation_to_python(transition: Transition) -> str:
-    """Convert equation transition to a Python condition expression."""
-    if transition.condition.equations:
-        parts: list[str] = []
-        for eq in transition.condition.equations:
-            parts.append(f"variables.get('{eq.left}') {eq.operator} '{eq.right}'")
-        return " and ".join(parts)
-    return f"# {transition.condition.value}"
+    def _entry_point(self) -> list[str]:
+        entry_id = self.graph.entry_node_id
+        lines = [
+            "",
+            "async def get_entry_agent(session: AgentSession) -> Agent:",
+            "    state = session.userdata",
+            "    state.session = session",
+            "    for warning in CONVERSION_WARNINGS:",
+            "        logger.warning(warning)",
+        ]
+        if self._is_pass_through(entry_id):
+            message = f"entry node {entry_id} matched no transition"
+            lines.extend(
+                [
+                    f"    agent = await enter_{self.idents[entry_id]}(session)",
+                    "    if agent is None:",
+                    f"        raise RuntimeError({message!r})",
+                    "    return agent",
+                ]
+            )
+        else:
+            lines.append(f"    return Agent_{self.idents[entry_id]}(state)")
+        return lines

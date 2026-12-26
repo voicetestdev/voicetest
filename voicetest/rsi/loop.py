@@ -300,6 +300,7 @@ def compare_replays(
     )
     return CallOutcome(
         source_result_id=call.result_id,
+        test_name=baseline.test_name,
         target=bool(call.target_keys),
         patched_status=None if patched is None else replayed.result.status,
         error=None if patched is None else replayed.error,

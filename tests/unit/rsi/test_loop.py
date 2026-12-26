@@ -268,6 +268,15 @@ class TestFixLoop:
         assert other.metrics[0].outcome == MetricOutcomeKind.REGRESSED
         assert other.metrics[0].diverged is False
 
+    async def test_outcomes_name_every_call_by_its_test(self):
+        def behaviour(prompt, call_id, n):
+            return [_metric(REFUND, _refund_fixed(prompt)), _metric(POLITE, True)], []
+
+        inp = _input([_target(), _other()], suggestion=_fix(REFUNDS), max_iterations=1)
+        outcome, _ = await _run(FakeReplayer(behaviour), FakeFixer(), inp)
+
+        assert [c.test_name for c in outcome.attempts[0].outcomes] == ["t1", "o1"]
+
     async def test_regression_after_node_path_divergence_is_reported_but_not_decisive(self):
         def behaviour(prompt, call_id, n):
             fixed = _refund_fixed(prompt)

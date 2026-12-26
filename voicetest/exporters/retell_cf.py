@@ -369,13 +369,25 @@ def _convert_node(
 
     if node.node_type == NodeType.TRANSFER:
         transfer_tool = next((t for t in node.tools if t.type == "transfer_call"), None)
-        if transfer_tool:
-            result["transfer_destination"] = transfer_tool.metadata.get(
+        transfer_source = (
+            node.metadata
+            if "transfer_destination" in node.metadata or transfer_tool is None
+            else transfer_tool.metadata
+        )
+        if transfer_tool or "transfer_destination" in node.metadata:
+            result["transfer_destination"] = transfer_source.get(
                 "transfer_destination", _DEFAULT_TRANSFER_DESTINATION
             )
-            result["transfer_option"] = transfer_tool.metadata.get(
+            result["transfer_option"] = transfer_source.get(
                 "transfer_option", _DEFAULT_TRANSFER_OPTION
             )
+        if "transfer_failed_edge" in node.metadata:
+            result["edge"] = node.metadata["transfer_failed_edge"]
+
+    if node.node_type == NodeType.FUNCTION:
+        for key in ("tool_id", "tool_type", "wait_for_result", "speak_during_execution"):
+            if key in node.metadata:
+                result[key] = node.metadata[key]
 
     if node.variables_to_extract:
         result["variables"] = [
@@ -481,6 +493,20 @@ def _collect_all_tools(graph: AgentGraph) -> list[ToolDefinition]:
     return tools
 
 
+_TOOL_PASSTHROUGH_FIELDS = (
+    "method",
+    "headers",
+    "query_params",
+    "parameter_type",
+    "timeout_ms",
+    "response_variables",
+    "args_at_root",
+    "speak_during_execution",
+    "speak_after_execution",
+    "execution_message_description",
+)
+
+
 def _convert_tool(tool: ToolDefinition) -> dict[str, Any]:
     """Convert a ToolDefinition to Retell Conversation Flow tool format."""
     result: dict[str, Any] = {
@@ -494,6 +520,9 @@ def _convert_tool(tool: ToolDefinition) -> dict[str, Any]:
         result["url"] = tool.url
     if tool.tool_id:
         result["tool_id"] = tool.tool_id
+    for key in _TOOL_PASSTHROUGH_FIELDS:
+        if key in tool.metadata:
+            result[key] = tool.metadata[key]
     return result
 
 

@@ -1,0 +1,202 @@
+{
+  "agent_id": "",
+  "voice_id": "11labs-Example",
+  "language": "en-US",
+  "max_call_duration_ms": 600000,
+  "end_call_after_silence_ms": 30000,
+  "webhook_url": "https://example.invalid/webhook",
+  "post_call_analysis_model": "gpt-4o-mini",
+  "post_call_analysis_data": [
+    {"type": "string", "name": "outcome", "description": "How the call ended"}
+  ],
+  "response_engine": {"type": "conversation-flow", "conversation_flow_id": "cf_branch_entry"},
+  "conversationFlow": {
+    "conversation_flow_id": "cf_branch_entry",
+    "version": 1,
+    "start_node_id": "call_type_router",
+    "start_speaker": "agent",
+    "global_prompt": "You are {{agent_name}}, calling for Example Pharmacy.\nThis call is recorded.",
+    "default_dynamic_variables": {"agent_name": "Sam", "call_type": "refill"},
+    "nodes": [
+      {
+        "id": "call_type_router",
+        "type": "branch",
+        "name": "Call Type Router",
+        "edges": [
+          {
+            "id": "edge-router-survey",
+            "destination_node_id": "survey_intro",
+            "transition_condition": {
+              "type": "equation",
+              "operator": "||",
+              "equations": [
+                {"left": "{{call_type}}", "operator": "==", "right": "survey"},
+                {"left": "{{call_type}}", "operator": "contains", "right": "feedback"}
+              ]
+            }
+          }
+        ],
+        "else_edge": {
+          "id": "edge-router-else",
+          "destination_node_id": "ask_dob",
+          "transition_condition": {"type": "prompt", "prompt": "Else"}
+        }
+      },
+      {
+        "id": "survey_intro",
+        "type": "conversation",
+        "name": "Survey Intro",
+        "instruction": {"type": "prompt", "text": "Tell {{patient_name}} this is a short survey."},
+        "edges": [],
+        "always_edge": {
+          "id": "edge-survey-always",
+          "destination_node_id": "goodbye",
+          "transition_condition": {"type": "prompt", "prompt": "Always"}
+        }
+      },
+      {
+        "id": "ask_dob",
+        "type": "conversation",
+        "name": "Ask DOB",
+        "instruction": {"type": "prompt", "text": "Ask {{patient_name}} for their date of birth."},
+        "edges": [
+          {
+            "id": "edge-dob-given",
+            "destination_node_id": "dob_extract",
+            "transition_condition": {"type": "prompt", "prompt": "Caller stated a date of birth"}
+          },
+          {
+            "id": "edge-dob-corrected",
+            "destination_node_id": "dob_extract",
+            "transition_condition": {"type": "prompt", "prompt": "Caller corrected their date of birth"}
+          }
+        ]
+      },
+      {
+        "id": "dob_extract",
+        "type": "extract_dynamic_variables",
+        "name": "DOB Extract",
+        "variables": [
+          {"name": "stated_dob", "description": "Date of birth as YYYY-MM-DD", "type": "string"}
+        ],
+        "edges": [
+          {
+            "id": "edge-dob-match",
+            "destination_node_id": "fulfillment",
+            "transition_condition": {
+              "type": "equation",
+              "operator": "&&",
+              "equations": [
+                {"left": "{{stated_dob}}", "operator": "==", "right": "{{patient_dob}}"}
+              ]
+            }
+          }
+        ],
+        "else_edge": {
+          "id": "edge-dob-else",
+          "destination_node_id": "transfer_to_person",
+          "transition_condition": {"type": "prompt", "prompt": "Else"}
+        }
+      },
+      {
+        "id": "fulfillment",
+        "type": "conversation",
+        "name": "Fulfillment",
+        "instruction": {"type": "prompt", "text": "Confirm the refill with the caller."},
+        "edges": [
+          {
+            "id": "edge-fulfillment-confirmed",
+            "destination_node_id": "post_to_pms",
+            "transition_condition": {"type": "prompt", "prompt": "Caller confirmed the refill"}
+          }
+        ]
+      },
+      {
+        "id": "post_to_pms",
+        "type": "function",
+        "name": "Post To PMS",
+        "tool_id": "tool_note_001",
+        "tool_type": "local",
+        "wait_for_result": true,
+        "speak_during_execution": false,
+        "edges": [
+          {
+            "id": "edge-pms-ok",
+            "destination_node_id": "goodbye",
+            "transition_condition": {
+              "type": "equation",
+              "operator": "&&",
+              "equations": [{"left": "{{note_status}}", "operator": "==", "right": "saved"}]
+            }
+          }
+        ],
+        "else_edge": {
+          "id": "edge-pms-else",
+          "destination_node_id": "transfer_to_person",
+          "transition_condition": {"type": "prompt", "prompt": "Else"}
+        }
+      },
+      {
+        "id": "transfer_to_person",
+        "type": "transfer_call",
+        "name": "Transfer To Person",
+        "instruction": {"type": "prompt", "text": "Tell the caller you are transferring them."},
+        "transfer_destination": {"type": "predefined", "number": "{{pharmacy_phone}}", "extension": "204"},
+        "transfer_option": {"type": "cold_transfer", "show_transferee_as_caller": true},
+        "edge": {
+          "id": "edge-transfer-failed",
+          "destination_node_id": "goodbye",
+          "transition_condition": {"type": "prompt", "prompt": "Transfer failed"}
+        },
+        "edges": []
+      },
+      {
+        "id": "end_check",
+        "type": "conversation",
+        "name": "End Check",
+        "instruction": {"type": "prompt", "text": "Confirm the caller wants to end the call."},
+        "edges": [
+          {
+            "id": "edge-end-confirmed",
+            "destination_node_id": "goodbye",
+            "transition_condition": {"type": "prompt", "prompt": "Caller confirmed"}
+          }
+        ],
+        "global_node_setting": {
+          "condition": "Caller asks to stop or hang up",
+          "go_back_conditions": [
+            {
+              "id": "go-back-end-check",
+              "transition_condition": {"type": "prompt", "prompt": "Caller wants to continue"}
+            }
+          ]
+        }
+      },
+      {
+        "id": "goodbye",
+        "type": "end",
+        "name": "Goodbye",
+        "instruction": {"type": "prompt", "text": "Thank the caller and say goodbye."},
+        "edges": []
+      }
+    ],
+    "tools": [
+      {
+        "type": "custom",
+        "tool_id": "tool_note_001",
+        "name": "transcript-to-note",
+        "description": "Save a note about the call.",
+        "url": "https://example.invalid/notes",
+        "method": "POST",
+        "headers": {"X-Source": "voice"},
+        "timeout_ms": 5000,
+        "response_variables": {"note_status": "result.status"},
+        "parameters": {
+          "type": "object",
+          "properties": {"summary": {"type": "string"}},
+          "required": ["summary"]
+        }
+      }
+    ]
+  }
+}

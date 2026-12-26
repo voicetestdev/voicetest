@@ -1197,3 +1197,34 @@ class TestRetellImporterWrappedFormat:
         assert graph.source_type == "retell"
         assert graph.entry_node_id == "greeting"
         assert len(graph.nodes) == 4
+
+
+class TestRetellImporterNodeSideEffectFields:
+    @pytest.fixture
+    def graph(self):
+        fixture = Path(__file__).parents[2] / "fixtures/retell/sample_config_branch_entry.json"
+        return RetellImporter().import_agent(fixture)
+
+    def test_function_node_keeps_tool_binding(self, graph):
+        metadata = graph.nodes["post_to_pms"].metadata
+        assert metadata["tool_id"] == "tool_note_001"
+        assert metadata["wait_for_result"] is True
+        assert metadata["speak_during_execution"] is False
+
+    def test_transfer_node_keeps_destination_and_failure_edge(self, graph):
+        metadata = graph.nodes["transfer_to_person"].metadata
+        assert metadata["transfer_destination"] == {
+            "type": "predefined",
+            "number": "{{pharmacy_phone}}",
+            "extension": "204",
+        }
+        assert metadata["transfer_option"]["type"] == "cold_transfer"
+        assert metadata["transfer_failed_edge"]["destination_node_id"] == "goodbye"
+        assert graph.nodes["transfer_to_person"].transitions == []
+
+    def test_tool_keeps_request_settings(self, graph):
+        tool = graph.nodes["post_to_pms"].tools[0]
+        assert tool.metadata["method"] == "POST"
+        assert tool.metadata["headers"] == {"X-Source": "voice"}
+        assert tool.metadata["timeout_ms"] == 5000
+        assert tool.metadata["response_variables"] == {"note_status": "result.status"}
