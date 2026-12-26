@@ -38,6 +38,19 @@ voicetest export --agent retell-llm-agent.json --format vapi-assistant > vapi-ag
 
 Retell LLM support covers single-prompt agents: a general prompt and general tools. Retell has retired multi-prompt agents (Retell LLM with `states`); convert one in Retell with **Convert to conversation flow** and import the result. Exporting an agent with more than one conversation node to `retell-llm` fails; export it as `retell-cf` instead.
 
+### LiveKit export
+
+`--format livekit` writes a Python module of LiveKit agents, one per conversation node. Start a session with `AgentSession(userdata=new_call_state(dynamic_variables), ...)` and `await get_entry_agent(session)`. `CONVERSION_WARNINGS` lists source settings the module doesn't reproduce, and `AGENT_CONFIG` carries them for your worker to apply.
+
+Custom tools send the same HTTP request Retell does, with a `call` object built from the LiveKit session: call ID, phone numbers and direction from the SIP participant, transcript, and dynamic variables. They retry up to the tool's `max_retry`, time out after `timeout_ms` per attempt, and record `success` or `failure` in the tool's status variable. Two environment variables control them:
+
+| Variable                         | Purpose                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VOICETEST_TOOL_URL_<TOOL_NAME>` | Overrides the tool's URL, for example `VOICETEST_TOOL_URL_LOOKUP_ORDER`.                                                                                                                                                                                                                                                  |
+| `VOICETEST_TOOL_SIGNING_KEY`     | Signs each request with `X-Retell-Signature`, as Retell does, so endpoints that check it with `Retell.verify` accept the call. Retell signs with your Retell API key, so setting this puts that key on the LiveKit worker. A shared secret in the tool's headers, such as `Authorization: Bearer {{token}}`, avoids that. |
+
+Static sentences are spoken with `session.say()`, which needs a text-to-speech model. Without one, the agent asks the LLM to repeat the sentence exactly, and logs a warning.
+
 ## Platform integration
 
 voicetest connects directly to voice platforms to import and push agent configurations.

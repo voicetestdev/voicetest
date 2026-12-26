@@ -1295,3 +1295,22 @@ class TestRetellSpokenInstructions:
         assert graph.nodes["bye"].instruction_type == "static_text"
         assert graph.nodes["main"].instruction_type == "prompt"
         assert node["instruction"] == {"type": "static_text", "text": "Goodbye!"}
+
+
+class TestRetellToolRequestSettings:
+    def test_retry_and_status_variable_round_trip(self):
+        tool = {
+            "type": "custom",
+            "name": "lookup_order",
+            "tool_id": "tool_lookup",
+            "description": "Look up an order",
+            "url": "https://example.com/orders",
+            "max_retry": 3,
+            "execution_status_variable": "lookup_result",
+        }
+        graph = RetellImporter().import_agent({**_flow(), "tools": [tool]})
+
+        assert graph.nodes["main"].tools[0].metadata["max_retry"] == 3
+        exported = export_retell_cf(graph)["tools"][0]
+        assert exported["max_retry"] == 3
+        assert exported["execution_status_variable"] == "lookup_result"

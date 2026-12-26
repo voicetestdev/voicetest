@@ -511,6 +511,8 @@ _TOOL_PASSTHROUGH_FIELDS = (
     "speak_during_execution",
     "speak_after_execution",
     "execution_message_description",
+    "max_retry",
+    "execution_status_variable",
 )
 
 

@@ -146,15 +146,14 @@ class LiveKitImporter:
         tools: list[ToolDefinition] = []
         transitions: list[Transition] = []
 
-        attributes = {
+        constants = {
             target.id: item.value.value
             for item in class_def.body
-            if isinstance(item, ast.Assign)
-            and isinstance(item.value, ast.Constant)
-            and isinstance(item.value.value, str)
+            if isinstance(item, ast.Assign) and isinstance(item.value, ast.Constant)
             for target in item.targets
             if isinstance(target, ast.Name)
         }
+        attributes = {name: value for name, value in constants.items() if isinstance(value, str)}
         for item in class_def.body:
             if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
                 if item.name == "__init__":
@@ -169,6 +168,7 @@ class LiveKitImporter:
         return AgentNode(
             id=node_id,
             state_prompt=instructions,
+            instruction_type="static_text" if constants.get("static") is True else "prompt",
             node_type=NodeType.CONVERSATION,
             tools=tools,
             transitions=transitions,

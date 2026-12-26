@@ -214,3 +214,28 @@ class TestLiveKitConversion:
             graph.nodes["ask_dob"].state_prompt == "Ask {{patient_name}} for their date of birth."
         )
         assert graph.nodes["end_check"].transitions[0].target_node_id == "goodbye"
+
+
+class TestStaticTextRoundTrip:
+    def test_static_node_reimports_as_static(self):
+        graph = AgentGraph(
+            nodes={
+                "greeting": AgentNode(
+                    id="greeting",
+                    state_prompt="This call is recorded.",
+                    instruction_type="static_text",
+                    node_type=NodeType.CONVERSATION,
+                ),
+                "help": AgentNode(
+                    id="help", state_prompt="Help the caller.", node_type=NodeType.CONVERSATION
+                ),
+            },
+            entry_node_id="greeting",
+            source_type="custom",
+        )
+
+        reimported = LiveKitImporter().import_agent({"code": export_livekit_code(graph)})
+
+        assert reimported.nodes["greeting"].instruction_type == "static_text"
+        assert reimported.nodes["greeting"].state_prompt == "This call is recorded."
+        assert reimported.nodes["help"].instruction_type == "prompt"

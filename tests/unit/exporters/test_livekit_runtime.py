@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ from livekit.agents.llm.tool_context import get_raw_function_info
 from livekit.agents.llm.tool_context import is_raw_function_tool
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 import pytest
+from retell.lib.webhook_auth import verify
 
 from voicetest.engine.equations import evaluate_equation
 from voicetest.exporters.livekit_codegen import export_livekit_code
@@ -102,7 +104,7 @@ class ScriptedLLM(llm.LLM):
         return ScriptedStream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
 
 
-SINGLE_PROMPT = {
+SINGLE_PROMPT: dict[str, Any] = {
     "llm_id": "llm_orders",
     "general_prompt": "Help {{patient_name}} with their order.",
     "general_tools": [
@@ -151,17 +153,67 @@ def generated(tmp_path: Path):
     del sys.modules[module.__name__]
 
 
+STATIC_GREETING = {
+    "start_node_id": "greeting",
+    "nodes": [
+        {
+            "id": "greeting",
+            "type": "conversation",
+            "instruction": {
+                "type": "static_text",
+                "text": "This call is recorded, {{patient_name}}.",
+            },
+            "edges": [],
+        }
+    ],
+}
+
+
 @pytest.fixture
-def single_prompt(tmp_path: Path):
-    code = export_livekit_code(RetellLLMImporter().import_agent(SINGLE_PROMPT))
-    module = load_module(code, tmp_path / "generated_single_prompt_agent.py")
-    yield module
-    del sys.modules[module.__name__]
+def build(tmp_path: Path):
+    names: list[str] = []
+
+    def make(code: str) -> ModuleType:
+        module = load_module(code, tmp_path / f"generated_agent_{len(names)}.py")
+        names.append(module.__name__)
+        return module
+
+    yield make
+    for name in names:
+        del sys.modules[name]
+
+
+@pytest.fixture
+def single_prompt(build):
+    return build(export_livekit_code(RetellLLMImporter().import_agent(SINGLE_PROMPT)))
+
+
+def single_prompt_with(build, **settings: Any) -> ModuleType:
+    config = copy.deepcopy(SINGLE_PROMPT)
+    config["general_tools"][0].update(settings)
+    return build(export_livekit_code(RetellLLMImporter().import_agent(config)))
+
+
+async def serve(handler: Callable[..., Any], monkeypatch: pytest.MonkeyPatch) -> TestServer:
+    app = web.Application()
+    app.router.add_route("*", "/orders", handler)
+    server = TestServer(app)
+    await server.start_server()
+    monkeypatch.setenv("VOICETEST_TOOL_URL_LOOKUP_ORDER", str(server.make_url("/orders")))
+    return server
 
 
 @pytest.fixture
 def job(generated: ModuleType, monkeypatch: pytest.MonkeyPatch):
-    caller = SimpleNamespace(identity="sip-caller", kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP)
+    caller = SimpleNamespace(
+        identity="sip-caller",
+        kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP,
+        attributes={
+            "sip.phoneNumber": "+15550123",
+            "sip.trunkPhoneNumber": "+15550999",
+            "sip.ruleID": "SDR_inbound",
+        },
+    )
     context = SimpleNamespace(
         room=SimpleNamespace(name="room-1", remote_participants={"sip-caller": caller}),
         api=SimpleNamespace(
@@ -275,7 +327,19 @@ class TestFunctionNode:
         body = received[0]["body"]
         assert body["name"] == "transcript-to-note"
         assert body["args"]["summary"] == "refill confirmed"
-        assert body["call"]["call_id"] == "room-1"
+        call = body["call"]
+        assert call["call_id"] == "room-1"
+        assert call["call_type"] == "phone_call"
+        assert call["direction"] == "inbound"
+        assert call["from_number"] == "+15550123"
+        assert call["to_number"] == "+15550999"
+        assert call["call_status"] == "ongoing"
+        assert call["start_timestamp"] > 0
+        assert call["retell_llm_dynamic_variables"]["patient_name"] == "Alex"
+        assert "stated_dob" not in call["retell_llm_dynamic_variables"]
+        assert call["collected_dynamic_variables"]["stated_dob"] == "1990-01-02"
+        assert call["transcript_object"][0]["role"] == "agent"
+        assert call["transcript"].startswith("Agent: ")
         assert session.userdata.variables["note_status"] == "saved"
         await session.aclose()
         await server.close()
@@ -372,3 +436,114 @@ class TestConversationTools:
         assert received[0]["store"] == "north"
         await session.aclose()
         await server.close()
+
+
+class TestToolRequests:
+    async def test_signature_verifies_with_retell_sdk(self, build, job, monkeypatch):
+        verified: list[bool] = []
+
+        async def lookup(request: web.Request) -> web.Response:
+            body = await request.text()
+            signature = request.headers["X-Retell-Signature"]
+            verified.append(bool(verify(body, "key_test", signature)))
+            verified.append(bool(verify(body + " ", "key_test", signature)))
+            return web.json_response({"status": "shipped"})
+
+        server = await serve(lookup, monkeypatch)
+        monkeypatch.setenv("VOICETEST_TOOL_SIGNING_KEY", "key_test")
+        session = await start(single_prompt_with(build), ScriptedLLM())
+        await wait_for(lambda: bool(session.history.items))
+        session.generate_reply(user_input='CALL:lookup_order {"order_id": "A1"}')
+        await wait_for(lambda: len(verified) == 2)
+        assert verified == [True, False]
+        await session.aclose()
+        await server.close()
+
+    async def test_unsigned_without_key(self, build, job, monkeypatch):
+        headers: list[dict[str, str]] = []
+
+        async def lookup(request: web.Request) -> web.Response:
+            headers.append(dict(request.headers))
+            return web.json_response({"status": "shipped"})
+
+        server = await serve(lookup, monkeypatch)
+        session = await start(single_prompt_with(build), ScriptedLLM())
+        await wait_for(lambda: bool(session.history.items))
+        session.generate_reply(user_input='CALL:lookup_order {"order_id": "A1"}')
+        await wait_for(lambda: bool(headers))
+        assert "X-Retell-Signature" not in headers[0]
+        await session.aclose()
+        await server.close()
+
+    async def test_retries_then_records_success(self, build, job, monkeypatch):
+        attempts: list[int] = []
+
+        async def lookup(request: web.Request) -> web.Response:
+            attempts.append(1)
+            if len(attempts) < 3:
+                return web.Response(status=503)
+            return web.json_response({"status": "shipped"})
+
+        server = await serve(lookup, monkeypatch)
+        module = single_prompt_with(build, max_retry=2, execution_status_variable="lookup_result")
+        monkeypatch.setattr(module.random, "uniform", lambda low, high: 0.01)
+        session = await start(module, ScriptedLLM())
+        await wait_for(lambda: bool(session.history.items))
+        session.generate_reply(user_input='CALL:lookup_order {"order_id": "A1"}')
+        await wait_for(lambda: "lookup_result" in session.userdata.variables)
+        assert session.userdata.variables["lookup_result"] == "success"
+        assert session.userdata.variables["order_status"] == "shipped"
+        assert len(attempts) == 3
+        await session.aclose()
+        await server.close()
+
+    async def test_exhausted_retries_record_failure(self, build, job, monkeypatch):
+        attempts: list[int] = []
+
+        async def lookup(request: web.Request) -> web.Response:
+            attempts.append(1)
+            return web.Response(status=500)
+
+        server = await serve(lookup, monkeypatch)
+        module = single_prompt_with(build, max_retry=1, execution_status_variable="lookup_result")
+        monkeypatch.setattr(module.random, "uniform", lambda low, high: 0.01)
+        session = await start(module, ScriptedLLM())
+        await wait_for(lambda: bool(session.history.items))
+        session.generate_reply(user_input='CALL:lookup_order {"order_id": "A1"}')
+        await wait_for(lambda: "lookup_result" in session.userdata.variables)
+        assert session.userdata.variables["lookup_result"] == "failure"
+        assert len(attempts) == 2
+        await session.aclose()
+        await server.close()
+
+    async def test_get_sends_no_body_and_signs_empty_string(self, build, job, monkeypatch):
+        received: list[tuple[str, bool]] = []
+
+        async def lookup(request: web.Request) -> web.Response:
+            body = await request.text()
+            received.append(
+                (body, bool(verify("", "key_test", request.headers["X-Retell-Signature"])))
+            )
+            return web.json_response({"status": "shipped"})
+
+        server = await serve(lookup, monkeypatch)
+        monkeypatch.setenv("VOICETEST_TOOL_SIGNING_KEY", "key_test")
+        session = await start(single_prompt_with(build, method="GET"), ScriptedLLM())
+        await wait_for(lambda: bool(session.history.items))
+        session.generate_reply(user_input='CALL:lookup_order {"order_id": "A1"}')
+        await wait_for(lambda: bool(received))
+        assert received == [("", True)]
+        await session.aclose()
+        await server.close()
+
+
+class TestStaticText:
+    async def test_static_sentence_is_said_verbatim(self, build, job):
+        module = build(export_livekit_code(RetellImporter().import_agent(STATIC_GREETING)))
+        session = await start(module, ScriptedLLM())
+        await wait_for(lambda: bool(session.history.items))
+        message = session.history.items[0]
+        assert isinstance(message, llm.ChatMessage)
+        assert message.text_content == "This call is recorded, Alex."
+        assert "This call is recorded" not in str(session.current_agent.instructions)
+        await session.aclose()

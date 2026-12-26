@@ -106,6 +106,8 @@ class RetellTool(BaseModel):
     speak_during_execution: bool | None = None
     speak_after_execution: bool | None = None
     execution_message_description: str | None = None
+    max_retry: int | None = None
+    execution_status_variable: str | None = None
 
 
 _TOOL_METADATA_FIELDS = (
@@ -119,6 +121,8 @@ _TOOL_METADATA_FIELDS = (
     "speak_during_execution",
     "speak_after_execution",
     "execution_message_description",
+    "max_retry",
+    "execution_status_variable",
     "transfer_destination",
     "transfer_option",
 )

@@ -35,8 +35,12 @@ from dataclasses import dataclass
 from dataclasses import field
 import json
 import logging
+import hashlib
+import hmac
 import os
+import random
 import re
+import time
 from typing import Any
 
 import aiohttp
@@ -64,6 +68,9 @@ _background_tasks: set[asyncio.Task[Any]] = set()
 class CallState:
     variables: dict[str, Any] = field(default_factory=dict)
     config: dict[str, Any] = field(default_factory=dict)
+    initial_variables: dict[str, Any] = field(default_factory=dict)
+    collected_variables: dict[str, Any] = field(default_factory=dict)
+    start_timestamp: int = 0
     origin_stack: list[str] = field(default_factory=list)
     current_node: str = ""
     started: bool = False
@@ -77,10 +84,17 @@ def new_call_state(
     dynamic_variables: dict[str, Any] | None = None,
     agent_override: dict[str, Any] | None = None,
 ) -> CallState:
+    variables = {**DEFAULT_DYNAMIC_VARIABLES, **(dynamic_variables or {})}
     return CallState(
-        variables={**DEFAULT_DYNAMIC_VARIABLES, **(dynamic_variables or {})},
+        variables=variables,
         config={**AGENT_CONFIG, **(agent_override or {})},
+        initial_variables=dict(variables),
     )
+
+
+def collect(state: CallState, name: str, value: Any) -> None:
+    state.variables[name] = value
+    state.collected_variables[name] = value
 
 
 def render(text: str, variables: dict[str, Any]) -> str:
@@ -91,8 +105,8 @@ def render(text: str, variables: dict[str, Any]) -> str:
     return _VARIABLE.sub(replace, text)
 
 
-def compose_instructions(prompt: str, state: CallState) -> str:
-    parts = [part for part in (GENERAL_PROMPT, prompt) if part]
+def compose_instructions(prompt: str, state: CallState, static: bool = False) -> str:
+    parts = [part for part in (GENERAL_PROMPT, "" if static else prompt) if part]
     return render("\\n\\n".join(parts), state.variables)
 
 
@@ -174,7 +188,7 @@ def custom_tool(tool_id: str, variables: dict[str, Any]) -> Any:
     async def call(raw_arguments: dict[str, Any], ctx: RunContext):
         arguments = {**raw_arguments, **_constants(parameters)}
         result = await _request_tool(ctx.session, tool, arguments)
-        if tool["response_variables"]:
+        if tool["response_variables"] or tool["status_variable"]:
             await refresh(ctx.session.current_agent)
         return result
 
@@ -198,7 +212,9 @@ async def refresh(agent: Any) -> None:
     if not isinstance(agent, Agent) or not hasattr(agent, "prompt"):
         return
     state = agent.session.userdata
-    await agent.update_instructions(compose_instructions(agent.prompt, state))
+    await agent.update_instructions(
+        compose_instructions(agent.prompt, state, getattr(agent, "static", False))
+    )
     await agent.update_tools(
         [
             _rendered(getattr(agent, tool.__name__), state.variables)
@@ -215,6 +231,15 @@ def enter_node(agent: Agent) -> Any:
     state.started = True
     if first_turn and START_SPEAKER == "user":
         return None
+    if getattr(agent, "static", False):
+        text = render(agent.prompt, state.variables)
+        try:
+            return agent.session.say(text)
+        except RuntimeError:
+            logger.warning("no TTS model to say static text; asking the LLM to say it verbatim")
+            return agent.session.generate_reply(
+                instructions=f"Say exactly the following text and nothing else: {text}"
+            )
     return agent.session.generate_reply()
 
 
@@ -288,7 +313,7 @@ async def extract_variables(session: AgentSession, specs: list[dict[str, Any]]) 
             continue
         if isinstance(value, bool):
             value = "true" if value else "false"
-        state.variables[spec["name"]] = str(value)
+        collect(state, spec["name"], str(value))
 
 
 def _room_name() -> str:
@@ -298,13 +323,65 @@ def _room_name() -> str:
         return ""
 
 
-def _transcript(session: AgentSession) -> str:
-    lines = []
-    for item in session.history.items:
-        if getattr(item, "type", "") == "message" and item.role in ("user", "assistant"):
-            speaker = "Agent" if item.role == "assistant" else "User"
-            lines.append(f"{speaker}: {item.text_content or ''}")
-    return "\\n".join(lines)
+def _transcript_object(session: AgentSession) -> list[dict[str, str]]:
+    return [
+        {
+            "role": "agent" if item.role == "assistant" else "user",
+            "content": item.text_content or "",
+        }
+        for item in session.history.items
+        if getattr(item, "type", "") == "message" and item.role in ("user", "assistant")
+    ]
+
+
+def _sip_attributes() -> dict[str, str] | None:
+    try:
+        participants = get_job_context().room.remote_participants.values()
+    except RuntimeError:
+        return None
+    for participant in participants:
+        if participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP:
+            return dict(participant.attributes or {})
+    return None
+
+
+def call_object(session: AgentSession) -> dict[str, Any]:
+    state = session.userdata
+    utterances = _transcript_object(session)
+    speakers = {"agent": "Agent", "user": "User"}
+    call: dict[str, Any] = {
+        "call_id": _room_name(),
+        "call_type": "web_call",
+        "call_status": "ongoing",
+        "start_timestamp": state.start_timestamp,
+        "transcript": "\\n".join(
+            f"{speakers[entry['role']]}: {entry['content']}" for entry in utterances
+        ),
+        "transcript_object": utterances,
+        "retell_llm_dynamic_variables": state.initial_variables,
+        "collected_dynamic_variables": state.collected_variables,
+    }
+    for key in ("agent_id", "agent_version", "metadata"):
+        if state.config.get(key) is not None:
+            call[key] = state.config[key]
+    attributes = _sip_attributes()
+    if attributes is not None:
+        inbound = bool(attributes.get("sip.ruleID"))
+        caller = attributes.get("sip.phoneNumber", "")
+        trunk = attributes.get("sip.trunkPhoneNumber", "")
+        call.update(
+            call_type="phone_call",
+            direction="inbound" if inbound else "outbound",
+            from_number=caller if inbound else trunk,
+            to_number=trunk if inbound else caller,
+        )
+    return call
+
+
+def sign(body: str, key: str) -> str:
+    timestamp = str(int(time.time() * 1000))
+    digest = hmac.new(key.encode(), (body + timestamp).encode(), hashlib.sha256).hexdigest()
+    return f"v={timestamp},d={digest}"
 
 
 def _lookup(payload: Any, path: str) -> Any:
@@ -318,50 +395,65 @@ def _lookup(payload: Any, path: str) -> Any:
     return payload
 
 
+async def _send(
+    tool: dict[str, Any], method: str, url: str, headers: dict[str, str], params: dict[str, str],
+    body: str | None,
+) -> str:
+    timeout = aiohttp.ClientTimeout(total=tool["timeout_ms"] / 1000)
+    for attempt in range(tool["max_retry"] + 1):
+        if attempt:
+            await asyncio.sleep(min(0.5 * 2**attempt, 8.0) * random.uniform(0.5, 1.5))
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as http:
+                async with http.request(
+                    method, url, headers=headers, params=params or None, data=body
+                ) as response:
+                    response.raise_for_status()
+                    return await response.text()
+        except Exception:
+            logger.exception("tool %s failed (attempt %d)", tool["name"], attempt + 1)
+    raise RuntimeError(f"tool {tool['name']} failed")
+
+
 async def _request_tool(session: AgentSession, tool: dict[str, Any], args: dict[str, Any]) -> str:
     state = session.userdata
     url = os.environ.get(tool["url_env"]) or tool["url"]
+    status = tool["status_variable"]
     if not url:
         logger.error("tool %s has no URL; set %s", tool["name"], tool["url_env"])
+        if status:
+            collect(state, status, "failure")
         return "The tool is not configured."
-    payload: dict[str, Any] = args
-    if not tool["args_at_root"]:
-        payload = {
-            "name": tool["name"],
-            "args": args,
-            "call": {
-                "call_id": _room_name(),
-                "retell_llm_dynamic_variables": state.variables,
-                "transcript": _transcript(session),
-            },
-        }
-    method = tool["method"]
     variables = state.variables
     headers = {key: render(str(value), variables) for key, value in tool["headers"].items()}
     params = {key: render(str(value), variables) for key, value in tool["query_params"].items()}
-    timeout = aiohttp.ClientTimeout(total=tool["timeout_ms"] / 1000)
+    method = tool["method"]
+    body = None
+    if method not in ("GET", "DELETE"):
+        payload: dict[str, Any] = args
+        if not tool["args_at_root"]:
+            payload = {"name": tool["name"], "args": args, "call": call_object(session)}
+        body = json.dumps(payload)
+        headers.setdefault("Content-Type", "application/json")
+    signing_key = os.environ.get("VOICETEST_TOOL_SIGNING_KEY")
+    if signing_key:
+        headers["X-Retell-Signature"] = sign(body or "", signing_key)
     try:
-        async with aiohttp.ClientSession(timeout=timeout) as http:
-            async with http.request(
-                method,
-                render(url, state.variables),
-                headers=headers,
-                params=params or None,
-                json=None if method in ("GET", "DELETE") else payload,
-            ) as response:
-                response.raise_for_status()
-                text = await response.text()
-    except Exception:
-        logger.exception("tool %s failed", tool["name"])
+        text = await _send(tool, method, render(url, variables), headers, params, body)
+    except RuntimeError:
+        if status:
+            collect(state, status, "failure")
         return "The tool call failed."
+    if status:
+        collect(state, status, "success")
     try:
-        body = json.loads(text)
+        result = json.loads(text)
     except json.JSONDecodeError:
-        body = text
+        result = text
     for name, path in tool["response_variables"].items():
-        value = _lookup(body, path)
+        value = _lookup(result, path)
         if value is not None:
-            state.variables[name] = str(value)
+            collect(state, name, str(value))
     return text[:TOOL_RESULT_LIMIT]
 
 
@@ -648,7 +740,9 @@ class _Generator:
             "method": str(tool.metadata.get("method") or "POST").upper(),
             "headers": tool.metadata.get("headers") or {},
             "query_params": tool.metadata.get("query_params") or {},
-            "timeout_ms": tool.metadata.get("timeout_ms") or 30000,
+            "timeout_ms": tool.metadata.get("timeout_ms") or 120000,
+            "max_retry": int(tool.metadata.get("max_retry") or 0),
+            "status_variable": tool.metadata.get("execution_status_variable") or "",
             "args_at_root": bool(tool.metadata.get("args_at_root")),
             "response_variables": tool.metadata.get("response_variables") or {},
             "parameters": tool.parameters,
@@ -699,10 +793,11 @@ class _Generator:
             f"    node_id = {node.id!r}",
             "",
             f"    prompt = {_literal(node.state_prompt)}",
+            f"    static = {node.instruction_type == 'static_text'}",
             "",
             "    def __init__(self, state: CallState):",
             "        super().__init__(",
-            "            instructions=compose_instructions(self.prompt, state),",
+            "            instructions=compose_instructions(self.prompt, state, self.static),",
             "            chat_ctx=state.history(),",
         ]
         if with_tools:
@@ -944,6 +1039,7 @@ class _Generator:
             "async def get_entry_agent(session: AgentSession) -> Agent:",
             "    state = session.userdata",
             "    state.session = session",
+            "    state.start_timestamp = int(time.time() * 1000)",
             "    for warning in CONVERSION_WARNINGS:",
             "        logger.warning(warning)",
         ]
