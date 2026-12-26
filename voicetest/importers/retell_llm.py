@@ -43,7 +43,7 @@ def _extract_agent_envelope(config: dict[str, Any]) -> dict[str, Any]:
 class RetellLLMTool(BaseModel):
     """Retell LLM tool definition."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     type: str
     name: str
@@ -188,7 +188,7 @@ class RetellLLMImporter:
         Retell's LLM format declares built-in actions (end_call, transfer_call)
         as type=custom. This method resolves the actual type from the tool name."""
         tool_type = _resolve_tool_type(tool.name, tool.type)
-        metadata: dict[str, Any] = {}
+        metadata: dict[str, Any] = dict(tool.model_extra or {})
         if tool.transfer_destination:
             metadata["transfer_destination"] = tool.transfer_destination
         if tool.transfer_option:
@@ -198,6 +198,7 @@ class RetellLLMImporter:
             description=tool.description,
             parameters=tool.parameters or {},
             type=tool_type,
+            url=tool.url,
             metadata=metadata,
         )
 

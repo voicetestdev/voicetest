@@ -15,7 +15,8 @@ from voicetest.models.agent import TransitionCondition
 
 
 _PASS_THROUGH_TYPES = {NodeType.LOGIC, NodeType.EXTRACT, NodeType.FUNCTION}
-_PLACEHOLDER = re.compile(r"\{\{\s*\w+\s*\}\}")
+_UNCALLED_TOOL_TYPES = {"end_call", "transfer_call", "function_tool"}
+_FLOW_DEFINED_TOOL_SOURCES = {"retell"}
 
 _HEADER = '''"""Generated LiveKit agents from voicetest.
 
@@ -47,6 +48,8 @@ from livekit.agents import RunContext
 from livekit.agents import StopResponse
 from livekit.agents import function_tool
 from livekit.agents import get_job_context
+from livekit.agents.llm import find_function_tools
+from livekit.agents.llm.tool_context import get_function_info
 
 
 logger = logging.getLogger("voicetest.livekit")
@@ -128,6 +131,81 @@ def matches(left: str, operator: str, right: str, variables: dict[str, Any]) -> 
 
 def global_tools(node_id: str) -> list[Any]:
     return [tool for target, tool in GLOBAL_TOOLS.items() if target != node_id]
+
+
+def _render_schema(schema: Any, variables: dict[str, Any]) -> Any:
+    if isinstance(schema, dict):
+        return {
+            key: render(value, variables)
+            if key == "description" and isinstance(value, str)
+            else _render_schema(value, variables)
+            for key, value in schema.items()
+        }
+    if isinstance(schema, list):
+        return [_render_schema(item, variables) for item in schema]
+    return schema
+
+
+def _rendered(tool: Any, variables: dict[str, Any]) -> Any:
+    info = get_function_info(tool)
+    template = info.description or ""
+    description = render(template, variables)
+    if description == template:
+        return tool
+
+    async def call(ctx: RunContext):
+        return await tool(ctx)
+
+    return function_tool(call, name=info.name, description=description)
+
+
+def _constants(parameters: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: spec["const"]
+        for name, spec in (parameters.get("properties") or {}).items()
+        if isinstance(spec, dict) and "const" in spec
+    }
+
+
+def custom_tool(tool_id: str, variables: dict[str, Any]) -> Any:
+    tool = TOOLS[tool_id]
+    parameters = tool["parameters"] or {"type": "object", "properties": {}}
+
+    async def call(raw_arguments: dict[str, Any], ctx: RunContext):
+        arguments = {**raw_arguments, **_constants(parameters)}
+        result = await _request_tool(ctx.session, tool, arguments)
+        if tool["response_variables"]:
+            await refresh(ctx.session.current_agent)
+        return result
+
+    return function_tool(
+        call,
+        raw_schema={
+            "name": tool["name"],
+            "description": render(tool["description"], variables),
+            "parameters": _render_schema(parameters, variables),
+        },
+    )
+
+
+def node_tools(node_id: str, variables: dict[str, Any]) -> list[Any]:
+    return [_rendered(tool, variables) for tool in global_tools(node_id)] + [
+        custom_tool(tool_id, variables) for tool_id in NODE_TOOLS.get(node_id, ())
+    ]
+
+
+async def refresh(agent: Any) -> None:
+    if not isinstance(agent, Agent) or not hasattr(agent, "prompt"):
+        return
+    state = agent.session.userdata
+    await agent.update_instructions(compose_instructions(agent.prompt, state))
+    await agent.update_tools(
+        [
+            _rendered(getattr(agent, tool.__name__), state.variables)
+            for tool in find_function_tools(type(agent))
+        ]
+        + node_tools(agent.node_id, state.variables)
+    )
 
 
 def enter_node(agent: Agent) -> Any:
@@ -240,12 +318,12 @@ def _lookup(payload: Any, path: str) -> Any:
     return payload
 
 
-async def _request_tool(session: AgentSession, tool: dict[str, Any], args: dict[str, Any]) -> None:
+async def _request_tool(session: AgentSession, tool: dict[str, Any], args: dict[str, Any]) -> str:
     state = session.userdata
     url = os.environ.get(tool["url_env"]) or tool["url"]
     if not url:
         logger.error("tool %s has no URL; set %s", tool["name"], tool["url_env"])
-        return
+        return "The tool is not configured."
     payload: dict[str, Any] = args
     if not tool["args_at_root"]:
         payload = {
@@ -258,7 +336,9 @@ async def _request_tool(session: AgentSession, tool: dict[str, Any], args: dict[
             },
         }
     method = tool["method"]
-    headers = {key: render(str(value), state.variables) for key, value in tool["headers"].items()}
+    variables = state.variables
+    headers = {key: render(str(value), variables) for key, value in tool["headers"].items()}
+    params = {key: render(str(value), variables) for key, value in tool["query_params"].items()}
     timeout = aiohttp.ClientTimeout(total=tool["timeout_ms"] / 1000)
     try:
         async with aiohttp.ClientSession(timeout=timeout) as http:
@@ -266,18 +346,23 @@ async def _request_tool(session: AgentSession, tool: dict[str, Any], args: dict[
                 method,
                 render(url, state.variables),
                 headers=headers,
-                params=tool["query_params"] or None,
-                json=None if method == "GET" else payload,
+                params=params or None,
+                json=None if method in ("GET", "DELETE") else payload,
             ) as response:
                 response.raise_for_status()
-                body = await response.json(content_type=None)
+                text = await response.text()
     except Exception:
         logger.exception("tool %s failed", tool["name"])
-        return
+        return "The tool call failed."
+    try:
+        body = json.loads(text)
+    except json.JSONDecodeError:
+        body = text
     for name, path in tool["response_variables"].items():
         value = _lookup(body, path)
         if value is not None:
             state.variables[name] = str(value)
+    return text[:TOOL_RESULT_LIMIT]
 
 
 async def call_tool(session: AgentSession, tool_id: str, wait_for_result: bool) -> None:
@@ -290,6 +375,7 @@ async def call_tool(session: AgentSession, tool_id: str, wait_for_result: bool) 
             "the conversation so far. Reply with only a JSON object matching this JSON schema:\\n"
             + json.dumps(tool["parameters"]),
         )
+    args = {**args, **_constants(tool["parameters"])}
     if wait_for_result:
         await _request_tool(session, tool, args)
         return
@@ -406,6 +492,7 @@ class _Generator:
         self.warnings: list[str] = []
         self.idents = self._assign_idents()
         self.tools = self._collect_tools()
+        self.node_tools = self._collect_node_tools()
 
     def generate(self) -> str:
         body: list[str] = []
@@ -448,6 +535,28 @@ class _Generator:
                 tools.setdefault(tool.tool_id or tool.name, tool)
         return tools
 
+    def _collect_node_tools(self) -> dict[str, list[str]]:
+        node_tools: dict[str, list[str]] = {}
+        if self.graph.source_type in _FLOW_DEFINED_TOOL_SOURCES:
+            return node_tools
+        for node in self.graph.nodes.values():
+            if node.node_type in _PASS_THROUGH_TYPES or node.is_end_node():
+                continue
+            if node.is_transfer_node():
+                continue
+            tool_ids: list[str] = []
+            for tool in node.tools:
+                if tool.type in _UNCALLED_TOOL_TYPES:
+                    continue
+                if not tool.url:
+                    self.warnings.append(
+                        f"node {node.id}: tool {tool.name} has no URL; set {_url_env(tool)}"
+                    )
+                tool_ids.append(tool.tool_id or tool.name)
+            if tool_ids:
+                node_tools[node.id] = tool_ids
+        return node_tools
+
     def _is_pass_through(self, node_id: str) -> bool:
         return self.graph.nodes[node_id].node_type in _PASS_THROUGH_TYPES
 
@@ -469,12 +578,7 @@ class _Generator:
                 )
         return valid
 
-    def _description(self, node: AgentNode, text: str, fallback: str) -> str:
-        if _PLACEHOLDER.search(text):
-            self.warnings.append(
-                f"node {node.id}: condition {text!r} references dynamic variables; tool "
-                "descriptions are static, so the placeholder reaches the LLM unrendered"
-            )
+    def _description(self, text: str, fallback: str) -> str:
         return _docstring(text.strip() or fallback)
 
     def _constants(self) -> list[str]:
@@ -511,14 +615,14 @@ class _Generator:
         function_nodes = [
             node for node in self.graph.nodes.values() if node.node_type == NodeType.FUNCTION
         ]
-        tool_table = {
-            tool_id: self._tool_entry(tool_id)
-            for tool_id in dict.fromkeys(
-                cast(str, node.metadata["tool_id"])
-                for node in function_nodes
-                if node.metadata.get("tool_id") in self.tools
-            )
-        }
+        used_tools = [
+            cast(str, node.metadata["tool_id"])
+            for node in function_nodes
+            if node.metadata.get("tool_id") in self.tools
+        ]
+        for tool_ids in self.node_tools.values():
+            used_tools.extend(tool_ids)
+        tool_table = {tool_id: self._tool_entry(tool_id) for tool_id in dict.fromkeys(used_tools)}
 
         lines = [f"GENERAL_PROMPT = {_literal(str(metadata.get('general_prompt') or ''))}", ""]
         lines.extend(
@@ -528,6 +632,9 @@ class _Generator:
         lines.append("")
         lines.extend(_constant("AGENT_CONFIG", config))
         lines.extend(_constant("TOOLS", tool_table))
+        lines.extend(_constant("NODE_TOOLS", self.node_tools))
+        lines.append("TOOL_RESULT_LIMIT = 15000")
+        lines.append("")
         lines.extend(_constant("CONVERSION_WARNINGS", self.warnings))
         return lines
 
@@ -555,7 +662,7 @@ class _Generator:
             "",
             "@function_tool",
             f"async def global_{ident}(ctx: RunContext):",
-            f"    {self._description(node, setting.condition, f'Switch to {node.id}')}",
+            f"    {self._description(setting.condition, f'Switch to {node.id}')}",
         ]
         if setting.go_back_conditions:
             if self._is_pass_through(node.id):
@@ -591,13 +698,15 @@ class _Generator:
             f"class Agent_{self.idents[node.id]}(Agent):",
             f"    node_id = {node.id!r}",
             "",
+            f"    prompt = {_literal(node.state_prompt)}",
+            "",
             "    def __init__(self, state: CallState):",
             "        super().__init__(",
-            f"            instructions=compose_instructions({_literal(node.state_prompt)}, state),",
+            "            instructions=compose_instructions(self.prompt, state),",
             "            chat_ctx=state.history(),",
         ]
         if with_tools:
-            lines.append(f"            tools=global_tools({node.id!r}),")
+            lines.append("            tools=node_tools(self.node_id, state.variables),")
         lines.append("        )")
         return lines
 
@@ -681,7 +790,7 @@ class _Generator:
             self.warnings.append(f"node {node.id}: only the first always transition is used")
 
         lines = self._class_header(node, with_tools=True)
-        lines.extend(["", "    async def on_enter(self):"])
+        lines.extend(["", "    async def on_enter(self):", "        await refresh(self)"])
         if always:
             target = self._target(always[0].target_node_id, "self.session", "self.session.userdata")
             lines.extend(["        await speak(self)", f"        hand_off(self.session, {target})"])
@@ -716,7 +825,7 @@ class _Generator:
             prefix = "route_via" if self.graph.nodes[target_id].is_logic_node() else "route_to"
             name = self._unique(f"{prefix}_{self.idents[target_id]}", used)
             description = self._description(
-                node, transition.condition.value, f"Transition to {target_id}"
+                transition.condition.value, f"Transition to {target_id}"
             )
             lines.extend(
                 [
@@ -732,7 +841,7 @@ class _Generator:
             for go_back in node.global_node_setting.go_back_conditions:
                 name = self._unique("go_back", used)
                 description = self._description(
-                    node, go_back.condition.value, "Return to the previous topic"
+                    go_back.condition.value, "Return to the previous topic"
                 )
                 lines.extend(
                     [

@@ -15,12 +15,15 @@ from livekit import rtc
 from livekit.agents import AgentSession
 from livekit.agents import llm
 from livekit.agents.llm.tool_context import get_function_info
+from livekit.agents.llm.tool_context import get_raw_function_info
+from livekit.agents.llm.tool_context import is_raw_function_tool
 from livekit.agents.types import DEFAULT_API_CONNECT_OPTIONS
 import pytest
 
 from voicetest.engine.equations import evaluate_equation
 from voicetest.exporters.livekit_codegen import export_livekit_code
 from voicetest.importers.retell import RetellImporter
+from voicetest.importers.retell_llm import RetellLLMImporter
 from voicetest.models.agent import EquationClause
 
 
@@ -32,8 +35,20 @@ CALL_VARIABLES = {
 }
 
 
+def tool_descriptions_of(tools: Any) -> dict[str, str]:
+    descriptions = {}
+    for tool in tools:
+        if is_raw_function_tool(tool):
+            schema = get_raw_function_info(tool).raw_schema
+            descriptions[schema["name"]] = schema.get("description", "")
+        else:
+            info = get_function_info(tool)
+            descriptions[info.name] = info.description or ""
+    return descriptions
+
+
 def tool_names_of(tools: Any) -> set[str]:
-    return {get_function_info(tool).name for tool in tools}
+    return set(tool_descriptions_of(tools))
 
 
 def current_node_id(session: AgentSession[Any]) -> str:
@@ -55,13 +70,14 @@ class ScriptedStream(llm.LLMStream):
             and items[-1].type == "message"
             and messages[-1].role == "user"
             and text.startswith("CALL:")
-            and text[5:] in tool_names
+            and text[5:].split(" ", 1)[0] in tool_names
         ):
+            name, _, arguments = text[5:].partition(" ")
             delta = llm.ChoiceDelta(
                 role="assistant",
                 tool_calls=[
                     llm.FunctionToolCall(
-                        name=text[5:], arguments="{}", call_id=f"call_{len(items)}"
+                        name=name, arguments=arguments or "{}", call_id=f"call_{len(items)}"
                     )
                 ],
             )
@@ -86,18 +102,61 @@ class ScriptedLLM(llm.LLM):
         return ScriptedStream(self, chat_ctx=chat_ctx, tools=tools or [], conn_options=conn_options)
 
 
-@pytest.fixture
-def generated(tmp_path: Path):
-    code = export_livekit_code(RetellImporter().import_agent(FIXTURE))
-    path = tmp_path / "generated_branch_entry_agent.py"
+SINGLE_PROMPT = {
+    "llm_id": "llm_orders",
+    "general_prompt": "Help {{patient_name}} with their order.",
+    "general_tools": [
+        {
+            "type": "custom",
+            "name": "lookup_order",
+            "description": "Look up an order for {{patient_name}}",
+            "url": "",
+            "method": "POST",
+            "headers": {"X-Store": "{{store}}"},
+            "query_params": {"store": "{{store}}"},
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "order_id": {"type": "string", "description": "Order of {{patient_name}}"},
+                    "channel": {"type": "string", "const": "voice"},
+                },
+            },
+            "response_variables": {"order_status": "$.status"},
+        },
+        {
+            "type": "transfer_call",
+            "name": "transfer_to_agent",
+            "description": "Transfer when the order is {{order_status}}",
+            "transfer_destination": {"type": "predefined", "number": "+15550199"},
+        },
+    ],
+}
+
+
+def load_module(code: str, path: Path):
     path.write_text(code)
     spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[path.stem] = module
     spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def generated(tmp_path: Path):
+    code = export_livekit_code(RetellImporter().import_agent(FIXTURE))
+    module = load_module(code, tmp_path / "generated_branch_entry_agent.py")
     yield module
-    del sys.modules[path.stem]
+    del sys.modules[module.__name__]
+
+
+@pytest.fixture
+def single_prompt(tmp_path: Path):
+    code = export_livekit_code(RetellLLMImporter().import_agent(SINGLE_PROMPT))
+    module = load_module(code, tmp_path / "generated_single_prompt_agent.py")
+    yield module
+    del sys.modules[module.__name__]
 
 
 @pytest.fixture
@@ -262,3 +321,54 @@ class TestEquationParity:
             EquationClause(left=left, operator=operator, right=right), variables
         )
         assert generated.matches(left, operator, right, variables) is expected
+
+
+class TestConversationTools:
+    async def test_flow_tools_are_not_offered_to_conversation_nodes(self, generated, job):
+        session = await start(generated, ScriptedLLM())
+        assert "transcript-to-note" not in tool_names_of(session.current_agent.tools)
+        await session.aclose()
+
+    async def test_model_calls_tool_and_variables_refresh(self, single_prompt, job, monkeypatch):
+        received: list[dict[str, Any]] = []
+
+        async def lookup(request: web.Request) -> web.Response:
+            received.append(
+                {
+                    "body": await request.json(),
+                    "query": dict(request.query),
+                    "store": request.headers["X-Store"],
+                }
+            )
+            return web.json_response({"status": "shipped"})
+
+        app = web.Application()
+        app.router.add_post("/orders", lookup)
+        server = TestServer(app)
+        await server.start_server()
+        monkeypatch.setenv("VOICETEST_TOOL_URL_LOOKUP_ORDER", str(server.make_url("/orders")))
+
+        session = await start(single_prompt, ScriptedLLM(), store="north", order_status="pending")
+        await wait_for(lambda: bool(session.history.items))
+        descriptions = tool_descriptions_of(session.current_agent.tools)
+        assert descriptions["lookup_order"] == "Look up an order for Alex"
+        assert descriptions["route_to_transfer_to_agent"] == "Transfer when the order is pending"
+        assert "Help Alex with their order." in str(session.current_agent.instructions)
+
+        session.generate_reply(user_input='CALL:lookup_order {"order_id": "A1"}')
+        await wait_for(lambda: session.userdata.variables.get("order_status") == "shipped")
+        await wait_for(
+            lambda: (
+                tool_descriptions_of(session.current_agent.tools)["route_to_transfer_to_agent"]
+                == "Transfer when the order is shipped"
+            )
+        )
+        context = session.current_agent.chat_ctx.items
+        outputs = [item for item in context if item.type == "function_call_output"]
+        assert '"status": "shipped"' in outputs[0].output
+
+        assert received[0]["body"]["args"] == {"order_id": "A1", "channel": "voice"}
+        assert received[0]["query"] == {"store": "north"}
+        assert received[0]["store"] == "north"
+        await session.aclose()
+        await server.close()

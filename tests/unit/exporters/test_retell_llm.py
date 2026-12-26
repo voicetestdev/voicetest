@@ -91,6 +91,28 @@ class TestRetellLLMExporter:
         }
         assert RetellLLMImporter().import_agent(exported).model_dump() == graph.model_dump()
 
+    def test_custom_tool_request_settings_survive_roundtrip(self):
+        tool = {
+            "type": "custom",
+            "name": "lookup_order",
+            "description": "Look up an order",
+            "url": "https://example.com/orders",
+            "method": "GET",
+            "headers": {"Authorization": "Bearer {{token}}"},
+            "query_params": {"store": "{{store}}"},
+            "timeout_ms": 5000,
+            "response_variables": {"order_status": "$.status"},
+            "args_at_root": True,
+            "speak_during_execution": True,
+            "execution_message_description": "Checking your order",
+        }
+        config = {"llm_id": "llm_orders", "general_prompt": "Help.", "general_tools": [tool]}
+
+        graph = RetellLLMImporter().import_agent(config)
+
+        assert graph.nodes["main"].tools[0].url == "https://example.com/orders"
+        assert export_retell_llm(graph)["general_tools"] == [tool]
+
     def test_terminal_tools_keep_their_type_and_transfer_settings(self):
         graph = RetellLLMImporter().import_agent(_transfer_config())
 

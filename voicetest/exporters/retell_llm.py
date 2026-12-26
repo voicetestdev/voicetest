@@ -91,9 +91,10 @@ def _convert_tool(tool: ToolDefinition, condition: str | None = None) -> dict[st
         "name": tool.name,
         "description": description,
     }
+    if tool.url:
+        result["url"] = tool.url
     if tool.parameters:
         result["parameters"] = tool.parameters
-    for key in ("transfer_destination", "transfer_option"):
-        if key in tool.metadata:
-            result[key] = tool.metadata[key]
+    for key, value in tool.metadata.items():
+        result.setdefault(key, value)
     return result

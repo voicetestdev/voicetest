@@ -146,10 +146,19 @@ class LiveKitImporter:
         tools: list[ToolDefinition] = []
         transitions: list[Transition] = []
 
+        attributes = {
+            target.id: item.value.value
+            for item in class_def.body
+            if isinstance(item, ast.Assign)
+            and isinstance(item.value, ast.Constant)
+            and isinstance(item.value.value, str)
+            for target in item.targets
+            if isinstance(target, ast.Name)
+        }
         for item in class_def.body:
             if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
                 if item.name == "__init__":
-                    instructions = self._extract_instructions(item)
+                    instructions = self._extract_instructions(item, attributes)
                 elif self._is_function_tool(item):
                     tool, transition = self._parse_function_tool(item)
                     if tool:
@@ -166,13 +175,17 @@ class LiveKitImporter:
             metadata={"livekit_class": class_def.name},
         )
 
-    def _extract_instructions(self, init_method: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    def _extract_instructions(
+        self,
+        init_method: ast.FunctionDef | ast.AsyncFunctionDef,
+        attributes: dict[str, str],
+    ) -> str:
         """Extract instructions from __init__ method's super().__init__(instructions=...)."""
         for stmt in ast.walk(init_method):
             if isinstance(stmt, ast.Call) and self._is_super_init_call(stmt):
                 for keyword in stmt.keywords:
                     if keyword.arg == "instructions":
-                        return self._extract_string_value(keyword.value)
+                        return self._extract_string_value(keyword.value, attributes)
         return ""
 
     def _is_super_init_call(self, call: ast.Call) -> bool:
@@ -184,8 +197,16 @@ class LiveKitImporter:
         func = call.func.value.func
         return isinstance(func, ast.Name) and func.id == "super"
 
-    def _extract_string_value(self, node: ast.expr) -> str:
+    def _extract_string_value(
+        self, node: ast.expr, attributes: dict[str, str] | None = None
+    ) -> str:
         """Extract string value from AST node."""
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+        ):
+            return (attributes or {}).get(node.attr, "")
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             return node.value
         if isinstance(node, ast.JoinedStr):
@@ -195,7 +216,7 @@ class LiveKitImporter:
                     parts.append(str(value.value))
             return "".join(parts)
         if isinstance(node, ast.Call) and node.args:
-            return self._extract_string_value(node.args[0])
+            return self._extract_string_value(node.args[0], attributes)
         return ""
 
     def _is_function_tool(self, func_def: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
