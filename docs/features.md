@@ -29,15 +29,14 @@ Custom ────────┘                   └───▶ Mermaid · 
 Import from any supported format, then export to any other:
 
 ```bash
-# Convert Retell Conversation Flow to Retell LLM format
-voicetest export --agent retell-cf-agent.json --format retell-llm > retell-llm-agent.json
+# Convert a VAPI assistant to Retell Conversation Flow
+voicetest export --agent vapi-assistant.json --format retell-cf > retell-cf-agent.json
 
-# Convert VAPI assistant to Retell LLM format
-voicetest export --agent vapi-assistant.json --format retell-llm > retell-agent.json
-
-# Convert Retell LLM to VAPI format
+# Convert a single-prompt Retell LLM agent to VAPI format
 voicetest export --agent retell-llm-agent.json --format vapi-assistant > vapi-agent.json
 ```
+
+Retell LLM support covers single-prompt agents: a general prompt and general tools. Retell has retired multi-prompt agents (Retell LLM with `states`); convert one in Retell with **Convert to conversation flow** and import the result. Exporting an agent with more than one conversation node to `retell-llm` fails; export it as `retell-cf` instead.
 
 ## Platform integration
 

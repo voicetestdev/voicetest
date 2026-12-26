@@ -140,6 +140,7 @@
         "id": "transfer_to_person",
         "type": "transfer_call",
         "name": "Transfer To Person",
+        "speak_during_execution": true,
         "instruction": {"type": "prompt", "text": "Tell the caller you are transferring them."},
         "transfer_destination": {"type": "predefined", "number": "{{pharmacy_phone}}", "extension": "204"},
         "transfer_option": {"type": "cold_transfer", "show_transferee_as_caller": true},
@@ -176,6 +177,7 @@
         "id": "goodbye",
         "type": "end",
         "name": "Goodbye",
+        "speak_during_execution": true,
         "instruction": {"type": "prompt", "text": "Thank the caller and say goodbye."},
         "edges": []
       }

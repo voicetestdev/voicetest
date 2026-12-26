@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from voicetest.exporters.retell_cf import export_retell_cf
 from voicetest.importers.retell import RetellImporter
 from voicetest.models.agent import NodeType
 
@@ -1228,3 +1229,69 @@ class TestRetellImporterNodeSideEffectFields:
         assert tool.metadata["headers"] == {"X-Source": "voice"}
         assert tool.metadata["timeout_ms"] == 5000
         assert tool.metadata["response_variables"] == {"note_status": "result.status"}
+
+
+def _flow(**terminal: object) -> dict:
+    return {
+        "start_node_id": "main",
+        "nodes": [
+            {
+                "id": "main",
+                "type": "conversation",
+                "instruction": {"type": "prompt", "text": "Help the caller."},
+                "edges": [],
+            },
+            {
+                "id": "bye",
+                "type": "end",
+                "instruction": {"type": "prompt", "text": "Say goodbye."},
+                **terminal,
+            },
+        ],
+    }
+
+
+class TestRetellSpokenInstructions:
+    def test_terminal_node_speaks_only_when_speak_during_execution(self):
+        speaking = RetellImporter().import_agent(_flow(speak_during_execution=True))
+        silent = RetellImporter().import_agent(_flow(speak_during_execution=False))
+        unset = RetellImporter().import_agent(_flow())
+
+        assert speaking.nodes["bye"].state_prompt == "Say goodbye."
+        assert silent.nodes["bye"].state_prompt == ""
+        assert unset.nodes["bye"].state_prompt == ""
+
+    def test_conversation_node_prompt_is_not_gated(self):
+        graph = RetellImporter().import_agent(_flow())
+
+        assert graph.nodes["main"].state_prompt == "Help the caller."
+
+    @pytest.mark.parametrize("speak", [True, False, None])
+    def test_terminal_instruction_round_trips(self, speak):
+        terminal = {} if speak is None else {"speak_during_execution": speak}
+        graph = RetellImporter().import_agent(_flow(**terminal))
+
+        node = next(n for n in export_retell_cf(graph)["nodes"] if n["id"] == "bye")
+
+        assert node["instruction"] == {"type": "prompt", "text": "Say goodbye."}
+        assert node.get("speak_during_execution") == speak
+
+    def test_giving_a_silent_terminal_node_a_prompt_makes_it_speak(self):
+        graph = RetellImporter().import_agent(_flow(speak_during_execution=False))
+        graph.nodes["bye"].state_prompt = "Thank the caller."
+
+        node = next(n for n in export_retell_cf(graph)["nodes"] if n["id"] == "bye")
+
+        assert node["speak_during_execution"] is True
+        assert node["instruction"]["text"] == "Thank the caller."
+
+    def test_static_text_instruction_round_trips(self):
+        flow = _flow(speak_during_execution=True)
+        flow["nodes"][1]["instruction"] = {"type": "static_text", "text": "Goodbye!"}
+
+        graph = RetellImporter().import_agent(flow)
+        node = next(n for n in export_retell_cf(graph)["nodes"] if n["id"] == "bye")
+
+        assert graph.nodes["bye"].instruction_type == "static_text"
+        assert graph.nodes["main"].instruction_type == "prompt"
+        assert node["instruction"] == {"type": "static_text", "text": "Goodbye!"}

@@ -123,6 +123,10 @@ _TOOL_METADATA_FIELDS = (
     "transfer_option",
 )
 
+_SPEAK_GATED_TYPES = (NodeType.END, NodeType.TRANSFER)
+
+UNSPOKEN_INSTRUCTION_KEY = "unspoken_instruction"
+
 _NODE_METADATA_FIELDS = (
     "tool_id",
     "tool_type",
@@ -308,10 +312,21 @@ class RetellImporter:
                     go_back_conditions=go_backs,
                 )
 
+            node_type = _RETELL_TYPE_MAP.get(retell_node.type, NodeType.CONVERSATION)
+            instruction_text = retell_node.instruction.text if retell_node.instruction else ""
+            if node_type in _SPEAK_GATED_TYPES and not retell_node.speak_during_execution:
+                if instruction_text:
+                    metadata[UNSPOKEN_INSTRUCTION_KEY] = instruction_text
+                instruction_text = ""
+            static = retell_node.instruction is not None and (
+                retell_node.instruction.type == "static_text"
+            )
+
             nodes[retell_node.id] = AgentNode(
                 id=retell_node.id,
-                state_prompt=retell_node.instruction.text if retell_node.instruction else "",
-                node_type=_RETELL_TYPE_MAP.get(retell_node.type, NodeType.CONVERSATION),
+                state_prompt=instruction_text,
+                instruction_type="static_text" if static else "prompt",
+                node_type=node_type,
                 tools=global_tools if global_tools else [],
                 transitions=transitions,
                 metadata=metadata,

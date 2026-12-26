@@ -8,6 +8,7 @@ from voicetest.exporters.base import ExporterInfo
 from voicetest.exporters.layout import X_SPACING
 from voicetest.exporters.layout import Y_SPACING
 from voicetest.exporters.layout import compute_layout
+from voicetest.importers.retell import UNSPOKEN_INSTRUCTION_KEY
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import NodeType
@@ -321,7 +322,10 @@ def _convert_node(
         node.node_type, node.metadata.get("retell_type", "conversation")
     )
 
+    speak_gated = node.node_type in (NodeType.END, NodeType.TRANSFER)
     prompt_text = node.state_prompt
+    if speak_gated and not prompt_text:
+        prompt_text = node.metadata.get(UNSPOKEN_INSTRUCTION_KEY, "")
     if is_entry and begin_message:
         prompt_text = f"[Begin message: {begin_message}]\n\n{prompt_text}"
 
@@ -345,7 +349,7 @@ def _convert_node(
         "name": node.metadata.get("name", node.id),
         "type": node_type,
         "instruction": {
-            "type": "prompt",
+            "type": node.instruction_type,
             "text": prompt_text,
         },
         "edges": [
@@ -366,6 +370,9 @@ def _convert_node(
             node.id,
             len(regular_transitions),
         )
+
+    if speak_gated and (node.state_prompt or "speak_during_execution" in node.metadata):
+        result["speak_during_execution"] = bool(node.state_prompt)
 
     if node.node_type == NodeType.TRANSFER:
         transfer_tool = next((t for t in node.tools if t.type == "transfer_call"), None)

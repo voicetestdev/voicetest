@@ -6,69 +6,18 @@ from voicetest.exporters.retell_llm import export_retell_llm
 from voicetest.importers.retell_llm import RetellLLMImporter
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
+from voicetest.models.agent import GlobalNodeSetting
 from voicetest.models.agent import NodeType
 from voicetest.models.agent import ToolDefinition
-from voicetest.models.agent import Transition
-from voicetest.models.agent import TransitionCondition
-
-
-@pytest.fixture
-def graph_with_tools() -> AgentGraph:
-    """Create an agent graph with tools for testing."""
-    lookup_tool = ToolDefinition(
-        name="lookup_user",
-        description="Look up user in database",
-        parameters={
-            "type": "object",
-            "properties": {
-                "user_id": {"type": "string", "description": "User ID"},
-            },
-            "required": ["user_id"],
-        },
-    )
-    end_call_tool = ToolDefinition(
-        name="end_call",
-        description="End the call",
-        parameters={},
-    )
-    return AgentGraph(
-        nodes={
-            "greeting": AgentNode(
-                id="greeting",
-                state_prompt="Greet the user.",
-                tools=[end_call_tool],
-                transitions=[
-                    Transition(
-                        target_node_id="lookup",
-                        condition=TransitionCondition(
-                            type="llm_prompt",
-                            value="User wants to check their account",
-                        ),
-                    ),
-                ],
-                node_type=NodeType.CONVERSATION,
-            ),
-            "lookup": AgentNode(
-                id="lookup",
-                state_prompt="Look up the user's account.",
-                tools=[lookup_tool, end_call_tool],
-                transitions=[],
-                node_type=NodeType.CONVERSATION,
-            ),
-        },
-        entry_node_id="greeting",
-        source_type="test",
-    )
 
 
 @pytest.fixture
 def graph_with_metadata() -> AgentGraph:
-    """Create an agent graph with source metadata."""
     return AgentGraph(
         nodes={
             "main": AgentNode(
                 id="main",
-                state_prompt="You are a helpful assistant.",
+                state_prompt="",
                 transitions=[],
                 node_type=NodeType.CONVERSATION,
             ),
@@ -79,84 +28,118 @@ def graph_with_metadata() -> AgentGraph:
             "llm_id": "llm_test123",
             "model": "gpt-4o",
             "begin_message": "Hello! How can I help?",
+            "general_prompt": "You are a helpful assistant.",
         },
     )
 
 
+def _transfer_config(description: str = "Transfer to a nurse.") -> dict:
+    return {
+        "general_prompt": "You are a clinic receptionist.",
+        "general_tools": [
+            {"type": "end_call", "name": "end_call", "description": ""},
+            {
+                "type": "transfer_call",
+                "name": "transfer_to_nurse",
+                "description": description,
+                "transfer_destination": {"type": "predefined", "number": "+18005551234"},
+                "transfer_option": {"type": "warm_transfer"},
+            },
+            {
+                "type": "custom",
+                "name": "lookup_patient",
+                "description": "Look up a patient.",
+                "parameters": {"type": "object", "properties": {"name": {"type": "string"}}},
+            },
+        ],
+    }
+
+
 class TestRetellLLMExporter:
-    """Tests for Retell LLM exporter."""
+    def test_rejects_agents_with_more_than_one_conversation_node(self, three_node_graph):
+        with pytest.raises(ValueError, match="single-prompt"):
+            export_retell_llm(three_node_graph)
 
-    def test_export_returns_dict(self, three_node_graph):
-        result = export_retell_llm(three_node_graph)
-        assert isinstance(result, dict)
-
-    def test_export_has_required_fields(self, three_node_graph):
-        result = export_retell_llm(three_node_graph)
-        assert "general_prompt" in result
-        assert "states" in result
-
-    def test_export_creates_states_from_nodes(self, three_node_graph):
-        result = export_retell_llm(three_node_graph)
-        assert len(result["states"]) == 3
-
-        state_names = [s["name"] for s in result["states"]]
-        assert "greeting" in state_names
-        assert "help" in state_names
-        assert "closing" in state_names
-
-    def test_export_entry_node_is_first_state(self, three_node_graph):
-        result = export_retell_llm(three_node_graph)
-        assert result["states"][0]["name"] == "greeting"
-
-    def test_export_state_prompt_contains_instructions(self, three_node_graph):
-        result = export_retell_llm(three_node_graph)
-        greeting_state = next(s for s in result["states"] if s["name"] == "greeting")
-        assert "Greet the user warmly" in greeting_state["state_prompt"]
-
-    def test_export_transitions_become_edges(self, three_node_graph):
-        result = export_retell_llm(three_node_graph)
-        greeting_state = next(s for s in result["states"] if s["name"] == "greeting")
-        assert len(greeting_state["edges"]) == 1
-        assert greeting_state["edges"][0]["destination_state_name"] == "help"
-        assert "needs help" in greeting_state["edges"][0]["description"]
-
-    def test_export_tools_become_state_tools(self, graph_with_tools):
-        result = export_retell_llm(graph_with_tools)
-        lookup_state = next(s for s in result["states"] if s["name"] == "lookup")
-        assert len(lookup_state["tools"]) == 1
-
-        tool_names = [t["name"] for t in lookup_state["tools"]]
-        assert "lookup_user" in tool_names
-
-    def test_export_tool_parameters_preserved(self, graph_with_tools):
-        result = export_retell_llm(graph_with_tools)
-        lookup_state = next(s for s in result["states"] if s["name"] == "lookup")
-        lookup_tool = next(t for t in lookup_state["tools"] if t["name"] == "lookup_user")
-
-        assert lookup_tool["parameters"]["type"] == "object"
-        assert "user_id" in lookup_tool["parameters"]["properties"]
+    def test_export_has_no_states(self, graph_with_metadata):
+        assert "states" not in export_retell_llm(graph_with_metadata)
 
     def test_export_preserves_metadata(self, graph_with_metadata):
         result = export_retell_llm(graph_with_metadata)
+
         assert result["llm_id"] == "llm_test123"
         assert result["model"] == "gpt-4o"
         assert result["begin_message"] == "Hello! How can I help?"
+        assert result["general_prompt"] == "You are a helpful assistant."
 
-    def test_export_single_node_no_states(self, graph_with_metadata):
+    def test_node_prompt_is_appended_to_general_prompt(self, graph_with_metadata):
+        graph_with_metadata.nodes["main"].state_prompt = "Answer billing questions."
+
         result = export_retell_llm(graph_with_metadata)
-        assert len(result["states"]) == 1
-        assert result["states"][0]["name"] == "main"
 
-    def test_export_general_tools_extracted(self, graph_with_tools):
-        result = export_retell_llm(graph_with_tools)
-        general_tool_names = [t["name"] for t in result.get("general_tools", [])]
-        assert "end_call" in general_tool_names
+        assert result["general_prompt"] == (
+            "You are a helpful assistant.\n\nAnswer billing questions."
+        )
 
     def test_roundtrip_import_export(self, sample_retell_llm_config):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config)
+        graph = RetellLLMImporter().import_agent(sample_retell_llm_config)
         exported = export_retell_llm(graph)
 
-        assert len(exported["states"]) == 5
         assert exported["llm_id"] == "llm_abc123def456"
-        assert exported["model"] == "gpt-4o"
+        assert exported["general_prompt"] == sample_retell_llm_config["general_prompt"]
+        assert {t["name"]: t["description"] for t in exported["general_tools"]} == {
+            t["name"]: t["description"] for t in sample_retell_llm_config["general_tools"]
+        }
+        assert RetellLLMImporter().import_agent(exported).model_dump() == graph.model_dump()
+
+    def test_terminal_tools_keep_their_type_and_transfer_settings(self):
+        graph = RetellLLMImporter().import_agent(_transfer_config())
+
+        tools = {t["name"]: t for t in export_retell_llm(graph)["general_tools"]}
+
+        assert tools["end_call"]["type"] == "end_call"
+        assert tools["transfer_to_nurse"]["type"] == "transfer_call"
+        assert tools["transfer_to_nurse"]["transfer_destination"]["number"] == "+18005551234"
+        assert tools["transfer_to_nurse"]["transfer_option"] == {"type": "warm_transfer"}
+        assert tools["lookup_patient"]["type"] == "custom"
+        assert tools["lookup_patient"]["parameters"]["properties"] == {"name": {"type": "string"}}
+
+    def test_edited_edge_condition_becomes_tool_description(self):
+        graph = RetellLLMImporter().import_agent(_transfer_config())
+        edge = next(
+            t for t in graph.nodes["main"].transitions if t.target_node_id == "transfer_to_nurse"
+        )
+        edge.condition.value = "Caller asks for a nurse. Say you are transferring them first."
+
+        exported = export_retell_llm(graph)
+        reimported = RetellLLMImporter().import_agent(exported)
+
+        tools = {t["name"]: t for t in exported["general_tools"]}
+        assert tools["transfer_to_nurse"]["description"] == edge.condition.value
+        assert [
+            t.condition.value
+            for t in reimported.nodes["main"].transitions
+            if t.target_node_id == "transfer_to_nurse"
+        ] == [edge.condition.value]
+
+    def test_placeholder_condition_keeps_empty_description(self):
+        graph = RetellLLMImporter().import_agent(_transfer_config())
+
+        tools = {t["name"]: t for t in export_retell_llm(graph)["general_tools"]}
+
+        assert tools["end_call"]["description"] == ""
+
+    def test_global_terminal_node_condition_becomes_tool_description(self, graph_with_metadata):
+        graph_with_metadata.nodes["end_call"] = AgentNode(
+            id="end_call",
+            state_prompt="",
+            node_type=NodeType.END,
+            tools=[ToolDefinition(name="end_call", description="", type="end_call")],
+            transitions=[],
+            global_node_setting=GlobalNodeSetting(condition="The caller says goodbye."),
+        )
+
+        tools = export_retell_llm(graph_with_metadata)["general_tools"]
+
+        assert tools == [
+            {"type": "end_call", "name": "end_call", "description": "The caller says goodbye."}
+        ]

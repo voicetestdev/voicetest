@@ -316,6 +316,11 @@ class ConversationEngine:
             raise ValueError(f"Unknown node: {self._current_node}")
 
         node = self.graph.nodes[self._current_node]
+        if node.instruction_type == "static_text":
+            if on_token:
+                await _invoke_callback(on_token, node.state_prompt)
+            return await self._finish_response(node, node.state_prompt)
+
         user_message = self._last_user_message()
 
         general_instructions = self._module.instructions
@@ -353,7 +358,9 @@ class ConversationEngine:
             **response_kwargs,
         )
 
-        response = cast(str, result.response)
+        return await self._finish_response(node, cast(str, result.response))
+
+    async def _finish_response(self, node: AgentNode, response: str) -> TurnResult:
         turn_result = TurnResult(response=response)
 
         await self._append_message(

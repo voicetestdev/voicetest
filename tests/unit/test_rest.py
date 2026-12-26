@@ -267,8 +267,10 @@ class TestExportEndpoint:
         response = client.post("/api/agents/export", json={"graph": graph, "format": "unknown"})
         assert response.status_code == 400
 
-    def test_export_retell_llm(self, client, sample_retell_config):
-        import_response = client.post("/api/agents/import", json={"config": sample_retell_config})
+    def test_export_retell_llm(self, client, sample_retell_llm_config):
+        import_response = client.post(
+            "/api/agents/import", json={"config": sample_retell_llm_config}
+        )
         graph = import_response.json()
 
         response = client.post("/api/agents/export", json={"graph": graph, "format": "retell-llm"})
@@ -278,8 +280,17 @@ class TestExportEndpoint:
         assert result["format"] == "retell-llm"
 
         content = json.loads(result["content"])
-        assert "states" in content
-        assert "general_prompt" in content
+        assert "states" not in content
+        assert content["general_prompt"] == sample_retell_llm_config["general_prompt"]
+
+    def test_export_multi_node_agent_to_retell_llm_is_rejected(self, client, sample_retell_config):
+        import_response = client.post("/api/agents/import", json={"config": sample_retell_config})
+        graph = import_response.json()
+
+        response = client.post("/api/agents/export", json={"graph": graph, "format": "retell-llm"})
+
+        assert response.status_code == 400
+        assert "single-prompt" in response.json()["detail"]
 
     def test_export_retell_cf(self, client, sample_retell_config):
         import_response = client.post("/api/agents/import", json={"config": sample_retell_config})

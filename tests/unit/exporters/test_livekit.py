@@ -133,6 +133,21 @@ class TestLiveKitConversion:
     def test_end_node_hangs_up(self, branch_entry_code):
         assert "await hang_up()" in _function(branch_entry_code, "Agent_goodbye")
 
+    def test_speaking_terminal_nodes_speak_first(self, branch_entry_code):
+        for name in ("Agent_goodbye", "Agent_transfer_to_person"):
+            assert "await speak(self)" in _function(branch_entry_code, name)
+
+    def test_silent_terminal_nodes_still_record_the_current_node(self, branch_entry_graph):
+        for node_id in ("goodbye", "transfer_to_person"):
+            branch_entry_graph.nodes[node_id].state_prompt = ""
+
+        code = export_livekit_code(branch_entry_graph)
+
+        for name in ("Agent_goodbye", "Agent_transfer_to_person"):
+            body = _function(code, name)
+            assert "speak(self)" not in body
+            assert "self.session.userdata.current_node = self.node_id" in body
+
     def test_transfer_node_transfers_with_failure_fallback(self, branch_entry_code):
         transfer = _function(branch_entry_code, "Agent_transfer_to_person")
         assert "transfer_call(self.session, '{{pharmacy_phone}};ext=204')" in transfer
@@ -150,9 +165,14 @@ class TestLiveKitConversion:
         )
 
     def test_envelope_recorded_with_warnings(self, branch_entry_code):
-        namespace: dict[str, object] = {}
-        prelude = branch_entry_code.split("_VARIABLE = ")[0].split("logger = ")[1]
-        exec("logger = " + prelude, {"logging": __import__("logging")}, namespace)
+        namespace = {
+            target.id: ast.literal_eval(statement.value)
+            for statement in ast.parse(branch_entry_code).body
+            if isinstance(statement, ast.Assign)
+            for target in statement.targets
+            if isinstance(target, ast.Name)
+            and target.id in ("AGENT_CONFIG", "CONVERSION_WARNINGS", "DEFAULT_DYNAMIC_VARIABLES")
+        }
         config = namespace["AGENT_CONFIG"]
         warnings = namespace["CONVERSION_WARNINGS"]
         assert isinstance(config, dict) and isinstance(warnings, list)

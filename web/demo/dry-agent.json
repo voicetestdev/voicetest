@@ -1,164 +1,230 @@
 {
-  "llm_id": "llm_dry_demo_001",
-  "model": "gpt-4o",
-  "model_temperature": 0,
-  "begin_message": "Hello! Thank you for calling Meridian Insurance. How can I help you today?",
-  "general_prompt": "You are a professional insurance claims agent for Meridian Insurance Company. All calls are recorded for quality assurance and training purposes. Please verify the caller's identity before sharing any account information. Always maintain a professional and empathetic tone throughout the conversation. If the caller becomes upset, remain calm and empathetic while addressing their concerns.",
-  "general_tools": [
+  "start_node_id": "greeting",
+  "nodes": [
     {
-      "type": "end_call",
+      "id": "greeting",
+      "name": "greeting",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Open the call by saying: \"Hello! Thank you for calling Meridian Insurance. How can I help you today?\"\n\nWelcome the caller to the Meridian Insurance claims department and thank them for calling. All calls are recorded for quality assurance and training purposes. Ask how you can assist them today and listen carefully to understand their specific needs. Route them to the appropriate department based on their initial request."
+      },
+      "edges": [
+        {
+          "id": "greeting__verify_identity__0",
+          "destination_node_id": "verify_identity",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Caller needs to verify their identity"
+          }
+        },
+        {
+          "id": "greeting__claim_status__0",
+          "destination_node_id": "claim_status",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Caller wants to check claim status"
+          }
+        }
+      ]
+    },
+    {
+      "id": "verify_identity",
+      "name": "verify_identity",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Please verify the caller's identity before sharing any account information. Ask for their policy number, date of birth, and the last four digits of their social security number. Confirm all details with the caller before making any changes to the policy. All calls are recorded for quality assurance and training purposes."
+      },
+      "edges": [
+        {
+          "id": "verify_identity__new_claim__0",
+          "destination_node_id": "new_claim",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Identity verified and caller wants to file a new claim"
+          }
+        },
+        {
+          "id": "verify_identity__billing__0",
+          "destination_node_id": "billing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Identity verified and caller has a billing question"
+          }
+        }
+      ]
+    },
+    {
+      "id": "new_claim",
+      "name": "new_claim",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Guide the caller through filing a new insurance claim step by step. Collect the details about the incident including date, location, and a thorough description of all damages. All calls are recorded for quality assurance and training purposes. If the customer becomes frustrated, remain calm and empathetic while addressing their issues. Thank you for choosing Meridian Insurance, and have a wonderful day."
+      },
+      "edges": [
+        {
+          "id": "new_claim__closing__0",
+          "destination_node_id": "closing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "New claim has been filed successfully"
+          }
+        }
+      ]
+    },
+    {
+      "id": "claim_status",
+      "name": "claim_status",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Please verify the caller's identity before sharing any account information. Look up the claim using the provided claim number or policy number and review all associated documentation. Provide a clear and detailed update on the current status of their claim including any pending actions required by the policyholder."
+      },
+      "edges": [
+        {
+          "id": "claim_status__closing__0",
+          "destination_node_id": "closing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Claim status has been provided and caller is satisfied"
+          }
+        }
+      ]
+    },
+    {
+      "id": "billing",
+      "name": "billing",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Please verify the customer's identity before sharing any account details. Help the caller understand their premium breakdown and current payment schedule in detail. Confirm all details with the customer before making any changes to the account. Thank you for choosing Meridian Insurance, and have a wonderful day."
+      },
+      "edges": [
+        {
+          "id": "billing__closing__0",
+          "destination_node_id": "closing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Billing inquiry has been resolved"
+          }
+        }
+      ]
+    },
+    {
+      "id": "closing",
+      "name": "closing",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Summarize all the actions taken during this call and confirm the next steps with the caller before disconnecting. Thank you for choosing Meridian Insurance, and have a wonderful day. Ask if there is anything else you can help with before ending the conversation for today."
+      },
+      "edges": []
+    },
+    {
+      "id": "end_call",
       "name": "end_call",
-      "description": "End the call when the conversation is complete or the caller requests to hang up."
+      "type": "end",
+      "instruction": {
+        "type": "prompt",
+        "text": "Thank the caller for calling and say goodbye."
+      },
+      "edges": [],
+      "global_node_setting": {
+        "condition": "End the call when the conversation is complete or the caller requests to hang up.",
+        "go_back_conditions": []
+      },
+      "speak_during_execution": true
     }
   ],
-  "states": [
+  "start_speaker": "agent",
+  "model_config": {
+    "type": "cascading",
+    "primary": {
+      "model": "gpt-4o"
+    }
+  },
+  "global_prompt": "You are a professional insurance claims agent for Meridian Insurance Company. All calls are recorded for quality assurance and training purposes. Please verify the caller's identity before sharing any account information. Always maintain a professional and empathetic tone throughout the conversation. If the caller becomes upset, remain calm and empathetic while addressing their concerns.",
+  "tools": [
     {
-      "name": "greeting",
-      "state_prompt": "Welcome the caller to the Meridian Insurance claims department and thank them for calling. All calls are recorded for quality assurance and training purposes. Ask how you can assist them today and listen carefully to understand their specific needs. Route them to the appropriate department based on their initial request.",
-      "edges": [
-        {
-          "destination_state_name": "verify_identity",
-          "description": "Caller needs to verify their identity"
+      "type": "custom",
+      "name": "verify_policy",
+      "description": "Verify a policy number against the database",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "policy_number": {
+            "type": "string",
+            "description": "The policy number to verify"
+          }
         },
-        {
-          "destination_state_name": "claim_status",
-          "description": "Caller wants to check claim status"
-        }
-      ],
-      "tools": []
+        "required": [
+          "policy_number"
+        ]
+      }
     },
     {
-      "name": "verify_identity",
-      "state_prompt": "Please verify the caller's identity before sharing any account information. Ask for their policy number, date of birth, and the last four digits of their social security number. Confirm all details with the caller before making any changes to the policy. All calls are recorded for quality assurance and training purposes.",
-      "edges": [
-        {
-          "destination_state_name": "new_claim",
-          "description": "Identity verified and caller wants to file a new claim"
+      "type": "custom",
+      "name": "create_claim",
+      "description": "Create a new insurance claim in the system",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "policy_number": {
+            "type": "string",
+            "description": "Policy number for the claim"
+          },
+          "incident_date": {
+            "type": "string",
+            "description": "Date of the incident"
+          },
+          "description": {
+            "type": "string",
+            "description": "Description of the incident"
+          }
         },
-        {
-          "destination_state_name": "billing",
-          "description": "Identity verified and caller has a billing question"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "verify_policy",
-          "description": "Verify a policy number against the database",
-          "url": "https://api.meridian.com/policies/verify",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "policy_number": {
-                "type": "string",
-                "description": "The policy number to verify"
-              }
-            },
-            "required": ["policy_number"]
-          }
-        }
-      ]
+        "required": [
+          "policy_number",
+          "incident_date",
+          "description"
+        ]
+      }
     },
     {
-      "name": "new_claim",
-      "state_prompt": "Guide the caller through filing a new insurance claim step by step. Collect the details about the incident including date, location, and a thorough description of all damages. All calls are recorded for quality assurance and training purposes. If the customer becomes frustrated, remain calm and empathetic while addressing their issues. Thank you for choosing Meridian Insurance, and have a wonderful day.",
-      "edges": [
-        {
-          "destination_state_name": "closing",
-          "description": "New claim has been filed successfully"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "create_claim",
-          "description": "Create a new insurance claim in the system",
-          "url": "https://api.meridian.com/claims/create",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "policy_number": {
-                "type": "string",
-                "description": "Policy number for the claim"
-              },
-              "incident_date": {
-                "type": "string",
-                "description": "Date of the incident"
-              },
-              "description": {
-                "type": "string",
-                "description": "Description of the incident"
-              }
-            },
-            "required": ["policy_number", "incident_date", "description"]
+      "type": "custom",
+      "name": "lookup_claim",
+      "description": "Look up claim status by claim number or policy number",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "claim_number": {
+            "type": "string",
+            "description": "The claim number to look up"
+          },
+          "policy_number": {
+            "type": "string",
+            "description": "The policy number to search"
           }
         }
-      ]
+      }
     },
     {
-      "name": "claim_status",
-      "state_prompt": "Please verify the caller's identity before sharing any account information. Look up the claim using the provided claim number or policy number and review all associated documentation. Provide a clear and detailed update on the current status of their claim including any pending actions required by the policyholder.",
-      "edges": [
-        {
-          "destination_state_name": "closing",
-          "description": "Claim status has been provided and caller is satisfied"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "lookup_claim",
-          "description": "Look up claim status by claim number or policy number",
-          "url": "https://api.meridian.com/claims/lookup",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "claim_number": {
-                "type": "string",
-                "description": "The claim number to look up"
-              },
-              "policy_number": {
-                "type": "string",
-                "description": "The policy number to search"
-              }
-            }
+      "type": "custom",
+      "name": "get_billing_info",
+      "description": "Retrieve billing and payment information for a policy",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "policy_number": {
+            "type": "string",
+            "description": "The policy number to look up billing for"
           }
-        }
-      ]
-    },
-    {
-      "name": "billing",
-      "state_prompt": "Please verify the customer's identity before sharing any account details. Help the caller understand their premium breakdown and current payment schedule in detail. Confirm all details with the customer before making any changes to the account. Thank you for choosing Meridian Insurance, and have a wonderful day.",
-      "edges": [
-        {
-          "destination_state_name": "closing",
-          "description": "Billing inquiry has been resolved"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "get_billing_info",
-          "description": "Retrieve billing and payment information for a policy",
-          "url": "https://api.meridian.com/billing/info",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "policy_number": {
-                "type": "string",
-                "description": "The policy number to look up billing for"
-              }
-            },
-            "required": ["policy_number"]
-          }
-        }
-      ]
-    },
-    {
-      "name": "closing",
-      "state_prompt": "Summarize all the actions taken during this call and confirm the next steps with the caller before disconnecting. Thank you for choosing Meridian Insurance, and have a wonderful day. Ask if there is anything else you can help with before ending the conversation for today.",
-      "edges": [],
-      "tools": []
+        },
+        "required": [
+          "policy_number"
+        ]
+      }
     }
   ]
 }

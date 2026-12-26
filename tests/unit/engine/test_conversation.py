@@ -2544,3 +2544,94 @@ class TestConversationTransitionFallbackValidation:
 
         assert engine.current_node == "Cancel_Request"
         assert engine.originator_stack == ["greeting"]
+
+
+def _transfer_graph(transfer_prompt: str) -> AgentGraph:
+    return AgentGraph(
+        nodes={
+            "main": AgentNode(
+                id="main",
+                state_prompt="Help the caller.",
+                transitions=[
+                    Transition(
+                        target_node_id="nurse",
+                        condition=TransitionCondition(type="llm_prompt", value="Wants a nurse"),
+                    )
+                ],
+                node_type=NodeType.CONVERSATION,
+            ),
+            "nurse": AgentNode(
+                id="nurse",
+                state_prompt=transfer_prompt,
+                node_type=NodeType.TRANSFER,
+            ),
+        },
+        entry_node_id="main",
+        source_type="custom",
+    )
+
+
+class _Reply:
+    response = "Let me transfer you to a nurse now."
+    objectives_complete = True
+    transition_to = "nurse"
+
+
+class TestTerminalNodeSpeech:
+    @pytest.mark.asyncio
+    async def test_transfer_node_with_prompt_speaks_then_ends(self):
+        engine = ConversationEngine(
+            _transfer_graph("Tell the caller you are transferring them."),
+            model="openai/gpt-4o-mini",
+        )
+
+        with patch("voicetest.engine.conversation.call_llm", return_value=_Reply()):
+            await engine.add_user_message("Can I talk to a nurse?")
+            result = await engine.advance()
+
+        assert engine.current_node == "nurse"
+        assert result.response == "Let me transfer you to a nurse now."
+        assert result.end_call_invoked is True
+
+    @pytest.mark.asyncio
+    async def test_transfer_node_without_prompt_ends_silently(self):
+        engine = ConversationEngine(_transfer_graph(""), model="openai/gpt-4o-mini")
+
+        with patch("voicetest.engine.conversation.call_llm", return_value=_Reply()):
+            await engine.add_user_message("Can I talk to a nurse?")
+            result = await engine.advance()
+
+        assert result.response == ""
+        assert result.end_call_invoked is True
+
+
+class TestStaticTextNodes:
+    @pytest.mark.asyncio
+    async def test_static_text_is_spoken_verbatim_without_the_model(self):
+        graph = AgentGraph(
+            nodes={
+                "main": AgentNode(
+                    id="main",
+                    state_prompt="Hi {{name}}, thanks for calling.",
+                    instruction_type="static_text",
+                    node_type=NodeType.CONVERSATION,
+                ),
+            },
+            entry_node_id="main",
+            source_type="custom",
+        )
+        engine = ConversationEngine(
+            graph, model="openai/gpt-4o-mini", dynamic_variables={"name": "Alice"}
+        )
+        tokens: list[str] = []
+
+        async def on_token(token: str) -> None:
+            tokens.append(token)
+
+        with patch("voicetest.engine.conversation.call_llm") as mock_llm:
+            result = await engine.advance(on_token=on_token)
+
+        mock_llm.assert_not_called()
+        assert result.response == "Hi Alice, thanks for calling."
+        assert tokens == ["Hi Alice, thanks for calling."]
+        assert engine.transcript[-1].content == "Hi Alice, thanks for calling."

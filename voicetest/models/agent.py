@@ -126,6 +126,7 @@ class AgentNode(BaseModel):
     id: str
     state_prompt: str
     node_type: NodeType
+    instruction_type: Literal["prompt", "static_text"] = "prompt"
     tools: list[ToolDefinition] = Field(default_factory=list)
     transitions: list[Transition] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)

@@ -33,92 +33,23 @@ class TestRetellLLMImporter:
         assert importer.can_import({"model": "gpt-4"}) is False
 
     def test_import_agent_from_dict(self, sample_retell_llm_config):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config)
+        graph = RetellLLMImporter().import_agent(sample_retell_llm_config)
 
         assert graph.source_type == "retell-llm"
-        assert graph.entry_node_id == "greeting"
-        # 5 conversation nodes + 2 synthetic (end_call, transfer_to_nurse)
-        assert len(graph.nodes) == 7
-        assert "greeting" in graph.nodes
-        assert "verify_identity" in graph.nodes
-        assert "appointment_management" in graph.nodes
-        assert "general_inquiry" in graph.nodes
-        assert "closing" in graph.nodes
-        assert "end_call" in graph.nodes
-        assert "transfer_to_nurse" in graph.nodes
+        assert graph.entry_node_id == "main"
+        assert set(graph.nodes) == {"main", "end_call", "transfer_to_nurse"}
 
     def test_import_agent_from_path(self, sample_retell_llm_config_path):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config_path)
+        graph = RetellLLMImporter().import_agent(sample_retell_llm_config_path)
 
         assert graph.source_type == "retell-llm"
-        assert graph.entry_node_id == "greeting"
+        assert graph.entry_node_id == "main"
 
-    def test_state_instructions_include_general_prompt(self, sample_retell_llm_config):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config)
+    def test_general_prompt_is_stored_once(self, sample_retell_llm_config):
+        graph = RetellLLMImporter().import_agent(sample_retell_llm_config)
 
-        greeting = graph.nodes["greeting"]
-        # state_prompt contains just the state-specific prompt
-        assert "Greet the patient" in greeting.state_prompt
-        # general_prompt stored in source_metadata
-        assert "medical receptionist" in graph.source_metadata.get("general_prompt", "")
-
-    def test_transitions_imported(self, sample_retell_llm_config):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config)
-
-        greeting = graph.nodes["greeting"]
-        # 2 original edges + 2 synthetic (end_call, transfer_to_nurse)
-        assert len(greeting.transitions) == 4
-
-        targets = [t.target_node_id for t in greeting.transitions]
-        assert "verify_identity" in targets
-        assert "general_inquiry" in targets
-        assert "end_call" in targets
-        assert "transfer_to_nurse" in targets
-
-    def test_transition_conditions_imported(self, sample_retell_llm_config):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config)
-
-        greeting = graph.nodes["greeting"]
-        verify_transition = next(
-            t for t in greeting.transitions if t.target_node_id == "verify_identity"
-        )
-        assert verify_transition.condition.type == "llm_prompt"
-        assert "appointment" in verify_transition.condition.value.lower()
-
-    def test_tools_imported(self, sample_retell_llm_config):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config)
-
-        verify_identity = graph.nodes["verify_identity"]
-        assert verify_identity.tools is not None
-        tool_names = [t.name for t in verify_identity.tools]
-        # State-specific tool remains on the node
-        assert "lookup_patient" in tool_names
-        # Terminal tools moved to synthetic nodes
-        assert "end_call" not in tool_names
-        assert "transfer_to_nurse" not in tool_names
-        # But edges to synthetic nodes exist
-        targets = [t.target_node_id for t in verify_identity.transitions]
-        assert "end_call" in targets
-        assert "transfer_to_nurse" in targets
-
-    def test_general_tools_on_all_states(self, sample_retell_llm_config):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_config)
-
-        # Terminal tools live on synthetic nodes, not conversation nodes
-        # Conversation nodes should have edges to end_call instead
-        conversation_nodes = [
-            n for n in graph.nodes.values() if n.id not in ("end_call", "transfer_to_nurse")
-        ]
-        for node in conversation_nodes:
-            targets = [t.target_node_id for t in node.transitions]
-            assert "end_call" in targets, f"Node {node.id} should have edge to end_call"
+        assert graph.source_metadata["general_prompt"] == sample_retell_llm_config["general_prompt"]
+        assert graph.nodes["main"].state_prompt == ""
 
     def test_source_metadata_captured(self, sample_retell_llm_config):
         importer = RetellLLMImporter()
@@ -136,41 +67,47 @@ class TestRetellLLMImporter:
         assert "Retell LLM" in info.description
         assert "*.json" in info.file_patterns
 
-    def test_single_prompt_agent(self):
-        """Test importing a single-prompt agent (no states)."""
+    def test_tools_imported(self, sample_retell_llm_config):
+        graph = RetellLLMImporter().import_agent(sample_retell_llm_config)
 
+        main = graph.nodes["main"]
+        assert [t.name for t in main.tools] == [
+            "lookup_patient",
+            "get_available_slots",
+            "book_appointment",
+        ]
+        conditions = {t.target_node_id: t.condition.value for t in main.transitions}
+        assert conditions["end_call"].startswith("End the call when the conversation is complete")
+        assert (
+            conditions["transfer_to_nurse"] == "Transfer the call to a nurse for medical questions."
+        )
+
+    def test_rejects_multi_prompt_agent(self, sample_retell_llm_config):
         config = {
-            "llm_id": "llm_simple",
-            "model": "gpt-4o-mini",
-            "general_prompt": "You are a helpful assistant. Answer questions concisely.",
-            "begin_message": "Hello! How can I help you?",
-            "general_tools": [
-                {"type": "end_call", "name": "end_call", "description": "End the call."}
-            ],
-            "states": [],
+            **sample_retell_llm_config,
+            "states": [{"name": "greeting", "state_prompt": "Greet.", "edges": [], "tools": []}],
         }
 
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(config)
+        with pytest.raises(ValueError, match="Convert to conversation flow"):
+            RetellLLMImporter().import_agent(config)
 
-        assert graph.source_type == "retell-llm"
-        assert graph.entry_node_id == "main"
-        # main + synthetic end_call node
-        assert len(graph.nodes) == 2
-        assert "main" in graph.nodes
-        assert "end_call" in graph.nodes
-        assert "helpful assistant" in graph.nodes["main"].state_prompt
-        # end_call tool moved to synthetic node; main has edge instead
-        assert len(graph.nodes["main"].tools) == 0
-        assert len(graph.nodes["main"].transitions) == 1
-        assert graph.nodes["main"].transitions[0].target_node_id == "end_call"
+    def test_rejects_wrapped_multi_prompt_agent(self):
+        config = {"retellLlmData": {"general_prompt": "Hi.", "states": [{"name": "a"}]}}
+
+        assert RetellLLMImporter().can_import(config) is True
+        with pytest.raises(ValueError, match="multi-prompt"):
+            RetellLLMImporter().import_agent(config)
+
+    def test_empty_states_is_single_prompt(self):
+        graph = RetellLLMImporter().import_agent({"general_prompt": "Hi.", "states": []})
+
+        assert set(graph.nodes) == {"main"}
 
     def test_tool_parameters_imported(self, sample_retell_llm_config):
         importer = RetellLLMImporter()
         graph = importer.import_agent(sample_retell_llm_config)
 
-        verify_identity = graph.nodes["verify_identity"]
-        lookup_tool = next(t for t in verify_identity.tools if t.name == "lookup_patient")
+        lookup_tool = next(t for t in graph.nodes["main"].tools if t.name == "lookup_patient")
         assert lookup_tool.parameters is not None
         assert "properties" in lookup_tool.parameters
         assert "full_name" in lookup_tool.parameters["properties"]
@@ -188,15 +125,11 @@ class TestRetellLLMDashboardExport:
         assert importer.can_import(sample_retell_llm_dashboard_export_path) is True
 
     def test_import_agent_from_wrapped_format(self, sample_retell_llm_dashboard_export):
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(sample_retell_llm_dashboard_export)
+        graph = RetellLLMImporter().import_agent(sample_retell_llm_dashboard_export)
 
         assert graph.source_type == "retell-llm"
-        assert graph.entry_node_id == "greeting"
-        # 5 conversation nodes + 2 synthetic (end_call, transfer_to_nurse)
-        assert len(graph.nodes) == 7
-        assert "greeting" in graph.nodes
-        assert "verify_identity" in graph.nodes
+        assert graph.entry_node_id == "main"
+        assert set(graph.nodes) == {"main", "end_call", "transfer_to_nurse"}
 
     def test_wrapped_format_metadata(self, sample_retell_llm_dashboard_export):
         importer = RetellLLMImporter()
@@ -241,7 +174,6 @@ class TestRetellLLMDashboardExport:
             "general_tools": [
                 {"type": "custom", "name": "end_call", "description": ""},
             ],
-            "states": [],
         }
 
         importer = RetellLLMImporter()
@@ -263,7 +195,6 @@ class TestRetellLLMDashboardExport:
                     "description": "Transfer the call",
                 },
             ],
-            "states": [],
         }
 
         importer = RetellLLMImporter()
@@ -285,7 +216,6 @@ class TestRetellLLMDashboardExport:
                     "description": "Look up a patient",
                 },
             ],
-            "states": [],
         }
 
         importer = RetellLLMImporter()
@@ -294,59 +224,28 @@ class TestRetellLLMDashboardExport:
         assert tool.name == "lookup_patient"
         assert tool.type == "custom"
 
-    def test_end_call_tool_creates_synthetic_node(self):
-        """end_call general tool should create a synthetic end_call node
-        with edges only from nodes that have the end_call tool."""
-
+    def test_end_call_tool_creates_end_node_with_one_edge(self):
         config = {
             "general_prompt": "You are a helpful agent.",
             "general_tools": [
                 {"type": "end_call", "name": "end_call", "description": "End the call."},
-            ],
-            "states": [
-                {
-                    "name": "greeting",
-                    "state_prompt": "Greet the user.",
-                    "edges": [],
-                    "tools": [],
-                },
-                {
-                    "name": "internal",
-                    "state_prompt": "Internal routing.",
-                    "edges": [],
-                    "tools": [
-                        {"type": "custom", "name": "lookup", "description": "Look up data."},
-                    ],
-                },
+                {"type": "custom", "name": "lookup", "description": "Look up data."},
             ],
         }
 
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(config)
+        graph = RetellLLMImporter().import_agent(config)
 
-        # Synthetic end_call node should exist
-        assert "end_call" in graph.nodes
         end_node = graph.nodes["end_call"]
+        assert end_node.is_end_node()
         assert end_node.state_prompt == ""
-        assert end_node.is_end_node() is True
-        assert len(end_node.transitions) == 0
+        assert end_node.transitions == []
+        main = graph.nodes["main"]
+        assert [
+            (t.target_node_id, t.condition.type, t.condition.value) for t in main.transitions
+        ] == [("end_call", "llm_prompt", "End the call.")]
+        assert [t.name for t in main.tools] == ["lookup"]
 
-        # Nodes that had end_call tool should have edge to end_call
-        for node_id in ("greeting", "internal"):
-            node = graph.nodes[node_id]
-            end_edges = [t for t in node.transitions if t.target_node_id == "end_call"]
-            assert len(end_edges) == 1, f"Node {node_id} should have edge to end_call"
-            assert end_edges[0].condition.type == "llm_prompt"
-            assert "End the call" in end_edges[0].condition.value
-
-        # end_call tool should be stripped from conversation nodes
-        for node_id in ("greeting", "internal"):
-            tool_types = [t.type for t in graph.nodes[node_id].tools]
-            assert "end_call" not in tool_types
-
-    def test_transfer_call_tool_creates_synthetic_node(self):
-        """transfer_call general tool should create a synthetic transfer node with edges."""
-
+    def test_transfer_call_tool_creates_transfer_node(self):
         config = {
             "general_prompt": "You are a helpful agent.",
             "general_tools": [
@@ -356,86 +255,12 @@ class TestRetellLLMDashboardExport:
                     "description": "Transfer to a nurse.",
                 },
             ],
-            "states": [
-                {
-                    "name": "greeting",
-                    "state_prompt": "Greet the user.",
-                    "edges": [],
-                    "tools": [],
-                },
-            ],
         }
 
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(config)
+        graph = RetellLLMImporter().import_agent(config)
 
-        assert "transfer_to_nurse" in graph.nodes
-        transfer_node = graph.nodes["transfer_to_nurse"]
-        assert transfer_node.state_prompt == ""
-        assert transfer_node.is_transfer_node() is True
-
-        greeting = graph.nodes["greeting"]
-        transfer_edges = [
-            t for t in greeting.transitions if t.target_node_id == "transfer_to_nurse"
-        ]
-        assert len(transfer_edges) == 1
-
-    def test_end_call_single_prompt_agent(self):
-        """Single-prompt agent with end_call should get synthetic end_call node."""
-
-        config = {
-            "general_prompt": "You are a helpful assistant.",
-            "general_tools": [
-                {"type": "end_call", "name": "end_call", "description": "End the call."},
-            ],
-            "states": [],
-        }
-
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(config)
-
-        assert "end_call" in graph.nodes
-        assert "main" in graph.nodes
-        main_node = graph.nodes["main"]
-        end_edges = [t for t in main_node.transitions if t.target_node_id == "end_call"]
-        assert len(end_edges) == 1
-
-    def test_node_without_end_call_tool_gets_no_edge(self):
-        """Nodes that don't have end_call tool should NOT get an edge to end_call."""
-
-        config = {
-            "general_prompt": "You are a helpful agent.",
-            "general_tools": [],
-            "states": [
-                {
-                    "name": "greeting",
-                    "state_prompt": "Greet the user.",
-                    "edges": [],
-                    "tools": [
-                        {"type": "end_call", "name": "end_call", "description": "End the call."},
-                    ],
-                },
-                {
-                    "name": "router",
-                    "state_prompt": "Route the user.",
-                    "edges": [],
-                    "tools": [],
-                },
-            ],
-        }
-
-        importer = RetellLLMImporter()
-        graph = importer.import_agent(config)
-
-        # greeting had end_call tool -> should have edge
-        greeting = graph.nodes["greeting"]
-        end_edges = [t for t in greeting.transitions if t.target_node_id == "end_call"]
-        assert len(end_edges) == 1
-
-        # router had no end_call tool -> no edge
-        router = graph.nodes["router"]
-        end_edges = [t for t in router.transitions if t.target_node_id == "end_call"]
-        assert len(end_edges) == 0
+        assert graph.nodes["transfer_to_nurse"].is_transfer_node()
+        assert [t.target_node_id for t in graph.nodes["main"].transitions] == ["transfer_to_nurse"]
 
     def test_extract_agent_envelope(self):
         """_extract_agent_envelope filters LLM keys, keeps agent fields."""
@@ -475,14 +300,6 @@ class TestRetellLLMDashboardExport:
             "general_prompt": "You are a helpful agent.",
             "model": "gpt-4o",
             "general_tools": [],
-            "states": [
-                {
-                    "name": "main",
-                    "state_prompt": "Help the user.",
-                    "edges": [],
-                    "tools": [],
-                },
-            ],
         }
 
         importer = RetellLLMImporter()

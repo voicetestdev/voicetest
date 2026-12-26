@@ -386,14 +386,6 @@ class TestTerminalToolSynthesis:
                     },
                 },
             ],
-            "states": [
-                {
-                    "name": "triage",
-                    "state_prompt": "Ask about the pet. If urgent, transfer_call_to_vet.",
-                    "edges": [],
-                    "tools": [],
-                },
-            ],
         }
 
         importer = RetellLLMImporter()
@@ -417,14 +409,6 @@ class TestTerminalToolSynthesis:
                     "type": "custom",
                     "name": "transfer_call_to_manager",
                     "description": "Transfer to the bakery manager",
-                },
-            ],
-            "states": [
-                {
-                    "name": "order",
-                    "state_prompt": "Take orders. If complaint, transfer_call_to_manager.",
-                    "edges": [],
-                    "tools": [],
                 },
             ],
         }
@@ -466,17 +450,6 @@ class TestTerminalToolSynthesis:
                         "number": "+18005559222",
                     },
                     "transfer_option": {"type": "warm_transfer"},
-                },
-            ],
-            "states": [
-                {
-                    "name": "intake",
-                    "state_prompt": (
-                        "Route the caller. For emergencies use transfer_call_to_er."
-                        " For prescriptions use transfer_call_to_pharmacy."
-                    ),
-                    "edges": [],
-                    "tools": [],
                 },
             ],
         }
@@ -970,14 +943,6 @@ class TestRetellCFExporter:
             "general_prompt": "You are a helpful agent.",
             "model": "gpt-4o",
             "general_tools": [],
-            "states": [
-                {
-                    "name": "main",
-                    "state_prompt": "Help the user.",
-                    "edges": [],
-                    "tools": [],
-                },
-            ],
         }
 
         importer = RetellLLMImporter()

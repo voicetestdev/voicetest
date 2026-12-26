@@ -613,6 +613,8 @@ class _Generator:
         lines.extend(["", "    async def on_enter(self):"])
         if node.state_prompt.strip():
             lines.append("        await speak(self)")
+        else:
+            lines.append("        self.session.userdata.current_node = self.node_id")
         lines.extend(["        await hang_up()", ""])
         return lines
 
@@ -642,6 +644,8 @@ class _Generator:
         lines.extend(["", "    async def on_enter(self):"])
         if node.state_prompt.strip():
             lines.append("        await speak(self)")
+        else:
+            lines.append("        self.session.userdata.current_node = self.node_id")
         failed = cast(dict[str, Any], node.metadata.get("transfer_failed_edge") or {})
         failed_target = failed.get("destination_node_id")
         if failed_target in self.graph.nodes:
