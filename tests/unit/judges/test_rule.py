@@ -76,12 +76,31 @@ class TestRuleJudge:
         results = await judge.evaluate(
             sample_transcript,
             includes=[],
-            excludes=["thank you"],
+            excludes=["anything else"],
             patterns=[],
         )
         assert len(results) == 1
         assert not results[0].passed
         assert "forbidden" in results[0].reasoning.lower()
+
+    @pytest.mark.asyncio
+    async def test_rules_ignore_what_the_caller_said(self, judge, sample_transcript):
+        results = await judge.evaluate(
+            sample_transcript,
+            includes=["my account"],
+            excludes=["thank you"],
+            patterns=["*need help*"],
+        )
+        assert [r.passed for r in results] == [False, True, False]
+
+    @pytest.mark.asyncio
+    async def test_rules_ignore_tool_lines(self, judge):
+        transcript = [
+            Message(role="tool", content="Transitioned to goodbye"),
+            Message(role="assistant", content="Thanks for calling."),
+        ]
+        results = await judge.evaluate(transcript, includes=[], excludes=["goodbye"], patterns=[])
+        assert results[0].passed
 
     @pytest.mark.asyncio
     async def test_evaluate_pattern_matches(self, judge, sample_transcript):
@@ -169,7 +188,7 @@ class TestRuleJudge:
         results = await judge.evaluate(
             sample_transcript,
             includes=[],
-            excludes=["THANK YOU"],
+            excludes=["ANYTHING ELSE"],
             patterns=[],
         )
         assert len(results) == 1
