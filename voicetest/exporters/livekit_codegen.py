@@ -6,6 +6,7 @@ from typing import Any
 from typing import cast
 
 from voicetest.exporters.base import ExporterInfo
+from voicetest.importers.retell import UNSUPPORTED_NODE_KEY
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import NodeType
@@ -22,8 +23,18 @@ _HEADER = '''"""Generated LiveKit agents from voicetest.
 
 Usage:
 
+    python agent.py dev      # run as a LiveKit worker (start, for production)
+
+or, from your own worker:
+
     session = AgentSession(userdata=new_call_state(dynamic_variables), ...)
     await session.start(agent=await get_entry_agent(session), room=ctx.room)
+
+Run as a worker, it reads LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET, takes
+dynamic variables from the job metadata ({"dynamic_variables": {...}}), and uses
+OpenAI-compatible endpoints set by VOICETEST_{LLM,STT,TTS}_{URL,MODEL,API_KEY} and
+VOICETEST_TTS_VOICE. Set VOICETEST_AGENT_NAME to require explicit dispatch, and
+VOICETEST_WORKER_PORT to move the worker's health-check port from 8081.
 
 Per-call values live in session.userdata.variables and are rendered into every
 agent's instructions. CONVERSION_WARNINGS lists source settings this file does
@@ -48,9 +59,12 @@ from livekit import api
 from livekit import rtc
 from livekit.agents import Agent
 from livekit.agents import AgentSession
+from livekit.agents import JobContext
 from livekit.agents import RunContext
 from livekit.agents import StopResponse
 from livekit.agents import function_tool
+from livekit.agents import WorkerOptions
+from livekit.agents import cli
 from livekit.agents import get_job_context
 from livekit.agents.llm import find_function_tools
 from livekit.agents.llm.tool_context import get_function_info
@@ -73,6 +87,7 @@ class CallState:
     start_timestamp: int = 0
     origin_stack: list[str] = field(default_factory=list)
     current_node: str = ""
+    visited: list[str] = field(default_factory=list)
     started: bool = False
     session: AgentSession | None = None
 
@@ -118,7 +133,13 @@ def matches(left: str, operator: str, right: str, variables: dict[str, Any]) -> 
     if left not in variables:
         return False
     actual = str(variables[left])
-    expected = str(variables[right]) if right in variables else right
+    reference = _VARIABLE.fullmatch(right.strip())
+    if reference:
+        if reference.group(1) not in variables:
+            return operator in ("!=", "not_contains")
+        expected = str(variables[reference.group(1)])
+    else:
+        expected = str(variables[right]) if right in variables else right
     if operator == "==":
         return actual == expected
     if operator == "!=":
@@ -143,8 +164,24 @@ def matches(left: str, operator: str, right: str, variables: dict[str, Any]) -> 
     return False
 
 
-def global_tools(node_id: str) -> list[Any]:
-    return [tool for target, tool in GLOBAL_TOOLS.items() if target != node_id]
+def cooling(state: CallState) -> set[str]:
+    latest = len(state.visited) - 1
+    result: set[str] = set()
+    for node_id, cool_down in COOL_DOWN.items():
+        if node_id in state.visited:
+            entered = latest - state.visited[::-1].index(node_id)
+            if latest - entered < cool_down:
+                result.add(node_id)
+    return result
+
+
+def global_tools(node_id: str, state: CallState) -> list[Any]:
+    skipped = cooling(state)
+    return [
+        tool
+        for target, tool in GLOBAL_TOOLS.items()
+        if target != node_id and target not in skipped
+    ]
 
 
 def _render_schema(schema: Any, variables: dict[str, Any]) -> Any:
@@ -202,9 +239,9 @@ def custom_tool(tool_id: str, variables: dict[str, Any]) -> Any:
     )
 
 
-def node_tools(node_id: str, variables: dict[str, Any]) -> list[Any]:
-    return [_rendered(tool, variables) for tool in global_tools(node_id)] + [
-        custom_tool(tool_id, variables) for tool_id in NODE_TOOLS.get(node_id, ())
+def node_tools(node_id: str, state: CallState) -> list[Any]:
+    return [_rendered(tool, state.variables) for tool in global_tools(node_id, state)] + [
+        custom_tool(tool_id, state.variables) for tool_id in NODE_TOOLS.get(node_id, ())
     ]
 
 
@@ -220,13 +257,14 @@ async def refresh(agent: Any) -> None:
             _rendered(getattr(agent, tool.__name__), state.variables)
             for tool in find_function_tools(type(agent))
         ]
-        + node_tools(agent.node_id, state.variables)
+        + node_tools(agent.node_id, state)
     )
 
 
 def enter_node(agent: Agent) -> Any:
     state = agent.session.userdata
     state.current_node = agent.node_id
+    state.visited.append(agent.node_id)
     first_turn = not state.started
     state.started = True
     if first_turn and START_SPEAKER == "user":
@@ -578,6 +616,54 @@ def _condition_expr(condition: TransitionCondition) -> str:
     )
 
 
+_WORKER = """
+
+def _endpoint(kind: str, model: str) -> dict[str, Any]:
+    base_url = os.environ.get(f"VOICETEST_{kind}_URL")
+    settings: dict[str, Any] = {"model": os.environ.get(f"VOICETEST_{kind}_MODEL") or model}
+    if base_url:
+        settings["base_url"] = base_url
+        settings["api_key"] = os.environ.get(f"VOICETEST_{kind}_API_KEY") or "not-needed"
+    return settings
+
+
+def build_session(
+    dynamic_variables: dict[str, Any] | None = None,
+    agent_override: dict[str, Any] | None = None,
+) -> AgentSession:
+    from livekit.plugins import openai
+    from livekit.plugins import silero
+
+    return AgentSession(
+        userdata=new_call_state(dynamic_variables, agent_override),
+        llm=openai.LLM(**_endpoint("LLM", "gpt-4o-mini")),
+        stt=openai.STT(**_endpoint("STT", "whisper-1")),
+        tts=openai.TTS(
+            voice=os.environ.get("VOICETEST_TTS_VOICE") or "alloy",
+            **_endpoint("TTS", "tts-1"),
+        ),
+        vad=silero.VAD.load(),
+    )
+
+
+async def entrypoint(ctx: JobContext) -> None:
+    metadata = json.loads(ctx.job.metadata or "{}")
+    await ctx.connect()
+    session = build_session(metadata.get("dynamic_variables"), metadata.get("agent_override"))
+    await session.start(agent=await get_entry_agent(session), room=ctx.room)
+
+
+if __name__ == "__main__":
+    cli.run_app(
+        WorkerOptions(
+            entrypoint_fnc=entrypoint,
+            agent_name=os.environ.get("VOICETEST_AGENT_NAME", ""),
+            port=int(os.environ.get("VOICETEST_WORKER_PORT") or 8081),
+        )
+    )
+"""
+
+
 class _Generator:
     def __init__(self, graph: AgentGraph) -> None:
         self.graph = graph
@@ -589,7 +675,23 @@ class _Generator:
     def generate(self) -> str:
         body: list[str] = []
         for node in self.graph.nodes.values():
-            if node.global_node_setting is not None:
+            unsupported = node.metadata.get(UNSUPPORTED_NODE_KEY)
+            if isinstance(unsupported, dict):
+                retell_type = cast(dict[str, Any], unsupported).get("type")
+                self.warnings.append(
+                    f"node {node.id}: Retell {retell_type} nodes are not supported; "
+                    "the node is passed through without doing anything"
+                )
+        for node in self.graph.nodes.values():
+            setting = node.global_node_setting
+            if setting is None:
+                continue
+            if setting.go_back_conditions and self._is_pass_through(node.id):
+                self.warnings.append(
+                    f"global node {node.id} has go-back conditions but is not a conversation "
+                    "node; the conversation does not return to the originating node"
+                )
+            if setting.condition.strip():
                 body.extend(self._global_tool(node))
         body.extend(self._global_tool_registry())
         for node in self.graph.nodes.values():
@@ -599,6 +701,7 @@ class _Generator:
                 body.extend(self._agent_class(node))
         body.extend(self._agent_registry())
         body.extend(self._entry_point())
+        body.append(_WORKER)
 
         lines = [_HEADER, ""]
         lines.extend(self._constants())
@@ -758,23 +861,25 @@ class _Generator:
             f"async def global_{ident}(ctx: RunContext):",
             f"    {self._description(setting.condition, f'Switch to {node.id}')}",
         ]
-        if setting.go_back_conditions:
-            if self._is_pass_through(node.id):
-                self.warnings.append(
-                    f"global node {node.id} has go-back conditions but is not a conversation "
-                    "node; the conversation does not return to the originating node"
-                )
-            else:
-                lines.append("    ctx.userdata.origin_stack.append(ctx.userdata.current_node)")
+        if self._records_origin(node):
+            lines.append("    ctx.userdata.origin_stack.append(ctx.userdata.current_node)")
         lines.append(f"    return {self._target(node.id, 'ctx.session', 'ctx.userdata')}")
         lines.append("")
         return lines
 
+    def _records_origin(self, node: AgentNode) -> bool:
+        setting = node.global_node_setting
+        return bool(setting and setting.go_back_conditions) and not self._is_pass_through(node.id)
+
     def _global_tool_registry(self) -> list[str]:
         lines = ["", "GLOBAL_TOOLS = {"]
         for node in self.graph.nodes.values():
-            if node.global_node_setting is not None:
+            if node.global_node_setting is not None and node.global_node_setting.condition.strip():
                 lines.append(f"    {node.id!r}: global_{self.idents[node.id]},")
+        lines.extend(["}", "", "COOL_DOWN = {"])
+        for node in self.graph.global_nodes:
+            if node.global_node_setting.cool_down:
+                lines.append(f"    {node.id!r}: {node.global_node_setting.cool_down},")
         lines.extend(["}", ""])
         return lines
 
@@ -801,7 +906,7 @@ class _Generator:
             "            chat_ctx=state.history(),",
         ]
         if with_tools:
-            lines.append("            tools=node_tools(self.node_id, state.variables),")
+            lines.append("            tools=node_tools(self.node_id, state),")
         lines.append("        )")
         return lines
 
@@ -818,7 +923,12 @@ class _Generator:
         if node.state_prompt.strip():
             lines.append("        await speak(self)")
         else:
-            lines.append("        self.session.userdata.current_node = self.node_id")
+            lines.extend(
+                [
+                    "        self.session.userdata.current_node = self.node_id",
+                    "        self.session.userdata.visited.append(self.node_id)",
+                ]
+            )
         lines.extend(["        await hang_up()", ""])
         return lines
 
@@ -849,7 +959,12 @@ class _Generator:
         if node.state_prompt.strip():
             lines.append("        await speak(self)")
         else:
-            lines.append("        self.session.userdata.current_node = self.node_id")
+            lines.extend(
+                [
+                    "        self.session.userdata.current_node = self.node_id",
+                    "        self.session.userdata.visited.append(self.node_id)",
+                ]
+            )
         failed = cast(dict[str, Any], node.metadata.get("transfer_failed_edge") or {})
         failed_target = failed.get("destination_node_id")
         if failed_target in self.graph.nodes:
@@ -892,7 +1007,8 @@ class _Generator:
         else:
             lines.append("        enter_node(self)")
 
-        if equations:
+        checks = self._deterministic_checks(node)
+        if equations or checks:
             lines.extend(
                 [
                     "",
@@ -900,6 +1016,7 @@ class _Generator:
                     "        variables = self.session.userdata.variables",
                 ]
             )
+            lines.extend(checks)
             for transition in equations:
                 target = self._target(
                     transition.target_node_id, "self.session", "self.session.userdata"
@@ -934,6 +1051,8 @@ class _Generator:
 
         if node.global_node_setting is not None:
             for go_back in node.global_node_setting.go_back_conditions:
+                if go_back.condition.type == "equation":
+                    continue
                 name = self._unique("go_back", used)
                 description = self._description(
                     go_back.condition.value, "Return to the previous topic"
@@ -951,6 +1070,40 @@ class _Generator:
         lines.append("")
         return lines
 
+    def _deterministic_checks(self, node: AgentNode) -> list[str]:
+        lines: list[str] = []
+        hand_off = [
+            "            await hand_off_on_user_turn(",
+            "                self.session, {target}, turn_ctx, new_message",
+            "            )",
+            "            return",
+        ]
+        if node.global_node_setting is not None:
+            for go_back in node.global_node_setting.go_back_conditions:
+                if go_back.condition.type == "equation" and go_back.condition.equations:
+                    lines.append(f"        if {_condition_expr(go_back.condition)}:")
+                    lines.extend(
+                        line.format(target="await return_to_origin(self.session)")
+                        for line in hand_off
+                    )
+        for global_node in self.graph.global_nodes:
+            setting = global_node.global_node_setting
+            if global_node.id == node.id or not setting.equations:
+                continue
+            condition = TransitionCondition(
+                type="equation",
+                value="",
+                equations=setting.equations,
+                logical_operator=setting.logical_operator,
+            )
+            ready = f"{global_node.id!r} not in cooling(self.session.userdata)"
+            lines.append(f"        if {ready} and ({_condition_expr(condition)}):")
+            if self._records_origin(self.graph.nodes[global_node.id]):
+                lines.append("            self.session.userdata.origin_stack.append(self.node_id)")
+            target = self._target(global_node.id, "self.session", "self.session.userdata")
+            lines.extend(line.format(target=target) for line in hand_off)
+        return lines
+
     def _unique(self, base: str, used: set[str]) -> str:
         name = base
         suffix = 2
@@ -964,6 +1117,7 @@ class _Generator:
         lines = [
             "",
             f"async def enter_{self.idents[node.id]}(session: AgentSession) -> Agent | None:",
+            f"    session.userdata.visited.append({node.id!r})",
         ]
         if node.node_type == NodeType.EXTRACT and node.variables_to_extract:
             specs = [spec.model_dump() for spec in node.variables_to_extract]
@@ -1014,6 +1168,8 @@ class _Generator:
     def _tool_call(self, node: AgentNode) -> list[str]:
         tool_id = node.metadata.get("tool_id")
         if tool_id not in self.tools:
+            if UNSUPPORTED_NODE_KEY in node.metadata:
+                return []
             self.warnings.append(
                 f"function node {node.id}: no tool is bound to the node, so nothing is invoked"
             )

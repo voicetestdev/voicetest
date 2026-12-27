@@ -19,13 +19,17 @@ options = RunOptions(
 )
 ```
 
-Or use Ollama for local execution:
+Or run fully offline against a local model server. Any server LiteLLM supports works; this example uses llama.cpp's `llama-server`, which LiteLLM reaches through its `llamafile/` provider (set `LLAMAFILE_API_BASE` if it isn't on `http://127.0.0.1:8080/v1`):
+
+```bash
+llama-server -hf Qwen/Qwen2.5-7B-Instruct-GGUF:Q4_K_M --port 8080 --jinja
+```
 
 ```python
 options = RunOptions(
-    agent_model="ollama_chat/qwen2.5:0.5b",
-    simulator_model="ollama_chat/qwen2.5:0.5b",
-    judge_model="ollama_chat/qwen2.5:0.5b",
+    agent_model="llamafile/qwen2.5-7b",
+    simulator_model="llamafile/qwen2.5-7b",
+    judge_model="llamafile/qwen2.5-7b",
 )
 ```
 
@@ -33,7 +37,7 @@ In the shell:
 
 ```
 > set agent_model gemini/gemini-1.5-flash
-> set simulator_model ollama_chat/qwen2.5:0.5b
+> set simulator_model llamafile/qwen2.5-7b
 ```
 
 For guidance on which model to use for each role, see the [Models guide](models.md).

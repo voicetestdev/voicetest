@@ -1,11 +1,14 @@
-"""Integration tests using Ollama for local LLM execution.
+"""Integration tests that run voicetest end to end against a real local model.
 
-These tests require Ollama to be running locally with the qwen2.5:0.5b model.
-Run: ollama pull qwen2.5:0.5b
+They use the stack's llama.cpp server (scripts/services.sh up llama), an
+OpenAI-compatible endpoint that LiteLLM reaches through its `llamafile/` provider.
+Set LLAMAFILE_API_BASE to point at another server.
 
 To run these tests:
-    uv run pytest tests/integration -v
+    uv run pytest tests/integration/test_local_model.py -m stack -v
 """
+
+import os
 
 import pytest
 
@@ -23,13 +26,19 @@ from voicetest.services.testing.execution import TestExecutionService
 pytestmark = pytest.mark.stack
 
 
+LOCAL_MODEL = "llamafile/qwen2.5-0.5b"
+
+
 @pytest.fixture
-def ollama_options() -> RunOptions:
-    """Run options configured for Ollama."""
+def local_options(monkeypatch: pytest.MonkeyPatch) -> RunOptions:
+    """Run options for the stack's local model server."""
+    monkeypatch.setenv(
+        "LLAMAFILE_API_BASE", os.environ.get("LLAMAFILE_API_BASE", "http://localhost:8003/v1")
+    )
     return RunOptions(
-        agent_model="ollama_chat/qwen2.5:0.5b",
-        simulator_model="ollama_chat/qwen2.5:0.5b",
-        judge_model="ollama_chat/qwen2.5:0.5b",
+        agent_model=LOCAL_MODEL,
+        simulator_model=LOCAL_MODEL,
+        judge_model=LOCAL_MODEL,
         max_turns=4,
         verbose=True,
     )
@@ -88,16 +97,16 @@ def simple_test_case() -> TestCase:
     )
 
 
-class TestOllamaExecution:
-    """Integration tests for real LLM execution with Ollama."""
+class TestLocalModelExecution:
+    """Integration tests for real LLM execution with a local model."""
 
     @pytest.mark.asyncio
-    async def test_run_single_test(self, simple_graph, simple_test_case, ollama_options):
-        """Test running a single test case with Ollama."""
+    async def test_run_single_test(self, simple_graph, simple_test_case, local_options):
+        """Test running a single test case with a local model."""
         result = await TestExecutionService(SettingsService()).run_test(
             simple_graph,
             simple_test_case,
-            options=ollama_options,
+            options=local_options,
         )
 
         assert result.test_id == "Basic greeting test"
@@ -108,12 +117,12 @@ class TestOllamaExecution:
         assert len(result.metric_results) > 0
 
     @pytest.mark.asyncio
-    async def test_conversation_has_content(self, simple_graph, simple_test_case, ollama_options):
+    async def test_conversation_has_content(self, simple_graph, simple_test_case, local_options):
         """Test that the conversation actually produces meaningful content."""
         result = await TestExecutionService(SettingsService()).run_test(
             simple_graph,
             simple_test_case,
-            options=ollama_options,
+            options=local_options,
         )
 
         for msg in result.transcript:
@@ -122,13 +131,13 @@ class TestOllamaExecution:
 
     @pytest.mark.asyncio
     async def test_user_simulator_responds_to_agent(
-        self, simple_graph, simple_test_case, ollama_options
+        self, simple_graph, simple_test_case, local_options
     ):
         """Test that the user simulator generates contextual responses."""
         result = await TestExecutionService(SettingsService()).run_test(
             simple_graph,
             simple_test_case,
-            options=ollama_options,
+            options=local_options,
         )
 
         user_messages = [m for m in result.transcript if m.role == "user"]
@@ -139,13 +148,13 @@ class TestOllamaExecution:
 
     @pytest.mark.asyncio
     async def test_metric_evaluation_has_reasoning(
-        self, simple_graph, simple_test_case, ollama_options
+        self, simple_graph, simple_test_case, local_options
     ):
         """Test that metric evaluation includes reasoning."""
         result = await TestExecutionService(SettingsService()).run_test(
             simple_graph,
             simple_test_case,
-            options=ollama_options,
+            options=local_options,
         )
 
         for metric_result in result.metric_results:
@@ -153,11 +162,11 @@ class TestOllamaExecution:
             assert len(metric_result.reasoning) > 0
 
 
-class TestOllamaMultipleTests:
+class TestLocalModelMultipleTests:
     """Integration tests for running multiple tests."""
 
     @pytest.mark.asyncio
-    async def test_run_multiple_tests(self, simple_graph, ollama_options):
+    async def test_run_multiple_tests(self, simple_graph, local_options):
         """Test running multiple test cases."""
         test_cases = [
             TestCase(
@@ -173,7 +182,7 @@ class TestOllamaMultipleTests:
         ]
 
         run = await TestExecutionService(SettingsService()).run_tests(
-            simple_graph, test_cases, options=ollama_options
+            simple_graph, test_cases, options=local_options
         )
 
         assert len(run.results) == 2

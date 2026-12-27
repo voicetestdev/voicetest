@@ -608,7 +608,7 @@ def demo(serve: bool, host: str, port: int):
 @click.option(
     "--model",
     default=None,
-    help="Override the agent, simulator, and judge model (e.g. a local ollama model)",
+    help="Override the agent, simulator, and judge model (e.g. a local model)",
 )
 @click.pass_context
 def smoke_test(ctx: click.Context, max_turns: int, model: str | None):
@@ -1119,13 +1119,14 @@ def agent_create(ctx: click.Context, agent_path: Path, name: str | None):
     """Create an agent from a definition file."""
     svc = _services().agents
 
-    config = json.loads(agent_path.read_text())
+    config: dict[str, Any] | None = None
+    if agent_path.is_file() and agent_path.suffix == ".json":
+        config = json.loads(agent_path.read_text())
     agent_name = name or agent_path.stem
     source = None
 
-    # Auto-detect source type via import
     try:
-        graph = asyncio.run(svc.import_agent(config))
+        graph = asyncio.run(svc.import_agent(config if config is not None else agent_path))
         source = graph.source_type
     except Exception:
         pass

@@ -484,7 +484,7 @@ OpenClaw (formerly Moltbot, formerly Clawdbot) is an open-source personal AI age
 ## Architecture Overview
 
 - **Gateway**: Backend service managing messaging platform connections
-- **Agent**: LLM-powered reasoning engine (Claude, GPT, local models via Ollama)
+- **Agent**: LLM-powered reasoning engine (Claude, GPT, local models)
 - **Skills**: Modular capability extensions in `SKILL.md` files
 - **Memory**: Persistent context via `AGENTS.md`, `TOOLS.md`, `USER.md`
 

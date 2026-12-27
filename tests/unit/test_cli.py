@@ -1194,15 +1194,15 @@ class TestCLISmokeTest:
         return outcome, calls
 
     def test_model_flag_overrides_the_demo_agent_and_test_models(self, cli_runner):
-        outcome, calls = self._run(cli_runner, "--model", "ollama_chat/qwen2.5:3b")
+        outcome, calls = self._run(cli_runner, "--model", "llamafile/qwen2.5-3b")
 
         assert outcome.exit_code == 0
         ((graph, _test_case, options),) = calls
         assert graph.default_model
         assert (options.agent_model, options.simulator_model, options.judge_model) == (
-            "ollama_chat/qwen2.5:3b",
-            "ollama_chat/qwen2.5:3b",
-            "ollama_chat/qwen2.5:3b",
+            "llamafile/qwen2.5-3b",
+            "llamafile/qwen2.5-3b",
+            "llamafile/qwen2.5-3b",
         )
 
     def test_error_status_shows_the_error(self, cli_runner):

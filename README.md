@@ -124,7 +124,7 @@ audio_eval = false
 streaming = false
 ```
 
-Any [LiteLLM-compatible model](https://docs.litellm.ai/docs/providers) works — OpenAI, Anthropic, Google, Ollama, and more. See the [full configuration reference](https://voicetest.dev/docs/configuration/).
+Any [LiteLLM-compatible model](https://docs.litellm.ai/docs/providers) works — OpenAI, Anthropic, Google, local model servers, and more. See the [full configuration reference](https://voicetest.dev/docs/configuration/).
 
 ## Documentation
 

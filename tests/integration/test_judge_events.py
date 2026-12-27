@@ -1,8 +1,8 @@
 """Integration tests for the metric judge with structured event input.
 
-TestJudgeEventsRoundTrip runs against the stack's Ollama model
-(ollama pull qwen2.5:0.5b) and checks that events reach a real LLM and its
-judgment parses. TestJudgeEventsVerdicts checks the judgments themselves, which
+TestJudgeEventsRoundTrip checks that events reach the model through the real
+LiteLLM and DSPy path and its judgment parses, using a scripted model stub unless
+VOICETEST_JUDGE_TEST_MODEL is set. TestJudgeEventsVerdicts checks the judgments themselves, which
 needs a capable model: set VOICETEST_JUDGE_TEST_MODEL to run it.
 
 To run these tests:
@@ -26,8 +26,12 @@ from voicetest.models.events import JudgeEvent
 pytestmark = pytest.mark.stack
 
 VERDICT_MODEL = os.environ.get("VOICETEST_JUDGE_TEST_MODEL")
-JUDGE_MODEL = VERDICT_MODEL or "ollama_chat/qwen2.5:0.5b"
 KEYPAD_CRITERION = "The caller pressed 1 on the keypad."
+
+
+@pytest.fixture
+def judge_model(request: pytest.FixtureRequest) -> str:
+    return VERDICT_MODEL or request.getfixturevalue("stub_model")
 
 
 @pytest.fixture
@@ -38,8 +42,8 @@ def keypad_events(fixtures_dir) -> list[JudgeEvent]:
 
 class TestJudgeEventsRoundTrip:
     @pytest.mark.asyncio
-    async def test_judge_parses_result_for_events(self, keypad_events):
-        result = await MetricJudge(JUDGE_MODEL).evaluate(keypad_events, KEYPAD_CRITERION)
+    async def test_judge_parses_result_for_events(self, keypad_events, judge_model):
+        result = await MetricJudge(judge_model).evaluate(keypad_events, KEYPAD_CRITERION)
 
         assert result.metric == KEYPAD_CRITERION
         assert result.reasoning
@@ -48,7 +52,7 @@ class TestJudgeEventsRoundTrip:
         assert 0.0 <= result.score <= 1.0
         assert 0.0 <= result.confidence <= 1.0
 
-    def test_evaluate_command_reports_events_judgment(self, fixtures_dir):
+    def test_evaluate_command_reports_events_judgment(self, fixtures_dir, judge_model):
         events_path = fixtures_dir / "events" / "keypad_billing.json"
 
         result = CliRunner().invoke(
@@ -61,7 +65,7 @@ class TestJudgeEventsRoundTrip:
                 "-m",
                 KEYPAD_CRITERION,
                 "--judge-model",
-                JUDGE_MODEL,
+                judge_model,
             ],
         )
 

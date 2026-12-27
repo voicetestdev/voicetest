@@ -54,7 +54,7 @@
 <button
   class:unavailable={!lkStatus.available}
   class:connecting={callStatus.status === "connecting"}
-  disabled={callStatus.status === "connecting" || callStatus.status === "active" || (lkStatus.available && !agentId)}
+  disabled={lkStatus.checking || callStatus.status === "connecting" || callStatus.status === "active" || (lkStatus.available && !agentId)}
   onclick={!lkStatus.checking && !lkStatus.available ? () => checkLiveKitStatus() : handleStartCall}
   title={!lkStatus.checking && !lkStatus.available ? (lkStatus.error || "LiveKit unavailable") : undefined}
 >

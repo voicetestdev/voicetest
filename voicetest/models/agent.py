@@ -116,8 +116,12 @@ class GoBackCondition(BaseModel):
 class GlobalNodeSetting(BaseModel):
     """Settings for a global node reachable from any conversation node."""
 
-    condition: str
+    condition: str = ""
+    equations: list[EquationClause] = Field(default_factory=list)
+    logical_operator: Literal["and", "or"] = "and"
     go_back_conditions: list[GoBackCondition] = Field(default_factory=list)
+    cool_down: int | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 class AgentNode(BaseModel):

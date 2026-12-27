@@ -169,7 +169,7 @@
       <h3>Model Configuration</h3>
       <p class="hint">
         Use <a href="https://docs.litellm.ai/docs/providers" target="_blank">LiteLLM format</a>
-        (e.g., openai/gpt-4o, anthropic/claude-3-haiku, ollama_chat/llama3)
+        (e.g., openai/gpt-4o, anthropic/claude-3-haiku, llamafile/qwen2.5-7b)
       </p>
 
       <div class="form-group">

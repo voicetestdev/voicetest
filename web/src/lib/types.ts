@@ -22,9 +22,18 @@ export interface GoBackCondition {
   condition: TransitionCondition;
 }
 
+export interface EquationClause {
+  left: string;
+  operator: string;
+  right: string;
+}
+
 export interface GlobalNodeSetting {
   condition: string;
+  equations?: EquationClause[];
+  logical_operator?: "and" | "or";
   go_back_conditions: GoBackCondition[];
+  cool_down?: number | null;
 }
 
 export interface AgentNode {
@@ -1160,4 +1169,16 @@ export interface GraphChange {
   snippet_name: string | null;
   before: string | null;
   after: string | null;
+}
+
+export function globalConditionText(setting: GlobalNodeSetting): string {
+  const joiner = setting.logical_operator === "or" ? " OR " : " AND ";
+  const equations = (setting.equations ?? [])
+    .map((eq) =>
+      eq.operator === "exists" || eq.operator === "not_exist"
+        ? `${eq.left} ${eq.operator}`
+        : `${eq.left} ${eq.operator} ${eq.right}`,
+    )
+    .join(joiner);
+  return [equations, setting.condition].filter(Boolean).join(" OR ");
 }

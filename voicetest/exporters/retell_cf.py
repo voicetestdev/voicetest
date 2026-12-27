@@ -3,17 +3,22 @@
 import json
 import re
 from typing import Any
+from typing import cast
 
 from voicetest.exporters.base import ExporterInfo
 from voicetest.exporters.layout import X_SPACING
 from voicetest.exporters.layout import Y_SPACING
 from voicetest.exporters.layout import compute_layout
 from voicetest.importers.retell import UNSPOKEN_INSTRUCTION_KEY
+from voicetest.importers.retell import UNSUPPORTED_NODE_KEY
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
+from voicetest.models.agent import EquationClause
+from voicetest.models.agent import GlobalNodeSetting
 from voicetest.models.agent import NodeType
 from voicetest.models.agent import ToolDefinition
 from voicetest.models.agent import Transition
+from voicetest.models.agent import TransitionCondition
 from voicetest.services.settings import SettingsService
 
 
@@ -318,6 +323,9 @@ def _convert_node(
     display_position: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Convert an AgentNode to a Retell Conversation Flow node."""
+    unsupported = node.metadata.get(UNSUPPORTED_NODE_KEY)
+    if isinstance(unsupported, dict):
+        return dict(cast(dict[str, Any], unsupported))
     node_type = _NODE_TYPE_TO_RETELL.get(
         node.node_type, node.metadata.get("retell_type", "conversation")
     )
@@ -409,18 +417,19 @@ def _convert_node(
 
     if node.global_node_setting:
         gns: dict[str, Any] = {
-            "condition": node.global_node_setting.condition,
+            "condition": _global_condition(node.global_node_setting),
             "go_back_conditions": [
                 {
                     "id": gb.id,
-                    "transition_condition": {
-                        "type": "prompt",
-                        "prompt": gb.condition.value,
-                    },
+                    "transition_condition": _transition_condition(gb.condition),
                 }
                 for gb in node.global_node_setting.go_back_conditions
             ],
         }
+        if node.global_node_setting.cool_down is not None:
+            gns["cool_down"] = node.global_node_setting.cool_down
+        for key, value in node.global_node_setting.metadata.items():
+            gns.setdefault(key, value)
         result["global_node_setting"] = gns
 
     # Preserved position from import wins over computed position
@@ -433,6 +442,46 @@ def _convert_node(
     return result
 
 
+def _variable(name: str) -> str:
+    return name if name.strip().startswith("{{") else f"{{{{{name}}}}}"
+
+
+def _equations(clauses: list[EquationClause]) -> list[dict[str, str]]:
+    return [
+        {"left": _variable(eq.left), "operator": eq.operator, "right": eq.right} for eq in clauses
+    ]
+
+
+def _transition_condition(condition: TransitionCondition) -> dict[str, Any]:
+    if condition.type != "equation":
+        return {"type": "prompt", "prompt": condition.value}
+    tc: dict[str, Any] = {"type": "equation"}
+    if condition.equations:
+        tc["equations"] = _equations(condition.equations)
+    else:
+        tc["equation"] = condition.value
+    tc["operator"] = "||" if condition.logical_operator == "or" else "&&"
+    return tc
+
+
+def _global_condition(setting: GlobalNodeSetting) -> str | dict[str, Any]:
+    if not setting.equations:
+        return setting.condition
+    operator = "||" if setting.logical_operator == "or" else "&&"
+    if not setting.condition:
+        return {
+            "type": "equation",
+            "equations": _equations(setting.equations),
+            "operator": operator,
+        }
+    return {
+        "type": "equation_prompt",
+        "equations": _equations(setting.equations),
+        "operator": operator,
+        "prompt_condition": {"type": "prompt", "prompt": setting.condition},
+    }
+
+
 def _convert_transition_to_edge(
     transition: Transition, source_node_id: str, index: int
 ) -> dict[str, Any]:
@@ -442,29 +491,7 @@ def _convert_transition_to_edge(
         "destination_node_id": transition.target_node_id,
     }
 
-    if transition.condition.type == "equation":
-        tc: dict[str, Any] = {"type": "equation"}
-        if transition.condition.equations:
-            tc["equations"] = [
-                {
-                    "left": eq.left,
-                    "operator": eq.operator,
-                    "right": eq.right,
-                }
-                for eq in transition.condition.equations
-            ]
-        else:
-            # Free-form equation strings (no parsed clauses available)
-            tc["equation"] = transition.condition.value
-        op = "||" if transition.condition.logical_operator == "or" else "&&"
-        tc["operator"] = op
-        edge["transition_condition"] = tc
-    else:
-        edge["transition_condition"] = {
-            "type": "prompt",
-            "prompt": transition.condition.value,
-        }
-
+    edge["transition_condition"] = _transition_condition(transition.condition)
     return edge
 
 

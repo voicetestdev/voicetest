@@ -57,3 +57,6 @@ class AgentFeed(PushFeed):
 
     def publish_changed(self) -> None:
         self.publish(self.CHANNEL, {"type": "agents_changed"})
+
+    def publish_agent_changed(self, agent_id: str) -> None:
+        self.publish(self.CHANNEL, {"type": "agent_changed", "agent_id": agent_id})

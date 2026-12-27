@@ -7,17 +7,18 @@
 #   - livekit  ws://localhost:7880  (LiveKit dev server)
 #   - whisper  http://localhost:8001 (faster-whisper STT, OpenAI-compatible)
 #   - kokoro   http://localhost:8002 (Kokoro TTS, OpenAI-compatible)
-#   - ollama   http://localhost:11434 (local LLM for the agent's spoken turn)
+#   - llama    http://localhost:8003  (llama.cpp llama-server, OpenAI-compatible, for
+#                                       tests that need a real model; LLAMA_MODEL picks
+#                                       the Hugging Face GGUF, default Qwen2.5 0.5B)
 #
 # Usage:
 #   scripts/services.sh up               # start and wait for all services (default)
-#   scripts/services.sh up ollama        # start and wait for a subset only
+#   scripts/services.sh up llama         # start and wait for a subset only
 #   scripts/services.sh down             # stop and remove
 set -euo pipefail
 
 COMPOSE_FILE="voicetest/compose/docker-compose.yml"
-SERVICES=(livekit whisper kokoro ollama)
-OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:0.5b}"
+SERVICES=(livekit whisper kokoro llama)
 ACTION="${1:-up}"
 
 port_for() {
@@ -25,7 +26,7 @@ port_for() {
     livekit) echo 7880 ;;
     whisper) echo 8001 ;;
     kokoro) echo 8002 ;;
-    ollama) echo 11434 ;;
+    llama) echo 8003 ;;
     *) echo "" ;;
   esac
 }
@@ -58,23 +59,21 @@ case "${ACTION}" in
       || echo "compose up returned non-zero; verifying readiness of existing services..."
     for svc in "${requested[@]}"; do
       wait_for_port "${svc}" "$(port_for "${svc}")"
-      if [ "${svc}" = "ollama" ]; then
-        # The mapped port is up before the ollama server is ready to serve, so
-        # retry the pull until the server accepts it.
-        echo "pulling ollama model ${OLLAMA_MODEL} ..."
-        pulled=0
-        for _ in $(seq 1 30); do
-          if docker compose -f "${COMPOSE_FILE}" exec -T ollama ollama pull "${OLLAMA_MODEL}"; then
-            pulled=1
-            break
+      if [ "${svc}" = "llama" ]; then
+        # The port opens before the model has downloaded and loaded; /health
+        # returns 200 only once llama-server can answer requests.
+        echo "waiting for llama-server to load its model ..."
+        elapsed=0
+        until curl -sf "http://localhost:8003/health" >/dev/null; do
+          sleep 5
+          elapsed=$((elapsed + 5))
+          if [ "${elapsed}" -ge 900 ]; then
+            echo "ERROR: llama-server did not load its model after 900s" >&2
+            docker compose -f "${COMPOSE_FILE}" logs llama >&2 || true
+            exit 1
           fi
-          echo "ollama server not ready yet, retrying pull ..."
-          sleep 2
         done
-        if [ "${pulled}" -ne 1 ]; then
-          echo "ERROR: ollama pull failed after retries" >&2
-          exit 1
-        fi
+        echo "llama-server is ready"
       fi
     done
     echo "requested test services ready"

@@ -126,7 +126,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
 
-      - name: Start test services (LiveKit + whisper + kokoro)
+      - name: Start test services (LiveKit, whisper, kokoro, llama.cpp)
         run: bash scripts/services.sh up
 
       # The voicetest wheel force-includes web/dist and the app mounts
@@ -201,13 +201,15 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --extra postgres --extra re2 --extra s3
 
-      - name: Start ollama (local LLM)
+      - name: Start local model server (llama.cpp)
         env:
-          OLLAMA_MODEL: qwen2.5:3b
-        run: bash scripts/services.sh up ollama
+          LLAMA_MODEL: Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M
+        run: bash scripts/services.sh up llama
 
       - name: Run smoke test
-        run: uv run voicetest smoke-test --max-turns 2 --model ollama_chat/qwen2.5:3b
+        env:
+          LLAMAFILE_API_BASE: http://localhost:8003/v1
+        run: uv run voicetest smoke-test --max-turns 2 --model llamafile/qwen2.5-3b
 
       - name: Stop test services
         if: always()

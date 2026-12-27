@@ -19,7 +19,9 @@ from __future__ import annotations
 import functools
 import threading
 from typing import Any
+from typing import cast
 
+from sqlalchemy.engine import Result
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import sessionmaker
 
@@ -49,6 +51,10 @@ _LOCKED_METHODS = (
 )
 
 
+def _selects(args: tuple[Any, ...], result: object) -> bool:
+    return bool(args) and getattr(args[0], "is_select", False) and isinstance(result, Result)
+
+
 def wrap_session(session: Session) -> Session:
     for name in _LOCKED_METHODS:
         original = getattr(session, name, None)
@@ -56,9 +62,14 @@ def wrap_session(session: Session) -> Session:
             continue
 
         @functools.wraps(original)
-        def locked(*args: Any, _original: Any = original, **kwargs: Any) -> Any:
+        def locked(
+            *args: Any, _original: Any = original, _buffer: bool = name == "execute", **kwargs: Any
+        ) -> Any:
             with SESSION_LOCK:
-                return _original(*args, **kwargs)
+                result: Any = _original(*args, **kwargs)
+                if _buffer and _selects(args, result):
+                    return cast(Result[Any], result).freeze()()
+                return result
 
         setattr(session, name, locked)
     return session

@@ -114,7 +114,7 @@ class TestLiveKitConversion:
         extract = _function(branch_entry_code, "enter_dob_extract")
         assert "await extract_variables(" in extract
         assert "'name': 'stated_dob'" in extract
-        assert "matches('stated_dob', '==', 'patient_dob', variables)" in extract
+        assert "matches('stated_dob', '==', '{{patient_dob}}', variables)" in extract
         assert extract.index("extract_variables") < extract.index("matches(")
 
     def test_edges_into_same_target_get_distinct_tools(self, branch_entry_code):

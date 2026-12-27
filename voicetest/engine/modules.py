@@ -121,7 +121,10 @@ class ConversationModule(dspy.Module):
         return self._state_modules.get(node_id)
 
     def format_transitions(
-        self, node_id: str, originator_id: str | None = None
+        self,
+        node_id: str,
+        originator_id: str | None = None,
+        cooling: frozenset[str] = frozenset(),
     ) -> list[TransitionOption]:
         """Format available transitions for a node as structured objects for LLM input.
 
@@ -148,7 +151,11 @@ class ConversationModule(dspy.Module):
 
         if node and node.node_type == NodeType.CONVERSATION:
             for global_node in self.graph.global_nodes:
-                if global_node.id == node_id:
+                if (
+                    global_node.id == node_id
+                    or global_node.id in cooling
+                    or not global_node.global_node_setting.condition
+                ):
                     continue
                 options.append(
                     TransitionOption(
@@ -161,6 +168,8 @@ class ConversationModule(dspy.Module):
 
         if node and node.global_node_setting and originator_id:
             for gb in node.global_node_setting.go_back_conditions:
+                if gb.condition.type != "llm_prompt":
+                    continue
                 options.append(
                     TransitionOption(
                         target=originator_id,

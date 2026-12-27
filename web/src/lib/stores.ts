@@ -965,6 +965,9 @@ export function startAgentsFeed(): () => void {
     },
     onMessage: (data) => {
       if (data.type === "agents_changed") refresh.run();
+      if (data.type === "agent_changed" && data.agent_id === currentAgentIdValue) {
+        void refreshAgent(data.agent_id as string);
+      }
     },
   });
   closeAgentsFeed = () => {

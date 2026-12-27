@@ -40,9 +40,20 @@ Retell LLM support covers single-prompt agents: a general prompt and general too
 
 ### LiveKit export
 
-`--format livekit` writes a Python module of LiveKit agents, one per conversation node. Start a session with `AgentSession(userdata=new_call_state(dynamic_variables), ...)` and `await get_entry_agent(session)`. `CONVERSION_WARNINGS` lists source settings the module doesn't reproduce, and `AGENT_CONFIG` carries them for your worker to apply.
+`--format livekit` writes a Python module of LiveKit agents, one per conversation node. `CONVERSION_WARNINGS` lists source settings the module doesn't reproduce, and `AGENT_CONFIG` carries them for your worker to apply.
 
-Custom tools send the same HTTP request Retell does, with a `call` object built from the LiveKit session: call ID, phone numbers and direction from the SIP participant, transcript, and dynamic variables. They retry up to the tool's `max_retry`, time out after `timeout_ms` per attempt, and record `success` or `failure` in the tool's status variable. Two environment variables control them:
+The module runs as a LiveKit worker on its own: `python agent.py dev` locally, or `python agent.py start` in production. It reads `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`, and takes the call's dynamic variables from the job metadata as `{"dynamic_variables": {...}}`. To run it inside your own worker instead, start a session with `AgentSession(userdata=new_call_state(dynamic_variables), ...)` and `await get_entry_agent(session)`.
+
+| Variable                                                          | Purpose                                                                                            |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `VOICETEST_LLM_URL`, `VOICETEST_LLM_MODEL`                        | OpenAI-compatible endpoint and model for the agent's turns. Defaults to OpenAI with `gpt-4o-mini`. |
+| `VOICETEST_STT_URL`, `VOICETEST_STT_MODEL`                        | Speech-to-text endpoint and model. Defaults to OpenAI with `whisper-1`.                            |
+| `VOICETEST_TTS_URL`, `VOICETEST_TTS_MODEL`, `VOICETEST_TTS_VOICE` | Text-to-speech endpoint, model and voice. Defaults to OpenAI with `tts-1` and `alloy`.             |
+| `VOICETEST_{LLM,STT,TTS}_API_KEY`                                 | API key for a custom endpoint. Without a custom URL, the OpenAI plugin reads `OPENAI_API_KEY`.     |
+| `VOICETEST_AGENT_NAME`                                            | Registers the worker under this name, so it only joins rooms it's explicitly dispatched to.        |
+| `VOICETEST_WORKER_PORT`                                           | The worker's health-check port, 8081 by default.                                                   |
+
+Custom tools send the same HTTP request Retell does, with a `call` object built from the LiveKit session: call ID, phone numbers and direction from the SIP participant, transcript, and dynamic variables. They retry up to the tool's `max_retry`, time out after `timeout_ms` per attempt, and record `success` or `failure` in the tool's status variable. Two more environment variables control them:
 
 | Variable                         | Purpose                                                                                                                                                                                                                                                                                                                   |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -50,6 +61,15 @@ Custom tools send the same HTTP request Retell does, with a `call` object built 
 | `VOICETEST_TOOL_SIGNING_KEY`     | Signs each request with `X-Retell-Signature`, as Retell does, so endpoints that check it with `Retell.verify` accept the call. Retell signs with your Retell API key, so setting this puts that key on the LiveKit worker. A shared secret in the tool's headers, such as `Authorization: Bearer {{token}}`, avoids that. |
 
 Static sentences are spoken with `session.say()`, which needs a text-to-speech model. Without one, the agent asks the LLM to repeat the sentence exactly, and logs a warning.
+
+Transfers need a SIP caller: the agent transfers the call's SIP participant with a SIP REFER. On a call with no SIP participant, such as a browser or test call, the transfer fails and the node's transfer-failed edge is followed.
+
+### LiveKit agents written in Python
+
+A LiveKit agent can be imported from a single `.py` file or from a directory of modules. Voicetest reads the code without running it: every class that subclasses `Agent`, directly or through a shared base class, becomes a node. Instructions can come from string constants in other modules, tools are inherited from base classes, a tool that returns another agent becomes a transition, and the entry agent comes from `get_entry_agent()` or `session.start(agent=...)`. Hidden folders, virtualenvs, `__pycache__` and `node_modules` are skipped.
+
+- **Upload:** in **Import**, choose several `.py` files or a whole folder. Over the API, send each module as a `files` part of `POST /agents/upload`, named by its path in the project.
+- **Link:** give **Link to server file** (or `voicetest serve --agent`) a directory. Voicetest re-imports it whenever a module changes, and an open agent view reloads on its own. Linked directories are read-only in voicetest: edit the code itself.
 
 ## Platform integration
 

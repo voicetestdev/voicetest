@@ -85,7 +85,7 @@ class TestAgentsCRUD:
         assert response.status_code == 400
         assert "File not found" in response.json()["detail"]
 
-    def test_create_agent_path_is_directory(self, db_client, tmp_path):
+    def test_create_agent_path_is_empty_directory(self, db_client, tmp_path):
         response = db_client.post(
             "/api/agents",
             json={
@@ -94,7 +94,7 @@ class TestAgentsCRUD:
             },
         )
         assert response.status_code == 400
-        assert "not a file" in response.json()["detail"]
+        assert "No Python modules found" in response.json()["detail"]
 
     def test_create_agent_invalid_json(self, db_client, tmp_path):
         bad_file = tmp_path / "bad.json"

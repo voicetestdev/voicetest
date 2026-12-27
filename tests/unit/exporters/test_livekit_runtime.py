@@ -14,6 +14,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from livekit import rtc
 from livekit.agents import AgentSession
+from livekit.agents import StopResponse
 from livekit.agents import llm
 from livekit.agents.llm.tool_context import get_function_info
 from livekit.agents.llm.tool_context import get_raw_function_info
@@ -377,7 +378,16 @@ class TestEquationParity:
     )
     @pytest.mark.parametrize(
         ("left", "right"),
-        [("count", "3"), ("count", "limit"), ("name", "Al"), ("missing", "3"), ("name", "other")],
+        [
+            ("count", "3"),
+            ("count", "limit"),
+            ("count", "{{limit}}"),
+            ("name", "Al"),
+            ("missing", "3"),
+            ("name", "other"),
+            ("name", "{{other}}"),
+            ("name", "{{unset}}"),
+        ],
     )
     def test_matches_mirrors_evaluate_equation(self, generated, operator, left, right):
         variables = {"count": 5, "limit": "5", "name": "Alex", "other": "Alex"}
@@ -546,4 +556,91 @@ class TestStaticText:
         assert isinstance(message, llm.ChatMessage)
         assert message.text_content == "This call is recorded, Alex."
         assert "This call is recorded" not in str(session.current_agent.instructions)
+        await session.aclose()
+
+
+EQUATION_GLOBAL = {
+    "start_node_id": "main",
+    "nodes": [
+        {
+            "id": "main",
+            "type": "conversation",
+            "instruction": {"type": "prompt", "text": "Help the caller."},
+            "edges": [],
+        },
+        {
+            "id": "verify",
+            "type": "conversation",
+            "instruction": {"type": "prompt", "text": "Verify the caller."},
+            "edges": [],
+            "global_node_setting": {
+                "condition": {
+                    "type": "equation",
+                    "equations": [{"left": "{{verified}}", "operator": "==", "right": "false"}],
+                    "operator": "&&",
+                },
+                "go_back_conditions": [
+                    {
+                        "id": "back",
+                        "transition_condition": {
+                            "type": "equation",
+                            "equations": [
+                                {"left": "{{verified}}", "operator": "==", "right": "true"}
+                            ],
+                            "operator": "&&",
+                        },
+                    }
+                ],
+            },
+        },
+    ],
+}
+
+
+async def user_turn(session: AgentSession[Any], text: str) -> None:
+    agent = session.current_agent
+    message = llm.ChatMessage(role="user", content=[text])
+    with pytest.raises(StopResponse):
+        await agent.on_user_turn_completed(agent.chat_ctx.copy(), message)
+
+
+class TestEquationGlobalNodes:
+    async def test_equation_global_enters_and_goes_back_without_tools(self, build, job):
+        module = build(export_livekit_code(RetellImporter().import_agent(EQUATION_GLOBAL)))
+        session = await start(module, ScriptedLLM(), verified="false")
+        await wait_for(lambda: session.userdata.current_node == "main")
+        assert "global_verify" not in tool_names_of(session.current_agent.tools)
+
+        await user_turn(session, "Hi")
+        await wait_for(lambda: session.userdata.current_node == "verify")
+        assert session.userdata.origin_stack == ["main"]
+
+        session.userdata.variables["verified"] = "true"
+        await user_turn(session, "It is March third.")
+        await wait_for(lambda: session.userdata.current_node == "main")
+        await session.aclose()
+
+    @pytest.mark.parametrize(("cool_down", "expected"), [(None, "verify"), (2, "main")])
+    async def test_cool_down_blocks_reentering_a_global_node(self, build, job, cool_down, expected):
+        flow: dict[str, Any] = copy.deepcopy(EQUATION_GLOBAL)
+        flow["nodes"][1]["global_node_setting"]["cool_down"] = cool_down
+        module = build(export_livekit_code(RetellImporter().import_agent(flow)))
+        session = await start(module, ScriptedLLM(), verified="false")
+        await wait_for(lambda: session.userdata.current_node == "main")
+        await user_turn(session, "Hi")
+        await wait_for(lambda: session.userdata.current_node == "verify")
+        session.userdata.variables["verified"] = "true"
+        await user_turn(session, "It is March third.")
+        await wait_for(lambda: session.userdata.current_node == "main")
+
+        session.userdata.variables["verified"] = "false"
+        agent = session.current_agent
+        message = llm.ChatMessage(role="user", content=["Check again."])
+        handed_off = False
+        try:
+            await agent.on_user_turn_completed(agent.chat_ctx.copy(), message)
+        except StopResponse:
+            handed_off = True
+        assert handed_off is (expected == "verify")
+        await wait_for(lambda: session.userdata.current_node == expected)
         await session.aclose()

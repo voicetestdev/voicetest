@@ -19,12 +19,23 @@ services:
     ports:
       - "8002:8880"
 
-  ollama:
-    image: ollama/ollama:latest
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["llm"]
+    command:
+      - -hf
+      - ${LLAMA_MODEL:-Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --jinja
+    environment:
+      - LLAMA_CACHE=/models
     ports:
-      - "11434:11434"
+      - "8003:8080"
     volumes:
-      - ollama:/root/.ollama
+      - llama:/models
 
 volumes:
-  ollama:
+  llama:

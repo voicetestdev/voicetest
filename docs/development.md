@@ -114,8 +114,10 @@ uv sync
 # Run unit tests
 uv run pytest tests/unit
 
-# Run integration tests (requires Ollama with qwen2.5:0.5b)
-uv run pytest tests/integration
+# Run integration tests against the local service stack: LiveKit, whisper, kokoro,
+# and a llama.cpp server for the tests that need a real model
+bash scripts/services.sh up
+uv run pytest -m stack tests/integration
 
 # Lint
 uv run ruff check voicetest/ tests/
@@ -313,7 +315,7 @@ voicetest/
 │   └── dist/                     # Built assets (bundled in package)
 ├── tests/
 │   ├── unit/                     # Unit tests
-│   ├── integration/              # Integration tests (Ollama)
+│   ├── integration/              # Integration tests (service stack)
 │   └── fixtures/                 # Sample agent/test JSON for tests
 └── docs/
 ```

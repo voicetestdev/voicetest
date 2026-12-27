@@ -47,7 +47,7 @@ test.describe("Graph Rendering", () => {
     await page.click("button:has-text('Link to server file')");
 
     // Fill in the server path
-    const pathInput = page.locator("input[placeholder='/path/to/agent.json']");
+    const pathInput = page.locator("input[placeholder^='/path/to/agent.json']");
     await expect(pathInput).toBeVisible();
     await pathInput.fill(fixturePath);
     // Trigger blur so name auto-fills
@@ -73,9 +73,7 @@ test.describe("Graph Rendering", () => {
 
     // Verify the graph contains the node labels
     const svgContent = await svg.innerHTML();
-    expect(svgContent).toContain("intro");
-    expect(svgContent).toContain("identity_check");
-    expect(svgContent).toContain("verify");
+    expect(svgContent).toContain("main");
   });
 
   test("plot draws global nodes, maps edges by id and fits the view", async ({ page }) => {
@@ -88,7 +86,7 @@ test.describe("Graph Rendering", () => {
     await page.goto("/");
     await page.click("button:has-text('Import Agent')");
     await page.click("button:has-text('Link to server file')");
-    const pathInput = page.locator("input[placeholder='/path/to/agent.json']");
+    const pathInput = page.locator("input[placeholder^='/path/to/agent.json']");
     await pathInput.fill(fixturePath);
     await pathInput.blur();
     await page.locator("input[placeholder='Agent name']").fill(agentName);

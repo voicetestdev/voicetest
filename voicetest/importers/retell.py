@@ -1,6 +1,7 @@
 """Retell Conversation Flow JSON importer."""
 
 import json
+import logging
 from pathlib import Path
 import re
 from typing import Any
@@ -22,6 +23,8 @@ from voicetest.models.agent import Transition
 from voicetest.models.agent import TransitionCondition
 from voicetest.models.agent import VariableExtraction
 
+
+logger = logging.getLogger(__name__)
 
 _MUSTACHE_RE = re.compile(r"^\{\{(.+?)\}\}$")
 
@@ -50,7 +53,7 @@ class RetellEquation(BaseModel):
 
     left: str
     operator: str
-    right: str = ""
+    right: str | None = None
 
 
 class RetellTransitionCondition(BaseModel):
@@ -62,6 +65,7 @@ class RetellTransitionCondition(BaseModel):
     prompt: str | None = None
     equations: list[RetellEquation] | None = None
     operator: str | None = None
+    prompt_condition: dict[str, Any] | None = None
 
 
 class RetellEdge(BaseModel):
@@ -130,6 +134,7 @@ _TOOL_METADATA_FIELDS = (
 _SPEAK_GATED_TYPES = (NodeType.END, NodeType.TRANSFER)
 
 UNSPOKEN_INSTRUCTION_KEY = "unspoken_instruction"
+UNSUPPORTED_NODE_KEY = "unsupported_retell_node"
 
 _NODE_METADATA_FIELDS = (
     "tool_id",
@@ -184,6 +189,7 @@ class RetellNode(BaseModel):
     transfer_destination: dict[str, Any] | None = None
     transfer_option: dict[str, Any] | None = None
     edge: RetellEdge | None = None
+    success_edge: RetellEdge | None = None
 
 
 class RetellConfig(BaseModel):
@@ -238,6 +244,67 @@ def _unwrap_agent_envelope(
     return config, None
 
 
+def _equation_clauses(equations: list[RetellEquation] | None) -> list[EquationClause]:
+    return [
+        EquationClause(
+            left=_strip_mustache(eq.left),
+            operator=eq.operator,
+            right=eq.right or "",
+        )
+        for eq in equations or []
+    ]
+
+
+def _convert_condition(condition: RetellTransitionCondition) -> TransitionCondition:
+    if condition.type != "equation":
+        return TransitionCondition(type="llm_prompt", value=condition.prompt or "")
+    logical_operator = "or" if condition.operator == "||" else "and"
+    clauses = _equation_clauses(condition.equations)
+    converted = TransitionCondition(
+        type="equation", value="", equations=clauses, logical_operator=logical_operator
+    )
+    converted.value = converted.equations_text()
+    return converted
+
+
+def _convert_global_setting(setting: dict[str, Any]) -> GlobalNodeSetting:
+    raw = setting.get("condition", "")
+    text = raw if isinstance(raw, str) else ""
+    clauses: list[EquationClause] = []
+    logical_operator = "and"
+    if isinstance(raw, dict):
+        condition = RetellTransitionCondition.model_validate(raw)
+        if condition.type == "prompt":
+            text = condition.prompt or ""
+        else:
+            clauses = _equation_clauses(condition.equations)
+            logical_operator = "or" if condition.operator == "||" else "and"
+            if condition.type == "equation_prompt":
+                text = str((condition.prompt_condition or {}).get("prompt") or "")
+    return GlobalNodeSetting(
+        condition=text,
+        equations=clauses,
+        logical_operator=logical_operator,
+        go_back_conditions=[
+            GoBackCondition(
+                id=go_back["id"],
+                condition=_convert_condition(
+                    RetellTransitionCondition.model_validate(
+                        go_back.get("transition_condition") or {"type": "prompt"}
+                    )
+                ),
+            )
+            for go_back in setting.get("go_back_conditions", [])
+        ],
+        cool_down=setting.get("cool_down"),
+        metadata={
+            key: value
+            for key, value in setting.items()
+            if key not in ("condition", "go_back_conditions", "cool_down")
+        },
+    )
+
+
 class RetellImporter:
     """Import Retell Conversation Flow JSON."""
 
@@ -268,14 +335,24 @@ class RetellImporter:
         global_tools = [self._convert_tool(t) for t in retell.tools]
 
         nodes: dict[str, AgentNode] = {}
-        for retell_node in retell.nodes:
+        for raw_node, retell_node in zip(raw_config["nodes"], retell.nodes, strict=True):
             transitions = [self._convert_edge(edge) for edge in retell_node.edges]
             if retell_node.else_edge:
                 transitions.append(self._convert_else_edge(retell_node.else_edge))
             if retell_node.always_edge:
                 transitions.append(self._convert_else_edge(retell_node.always_edge))
+            if retell_node.success_edge:
+                transitions.append(self._convert_else_edge(retell_node.success_edge))
 
             metadata: dict[str, Any] = {"retell_type": retell_node.type}
+            if retell_node.type not in _RETELL_TYPE_MAP:
+                logger.warning(
+                    "Retell %s node %s is not supported; it is kept unchanged on export "
+                    "and passed through in simulation",
+                    retell_node.type,
+                    retell_node.id,
+                )
+                metadata[UNSUPPORTED_NODE_KEY] = raw_node
             if retell_node.name:
                 metadata["name"] = retell_node.name
             if retell_node.display_position:
@@ -299,24 +376,12 @@ class RetellImporter:
 
             global_setting = None
             if retell_node.global_node_setting:
-                go_backs: list[GoBackCondition] = []
-                for gb in retell_node.global_node_setting.get("go_back_conditions", []):
-                    tc = gb.get("transition_condition", {})
-                    go_backs.append(
-                        GoBackCondition(
-                            id=gb["id"],
-                            condition=TransitionCondition(
-                                type="llm_prompt",
-                                value=tc.get("prompt", ""),
-                            ),
-                        )
-                    )
-                global_setting = GlobalNodeSetting(
-                    condition=retell_node.global_node_setting["condition"],
-                    go_back_conditions=go_backs,
-                )
+                global_setting = _convert_global_setting(retell_node.global_node_setting)
 
-            node_type = _RETELL_TYPE_MAP.get(retell_node.type, NodeType.CONVERSATION)
+            node_type = _RETELL_TYPE_MAP.get(
+                retell_node.type,
+                NodeType.CONVERSATION if retell_node.type == "subagent" else NodeType.FUNCTION,
+            )
             instruction_text = retell_node.instruction.text if retell_node.instruction else ""
             if node_type in _SPEAK_GATED_TYPES and not retell_node.speak_during_execution:
                 if instruction_text:
@@ -392,42 +457,10 @@ class RetellImporter:
 
     def _convert_edge(self, edge: RetellEdge) -> Transition:
         """Convert Retell edge to Transition."""
-        condition_type = "llm_prompt"
-        condition_value = edge.transition_condition.prompt or ""
-        equation_clauses: list[EquationClause] = []
-        logical_operator: str = "and"
-
-        if edge.transition_condition.type == "equation":
-            condition_type = "equation"
-            if edge.transition_condition.operator == "||":
-                logical_operator = "or"
-            if edge.transition_condition.equations:
-                equation_clauses = [
-                    EquationClause(
-                        left=_strip_mustache(eq.left),
-                        operator=eq.operator,
-                        right=_strip_mustache(eq.right),
-                    )
-                    for eq in edge.transition_condition.equations
-                ]
-                joiner = " OR " if logical_operator == "or" else " AND "
-                parts: list[str] = []
-                for eq in equation_clauses:
-                    if eq.operator in ("exists", "not_exist"):
-                        parts.append(f"{eq.left} {eq.operator}")
-                    else:
-                        parts.append(f"{eq.left} {eq.operator} {eq.right}")
-                condition_value = joiner.join(parts)
-
         return Transition(
             id=edge.id,
             target_node_id=edge.destination_node_id,
-            condition=TransitionCondition(
-                type=condition_type,
-                value=condition_value,
-                equations=equation_clauses,
-                logical_operator=logical_operator,
-            ),
+            condition=_convert_condition(edge.transition_condition),
         )
 
     def _convert_else_edge(self, edge: RetellEdge) -> Transition:

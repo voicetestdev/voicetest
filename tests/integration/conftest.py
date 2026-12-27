@@ -15,6 +15,8 @@ import socket
 import httpx
 import pytest
 
+from tests.integration.llm_stub import stub_in_thread
+
 
 def _server_reachable(host: str = "127.0.0.1", port: int = 8000) -> bool:
     """Return True if a TCP connection to host:port succeeds."""
@@ -151,3 +153,13 @@ def sync_api_client():
         yield client
     finally:
         client.cleanup()
+
+
+@pytest.fixture
+def stub_model(monkeypatch: pytest.MonkeyPatch):
+    """A scripted OpenAI-compatible model that answers every prompt; workers inherit it."""
+    with stub_in_thread() as stub:
+        for name in ("OPENAI_API_BASE", "OPENAI_BASE_URL"):
+            monkeypatch.setenv(name, stub.base_url)
+        monkeypatch.setenv("OPENAI_API_KEY", "stub")
+        yield "openai/stub"

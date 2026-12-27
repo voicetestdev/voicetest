@@ -179,15 +179,15 @@ class TestAgentModelPrecedence:
         result = await run(
             simple_graph,
             simple_test_case,
-            RunOptions(agent_model="ollama_chat/qwen2.5:3b"),
+            RunOptions(agent_model="llamafile/qwen2.5-3b"),
             _mock_mode=True,
         )
 
         assert result.models_used is not None
-        assert result.models_used.agent == "ollama_chat/qwen2.5:3b"
+        assert result.models_used.agent == "llamafile/qwen2.5-3b"
         agent_override = _override(result, "agent")
         assert agent_override is not None
-        assert agent_override.actual == "ollama_chat/qwen2.5:3b"
+        assert agent_override.actual == "llamafile/qwen2.5-3b"
         assert "chosen for this run" in agent_override.reason
 
 
@@ -270,12 +270,12 @@ class TestJudgeModel:
         result = await run(
             simple_graph,
             simple_test_case,
-            RunOptions(judge_model="ollama_chat/qwen2.5:3b"),
+            RunOptions(judge_model="llamafile/qwen2.5-3b"),
             _mock_mode=True,
         )
 
         assert result.models_used is not None
-        assert result.models_used.judge == "ollama_chat/qwen2.5:3b"
+        assert result.models_used.judge == "llamafile/qwen2.5-3b"
 
 
 class TestCombinedPrecedence:

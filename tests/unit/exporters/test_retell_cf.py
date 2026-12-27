@@ -1205,7 +1205,7 @@ class TestLogicSplitExport:
         assert "equations" in tc
         assert len(tc["equations"]) == 1
         eq = tc["equations"][0]
-        assert eq["left"] == "account_type"
+        assert eq["left"] == "{{account_type}}"
         assert eq["operator"] == "=="
         assert eq["right"] == "premium"
 

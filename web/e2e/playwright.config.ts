@@ -40,6 +40,8 @@ export default defineConfig({
     env: {
       VOICETEST_DB_PATH: dbPath,
       VOICETEST_SETTINGS_PATH: settingsPath,
+      LLAMAFILE_API_BASE: process.env.LLAMAFILE_API_BASE ?? "http://localhost:8003/v1",
+      VOICETEST_BACKEND: process.env.VOICETEST_BACKEND ?? "local",
     },
   },
 });

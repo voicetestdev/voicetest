@@ -5,9 +5,11 @@
  * The "agent responds" test uses Chromium fake audio capture with a TTS-generated
  * WAV file to send speech through the full pipeline.
  *
- * Prerequisites for the agent response test:
- *   docker compose -f docker-compose.dev.yml up -d
- *   docker compose -f docker-compose.dev.yml exec backend claude login
+ * Prerequisites: the test services (LiveKit, whisper, kokoro and llama.cpp)
+ *   bash scripts/services.sh up
+ * The tests create their own agent, pinned to the llama.cpp model so no hosted
+ * model is called. Without LiveKit they skip; without llama.cpp or Kokoro the
+ * agent response test skips.
  *
  * Run with:
  *   cd web && mise exec -- bunx playwright test live-call.e2e.ts --config=e2e/playwright.config.ts
@@ -18,7 +20,48 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 
+import { deleteAgentsByPrefix } from "./helpers";
+
 const KOKORO_URL = "http://localhost:8002";
+const LLAMA_URL = process.env.LLAMA_URL ?? "http://localhost:8003";
+const AGENT_MODEL = process.env.E2E_AGENT_MODEL ?? "llamafile/qwen2.5-0.5b";
+const TEST_PREFIX = "e2e_live_call_";
+const AGENT_NAME = `${TEST_PREFIX}${Date.now()}`;
+
+async function createCallAgent(baseURL: string): Promise<void> {
+  const response = await fetch(`${baseURL}/api/agents`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: AGENT_NAME,
+      config: {
+        nodes: {
+          main: {
+            id: "main",
+            node_type: "conversation",
+            state_prompt: "You are a friendly assistant. Answer in one short sentence.",
+            transitions: [],
+          },
+        },
+        entry_node_id: "main",
+        source_type: "custom",
+        default_model: AGENT_MODEL,
+      },
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Creating the call agent failed: ${response.status} ${await response.text()}`);
+  }
+}
+
+async function isLlamaAvailable(): Promise<boolean> {
+  try {
+    const response = await fetch(`${LLAMA_URL}/health`, { signal: AbortSignal.timeout(5000) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
 
 // Check if LiveKit is available before running tests
 async function isLiveKitAvailable(baseURL: string): Promise<boolean> {
@@ -112,12 +155,10 @@ async function generateSpeechWav(text: string, silenceSeconds = 4): Promise<stri
   return tmpFile;
 }
 
-// Helper to select the first agent in the sidebar
 async function selectAgent(page: import("@playwright/test").Page) {
   await page.goto("/");
 
-  // Agents are buttons inside ul.agent-list > li
-  const agentBtn = page.locator(".agent-list .agent-btn").first();
+  const agentBtn = page.locator(".agent-list .agent-btn", { hasText: AGENT_NAME });
   await expect(agentBtn).toBeVisible({ timeout: 10000 });
   await agentBtn.click();
 
@@ -129,7 +170,7 @@ async function selectAgent(page: import("@playwright/test").Page) {
 // Called in afterEach to prevent state leaking between tests.
 async function cleanupCall(page: import("@playwright/test").Page) {
   try {
-    const endBtn = page.locator("button:has-text('End')");
+    const endBtn = page.getByRole("button", { name: "End", exact: true });
     if (await endBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
       await endBtn.click({ force: true, timeout: 2000 }).catch(() => {});
       // Wait for call panel to disappear
@@ -143,6 +184,20 @@ async function cleanupCall(page: import("@playwright/test").Page) {
   // Brief delay for LiveKit room cleanup between tests
   await new Promise((r) => setTimeout(r, 1000));
 }
+
+test.use({
+  launchOptions: {
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  },
+});
+
+test.beforeAll(async ({ baseURL }) => {
+  await createCallAgent(baseURL!);
+});
+
+test.afterAll(async ({ baseURL }) => {
+  await deleteAgentsByPrefix(baseURL!, TEST_PREFIX);
+});
 
 test.describe("Live Voice Calls", () => {
   test.setTimeout(60000);
@@ -184,7 +239,7 @@ test.describe("Live Voice Calls", () => {
 
     await expect(page.locator("text=Live Call")).toBeVisible();
     await expect(page.locator("button:has-text('Mute')")).toBeVisible();
-    await expect(page.locator("button:has-text('End')")).toBeVisible();
+    await expect(page.getByRole("button", { name: "End", exact: true })).toBeVisible();
     // Cleanup handled by afterEach
   });
 
@@ -197,7 +252,7 @@ test.describe("Live Voice Calls", () => {
 
     await expect(page.locator(".call-panel")).toBeVisible({ timeout: 15000 });
 
-    await page.locator("button:has-text('End')").click();
+    await page.getByRole("button", { name: "End", exact: true }).click();
     // After ending, the save-run feature may navigate to runs view,
     // so just verify the call panel disappears.
     await expect(page.locator(".call-panel")).not.toBeVisible({ timeout: 5000 });
@@ -257,6 +312,7 @@ test.describe("Live Call Agent Response", () => {
     const available = await isLiveKitAvailable(baseURL || "http://localhost:8000");
     test.skip(!available, "LiveKit server not available");
     test.skip(!wavFile, "Kokoro TTS not available — cannot generate speech audio");
+    test.skip(!(await isLlamaAvailable()), "llama.cpp server not available");
 
     // Launch a separate browser with fake audio device.
     // Chromium plays the WAV on loop as the microphone input.
@@ -323,7 +379,7 @@ test.describe("Live Call Agent Response", () => {
       expect(text!.length).toBeGreaterThan(0);
 
       // End the call
-      await page.locator("button:has-text('End')").click();
+      await page.getByRole("button", { name: "End", exact: true }).click();
       await expect(page.locator(".call-panel")).not.toBeVisible({ timeout: 5000 });
     } finally {
       await context.close();

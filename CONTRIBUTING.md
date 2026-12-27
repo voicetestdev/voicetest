@@ -21,8 +21,10 @@ For the full development setup — Docker, manual setup, frontend development, c
 # Unit tests
 uv run pytest tests/unit
 
-# Integration tests (requires Ollama with qwen2.5:0.5b)
-uv run pytest tests/integration
+# Integration tests against the local service stack: LiveKit, whisper, kokoro,
+# and a llama.cpp server for the tests that need a real model
+bash scripts/services.sh up
+uv run pytest -m stack tests/integration
 
 # Pre-commit checks
 uv run pre-commit run --all-files
