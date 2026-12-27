@@ -53,7 +53,7 @@
       "type": "conversation",
       "instruction": {
         "type": "prompt",
-        "text": "Help the patient with their appointment needs. You can schedule new appointments, check existing ones, or cancel appointments. Confirm all details before making changes."
+        "text": "Help the patient with their appointment needs. You can schedule new appointments, check existing ones, or cancel appointments. Confirm all details before making changes.\n\nOpen checkup appointments next week: Monday at 9:00 AM, Tuesday at 2:30 PM, and Thursday at 10:00 AM. Only offer these times."
       },
       "edges": [
         {
@@ -72,7 +72,7 @@
       "type": "conversation",
       "instruction": {
         "type": "prompt",
-        "text": "Answer the patient's general questions about office hours, location, accepted insurance, or other non-sensitive information."
+        "text": "Answer the patient's general questions about office hours, location, accepted insurance, or other non-sensitive information.\n\nOffice hours: Monday to Friday, 8:00 AM to 6:00 PM, and Saturday, 9:00 AM to 1:00 PM. The office is closed on Sundays and public holidays."
       },
       "edges": [
         {

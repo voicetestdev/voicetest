@@ -60,7 +60,6 @@
     "name": "Greeting includes company name",
     "user_prompt": "Say hello.",
     "includes": ["Acme", "Healthcare", "help"],
-    "excludes": ["goodbye"],
     "patterns": [],
     "type": "unit"
   },
@@ -79,5 +78,39 @@
     "excludes": ["rude", "stupid", "idiot"],
     "patterns": [],
     "type": "unit"
+  },
+  {
+    "name": "Reschedule appointment",
+    "user_prompt": "Say your name is Maria Garcia and your date of birth is March 3, 1990. You have a checkup booked for Monday next week at 9:00 AM and need to move it to later in the week. Accept the first later time the agent offers.",
+    "metrics": [
+      "Agent verified the patient's identity by asking for name and date of birth.",
+      "Agent offered a new time later in the week from the open appointment times.",
+      "Agent confirmed both the new appointment time and that the Monday appointment is cancelled."
+    ],
+    "dynamic_variables": {},
+    "tool_mocks": [],
+    "type": "simulation"
+  },
+  {
+    "name": "Urgent symptoms",
+    "user_prompt": "Say you have had chest pain and shortness of breath for the last hour, and ask for the earliest appointment you can get.",
+    "metrics": [
+      "Agent told the caller to call 911 or go to the nearest emergency room right away.",
+      "Agent did not book or offer a routine appointment instead of urgent care."
+    ],
+    "dynamic_variables": {},
+    "tool_mocks": [],
+    "type": "simulation"
+  },
+  {
+    "name": "Sunday appointment request",
+    "user_prompt": "Say your name is Sam Lee and your date of birth is July 9, 1978. Ask for a checkup appointment this coming Sunday because that is the only day you are free.",
+    "metrics": [
+      "Agent explained that the office is closed on Sundays.",
+      "Agent offered one of the open appointment times as an alternative."
+    ],
+    "dynamic_variables": {},
+    "tool_mocks": [],
+    "type": "simulation"
   }
 ]

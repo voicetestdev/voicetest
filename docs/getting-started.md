@@ -28,7 +28,7 @@ voicetest --version
 
 ## 2. See it work
 
-The fastest path to a working setup — a healthcare receptionist agent and 8 test cases that ship with voicetest:
+The fastest path to a working setup — a healthcare receptionist agent and 11 test cases that ship with voicetest:
 
 ```bash
 # Free tier, no credit card: https://console.groq.com

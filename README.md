@@ -34,7 +34,7 @@ pip install voicetest
 
 ## Quick start
 
-Try voicetest with a sample healthcare receptionist agent and 8 test cases:
+Try voicetest with a sample healthcare receptionist agent and 11 test cases:
 
 ```bash
 # Set up an API key (free, no credit card at https://console.groq.com)
