@@ -32,6 +32,8 @@ uv run pre-commit run --all-files
 
 ## Submitting changes
 
+For a larger change, start a thread in [Discussions](https://github.com/voicetestdev/voicetest/discussions) first so we can agree on the approach before you write the code.
+
 1. Fork the repo and create a branch
 1. Make your changes
 1. Ensure all tests and pre-commit hooks pass
@@ -39,4 +41,4 @@ uv run pre-commit run --all-files
 
 ## Questions?
 
-Open an issue or email [hello@voicetest.dev](mailto:hello@voicetest.dev).
+Ask in [GitHub Discussions](https://github.com/voicetestdev/voicetest/discussions), the place for questions, ideas and development discussion. Report bugs as [issues](https://github.com/voicetestdev/voicetest/issues). For anything private, email [hello@voicetest.dev](mailto:hello@voicetest.dev).

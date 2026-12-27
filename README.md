@@ -140,9 +140,13 @@ Full documentation is at [voicetest.dev/docs](https://voicetest.dev/docs/).
 | [Architecture](https://voicetest.dev/docs/architecture/)       | Engine internals, DI, storage                                |
 | [Development](https://voicetest.dev/docs/development/)         | Contributing, Docker setup, code quality                     |
 
+## Community
+
+Questions, ideas and contributor discussion happen in [GitHub Discussions](https://github.com/voicetestdev/voicetest/discussions). Report bugs as [issues](https://github.com/voicetestdev/voicetest/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
 ## Contact
 
-Questions, feedback, or partnerships: [hello@voicetest.dev](mailto:hello@voicetest.dev)
+Feedback or partnerships: [hello@voicetest.dev](mailto:hello@voicetest.dev)
 
 ## License
 
