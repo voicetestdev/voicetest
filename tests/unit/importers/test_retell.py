@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from voicetest.exporters.retell_cf import export_retell_cf
 from voicetest.importers.retell import RetellImporter
 from voicetest.models.agent import NodeType
 
@@ -600,7 +601,7 @@ class TestRetellImporterMustacheStripping:
         clause = graph.nodes["router"].transitions[0].condition.equations[0]
         assert clause.left == "patient_is_minor"
 
-    def test_mustache_stripped_from_equation_right(self):
+    def test_variable_reference_kept_on_equation_right(self):
         config = {
             "start_node_id": "router",
             "nodes": [
@@ -636,7 +637,14 @@ class TestRetellImporterMustacheStripping:
         graph = importer.import_agent(config)
 
         clause = graph.nodes["router"].transitions[0].condition.equations[0]
-        assert clause.right == "expected_status"
+        assert clause.right == "{{expected_status}}"
+        exported = export_retell_cf(graph)
+        router = next(n for n in exported["nodes"] if n["id"] == "router")
+        assert router["edges"][0]["transition_condition"]["equations"][0] == {
+            "left": "{{status}}",
+            "operator": "==",
+            "right": "{{expected_status}}",
+        }
 
     def test_plain_values_unchanged(self):
         config = {
@@ -1197,3 +1205,288 @@ class TestRetellImporterWrappedFormat:
         assert graph.source_type == "retell"
         assert graph.entry_node_id == "greeting"
         assert len(graph.nodes) == 4
+
+
+class TestRetellImporterNodeSideEffectFields:
+    @pytest.fixture
+    def graph(self):
+        fixture = Path(__file__).parents[2] / "fixtures/retell/sample_config_branch_entry.json"
+        return RetellImporter().import_agent(fixture)
+
+    def test_function_node_keeps_tool_binding(self, graph):
+        metadata = graph.nodes["post_to_pms"].metadata
+        assert metadata["tool_id"] == "tool_note_001"
+        assert metadata["wait_for_result"] is True
+        assert metadata["speak_during_execution"] is False
+
+    def test_transfer_node_keeps_destination_and_failure_edge(self, graph):
+        metadata = graph.nodes["transfer_to_person"].metadata
+        assert metadata["transfer_destination"] == {
+            "type": "predefined",
+            "number": "{{pharmacy_phone}}",
+            "extension": "204",
+        }
+        assert metadata["transfer_option"]["type"] == "cold_transfer"
+        assert metadata["transfer_failed_edge"]["destination_node_id"] == "goodbye"
+        assert graph.nodes["transfer_to_person"].transitions == []
+
+    def test_tool_keeps_request_settings(self, graph):
+        tool = graph.nodes["post_to_pms"].tools[0]
+        assert tool.metadata["method"] == "POST"
+        assert tool.metadata["headers"] == {"X-Source": "voice"}
+        assert tool.metadata["timeout_ms"] == 5000
+        assert tool.metadata["response_variables"] == {"note_status": "result.status"}
+
+
+def _flow(**terminal: object) -> dict:
+    return {
+        "start_node_id": "main",
+        "nodes": [
+            {
+                "id": "main",
+                "type": "conversation",
+                "instruction": {"type": "prompt", "text": "Help the caller."},
+                "edges": [],
+            },
+            {
+                "id": "bye",
+                "type": "end",
+                "instruction": {"type": "prompt", "text": "Say goodbye."},
+                **terminal,
+            },
+        ],
+    }
+
+
+class TestRetellSpokenInstructions:
+    def test_terminal_node_speaks_only_when_speak_during_execution(self):
+        speaking = RetellImporter().import_agent(_flow(speak_during_execution=True))
+        silent = RetellImporter().import_agent(_flow(speak_during_execution=False))
+        unset = RetellImporter().import_agent(_flow())
+
+        assert speaking.nodes["bye"].state_prompt == "Say goodbye."
+        assert silent.nodes["bye"].state_prompt == ""
+        assert unset.nodes["bye"].state_prompt == ""
+
+    def test_conversation_node_prompt_is_not_gated(self):
+        graph = RetellImporter().import_agent(_flow())
+
+        assert graph.nodes["main"].state_prompt == "Help the caller."
+
+    @pytest.mark.parametrize("speak", [True, False, None])
+    def test_terminal_instruction_round_trips(self, speak):
+        terminal = {} if speak is None else {"speak_during_execution": speak}
+        graph = RetellImporter().import_agent(_flow(**terminal))
+
+        node = next(n for n in export_retell_cf(graph)["nodes"] if n["id"] == "bye")
+
+        assert node["instruction"] == {"type": "prompt", "text": "Say goodbye."}
+        assert node.get("speak_during_execution") == speak
+
+    def test_giving_a_silent_terminal_node_a_prompt_makes_it_speak(self):
+        graph = RetellImporter().import_agent(_flow(speak_during_execution=False))
+        graph.nodes["bye"].state_prompt = "Thank the caller."
+
+        node = next(n for n in export_retell_cf(graph)["nodes"] if n["id"] == "bye")
+
+        assert node["speak_during_execution"] is True
+        assert node["instruction"]["text"] == "Thank the caller."
+
+    def test_static_text_instruction_round_trips(self):
+        flow = _flow(speak_during_execution=True)
+        flow["nodes"][1]["instruction"] = {"type": "static_text", "text": "Goodbye!"}
+
+        graph = RetellImporter().import_agent(flow)
+        node = next(n for n in export_retell_cf(graph)["nodes"] if n["id"] == "bye")
+
+        assert graph.nodes["bye"].instruction_type == "static_text"
+        assert graph.nodes["main"].instruction_type == "prompt"
+        assert node["instruction"] == {"type": "static_text", "text": "Goodbye!"}
+
+
+class TestRetellToolRequestSettings:
+    def test_retry_and_status_variable_round_trip(self):
+        tool = {
+            "type": "custom",
+            "name": "lookup_order",
+            "tool_id": "tool_lookup",
+            "description": "Look up an order",
+            "url": "https://example.com/orders",
+            "max_retry": 3,
+            "execution_status_variable": "lookup_result",
+        }
+        graph = RetellImporter().import_agent({**_flow(), "tools": [tool]})
+
+        assert graph.nodes["main"].tools[0].metadata["max_retry"] == 3
+        exported = export_retell_cf(graph)["tools"][0]
+        assert exported["max_retry"] == 3
+        assert exported["execution_status_variable"] == "lookup_result"
+
+
+VERIFIED_EQUATION = {"left": "{{verified}}", "operator": "==", "right": "false"}
+
+
+def _global_flow(setting: dict) -> dict:
+    flow = _flow()
+    flow["nodes"][1]["global_node_setting"] = setting
+    return flow
+
+
+class TestRetellGlobalSettingRoundTrip:
+    def test_cool_down_and_other_settings_survive_import_and_export(self):
+        setting = {
+            "condition": "Caller wants to hang up",
+            "cool_down": 3,
+            "positive_finetune_examples": [{"transcript": [{"role": "user", "content": "Bye"}]}],
+        }
+        graph = RetellImporter().import_agent(_global_flow(setting))
+
+        imported = graph.nodes["bye"].global_node_setting
+        assert imported is not None
+        assert imported.cool_down == 3
+        exported = next(n for n in export_retell_cf(graph)["nodes"] if n["id"] == "bye")
+        assert exported["global_node_setting"]["cool_down"] == 3
+        assert (
+            exported["global_node_setting"]["positive_finetune_examples"]
+            == setting["positive_finetune_examples"]
+        )
+
+
+class TestRetellTypedGlobalConditions:
+    @pytest.mark.parametrize(
+        ("condition", "text", "equations"),
+        [
+            ("Caller wants to hang up", "Caller wants to hang up", 0),
+            ({"type": "prompt", "prompt": "Caller wants to hang up"}, "Caller wants to hang up", 0),
+            ({"type": "equation", "equations": [VERIFIED_EQUATION], "operator": "&&"}, "", 1),
+            (
+                {
+                    "type": "equation_prompt",
+                    "equations": [VERIFIED_EQUATION],
+                    "operator": "||",
+                    "prompt_condition": {"type": "prompt", "prompt": "Caller wants to hang up"},
+                },
+                "Caller wants to hang up",
+                1,
+            ),
+        ],
+    )
+    def test_condition_forms_import(self, condition, text, equations):
+        graph = RetellImporter().import_agent(_global_flow({"condition": condition}))
+
+        setting = graph.nodes["bye"].global_node_setting
+        assert setting is not None
+        assert setting.condition == text
+        assert len(setting.equations) == equations
+        if equations:
+            assert setting.equations[0].left == "verified"
+
+    @pytest.mark.parametrize(
+        "condition",
+        [
+            "Caller wants to hang up",
+            {"type": "equation", "equations": [VERIFIED_EQUATION], "operator": "&&"},
+            {
+                "type": "equation_prompt",
+                "equations": [VERIFIED_EQUATION],
+                "operator": "||",
+                "prompt_condition": {"type": "prompt", "prompt": "Caller wants to hang up"},
+            },
+        ],
+    )
+    def test_condition_forms_export_in_the_same_form(self, condition):
+        graph = RetellImporter().import_agent(_global_flow({"condition": condition}))
+
+        exported = export_retell_cf(graph)
+        bye = next(n for n in exported["nodes"] if n["id"] == "bye")
+        written = bye["global_node_setting"]["condition"]
+        if isinstance(condition, str):
+            assert written == condition
+        else:
+            assert written["type"] == condition["type"]
+            assert written["operator"] == condition["operator"]
+            assert written["equations"][0]["operator"] == "=="
+            assert written.get("prompt_condition") == condition.get("prompt_condition")
+
+    def test_equation_go_back_keeps_its_equations(self):
+        setting = {
+            "condition": "Caller asks about billing",
+            "go_back_conditions": [
+                {
+                    "id": "back",
+                    "transition_condition": {
+                        "type": "equation",
+                        "equations": [VERIFIED_EQUATION],
+                        "operator": "&&",
+                    },
+                }
+            ],
+        }
+        graph = RetellImporter().import_agent(_global_flow(setting))
+
+        setting = graph.nodes["bye"].global_node_setting
+        assert setting is not None
+        go_back = setting.go_back_conditions[0]
+        assert go_back.condition.type == "equation"
+        assert go_back.condition.equations[0].left == "verified"
+        exported = export_retell_cf(graph)
+        bye = next(n for n in exported["nodes"] if n["id"] == "bye")
+        written = bye["global_node_setting"]["go_back_conditions"][0]["transition_condition"]
+        assert written["type"] == "equation"
+
+
+SMS_NODE = {
+    "id": "text_link",
+    "type": "sms",
+    "name": "Text the link",
+    "instruction": {"type": "prompt", "text": "Send the booking link."},
+    "success_edge": {
+        "id": "sent",
+        "destination_node_id": "bye",
+        "transition_condition": {"type": "prompt", "prompt": "Sent"},
+    },
+    "failed_edge": {
+        "id": "not_sent",
+        "destination_node_id": "main",
+        "transition_condition": {"type": "prompt", "prompt": "Failed"},
+    },
+    "sms_destination": {"type": "caller"},
+}
+
+
+class TestRetellUnsupportedNodes:
+    def test_unsupported_node_is_passed_through_and_warned(self, caplog):
+        flow = _flow()
+        flow["nodes"].append(SMS_NODE)
+
+        with caplog.at_level("WARNING"):
+            graph = RetellImporter().import_agent(flow)
+
+        node = graph.nodes["text_link"]
+        assert node.node_type == NodeType.FUNCTION
+        assert [t.target_node_id for t in node.transitions] == ["bye"]
+        assert "sms node text_link is not supported" in caplog.text
+
+    def test_unsupported_node_exports_unchanged(self):
+        flow = _flow()
+        flow["nodes"].append(SMS_NODE)
+
+        exported = export_retell_cf(RetellImporter().import_agent(flow))
+
+        assert next(n for n in exported["nodes"] if n["id"] == "text_link") == SMS_NODE
+
+    def test_subagent_node_is_a_conversation(self):
+        flow = _flow()
+        flow["nodes"].append(
+            {
+                "id": "helper",
+                "type": "subagent",
+                "instruction": {"type": "prompt", "text": "Answer billing questions."},
+                "edges": [],
+            }
+        )
+
+        node = RetellImporter().import_agent(flow).nodes["helper"]
+
+        assert node.node_type == NodeType.CONVERSATION
+        assert node.state_prompt == "Answer billing questions."

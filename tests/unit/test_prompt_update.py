@@ -283,60 +283,37 @@ class TestLinkedFileWriteBack:
         finally:
             tmp_path.unlink(missing_ok=True)
 
-    def test_node_prompt_writes_to_file(self, client, sample_retell_llm_config_path):
-        agent_id, tmp_path = _create_linked_agent(client, sample_retell_llm_config_path)
+    def test_node_prompt_writes_to_file(self, client, sample_retell_config_path):
+        agent_id, tmp_path = _create_linked_agent(client, sample_retell_config_path)
         try:
-            graph_resp = client.get(f"/api/agents/{agent_id}/graph")
-            graph = graph_resp.json()
-            node_id = list(graph["nodes"].keys())[0]
-
             response = client.put(
                 f"/api/agents/{agent_id}/prompts",
-                json={"node_id": node_id, "prompt_text": "Written to file node prompt"},
+                json={"node_id": "billing", "prompt_text": "Written to file node prompt"},
             )
             assert response.status_code == 200
 
             raw = json.loads(tmp_path.read_text())
-            matching_states = [s for s in raw["states"] if s["name"] == node_id]
-            assert len(matching_states) == 1
-            assert matching_states[0]["state_prompt"] == "Written to file node prompt"
+            nodes = {n["id"]: n for n in raw["nodes"]}
+            assert nodes["billing"]["instruction"]["text"] == "Written to file node prompt"
         finally:
             tmp_path.unlink(missing_ok=True)
 
     def test_transition_writes_to_file(self, client, sample_retell_llm_config_path):
         agent_id, tmp_path = _create_linked_agent(client, sample_retell_llm_config_path)
         try:
-            graph_resp = client.get(f"/api/agents/{agent_id}/graph")
-            graph = graph_resp.json()
-
-            source_node_id = None
-            target_node_id = None
-            for nid, node in graph["nodes"].items():
-                if node["transitions"]:
-                    source_node_id = nid
-                    target_node_id = node["transitions"][0]["target_node_id"]
-                    break
-
             response = client.put(
                 f"/api/agents/{agent_id}/prompts",
                 json={
-                    "node_id": source_node_id,
+                    "node_id": "main",
                     "prompt_text": "Written to file transition",
-                    "transition_target_id": target_node_id,
+                    "transition_target_id": "transfer_to_nurse",
                 },
             )
             assert response.status_code == 200
 
             raw = json.loads(tmp_path.read_text())
-            matching_states = [s for s in raw["states"] if s["name"] == source_node_id]
-            assert len(matching_states) == 1
-            matching_edges = [
-                e
-                for e in matching_states[0]["edges"]
-                if e["destination_state_name"] == target_node_id
-            ]
-            assert len(matching_edges) == 1
-            assert matching_edges[0]["description"] == "Written to file transition"
+            tools = {t["name"]: t for t in raw["general_tools"]}
+            assert tools["transfer_to_nurse"]["description"] == "Written to file transition"
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -354,10 +331,10 @@ class TestLinkedFileWriteBack:
             written = json.loads(tmp_path.read_text())
 
             # Core keys that survive the import→export round-trip should be present
-            for key in ("llm_id", "model", "begin_message", "general_prompt", "states"):
+            for key in ("llm_id", "model", "begin_message", "general_prompt", "general_tools"):
                 assert key in written, f"Missing key: {key}"
 
-            assert len(original["states"]) == len(written["states"])
+            assert written["general_tools"] == original["general_tools"]
             assert written["model"] == original["model"]
             assert written["llm_id"] == original["llm_id"]
             assert written["begin_message"] == original["begin_message"]

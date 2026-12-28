@@ -17,27 +17,13 @@ def sample_retell_config():
     return {
         "llm_id": "test-llm-123",
         "model": "gpt-4",
-        "general_prompt": "You are a helpful assistant.",
-        "states": [
-            {
-                "name": "greeting",
-                "state_prompt": "Greet the user warmly.",
-                "edges": [
-                    {"description": "User asks a question", "destination_state_name": "answer"}
-                ],
-            },
-            {
-                "name": "answer",
-                "state_prompt": "Answer the user's question.",
-                "edges": [{"description": "Conversation ends", "destination_state_name": "end"}],
-            },
-            {
-                "name": "end",
-                "state_prompt": "Say goodbye.",
-                "edges": [],
-            },
+        "general_prompt": (
+            "You are a helpful assistant. Greet the user warmly, answer their question, "
+            "then say goodbye."
+        ),
+        "general_tools": [
+            {"type": "end_call", "name": "end_call", "description": "Conversation ends"}
         ],
-        "starting_state": "greeting",
     }
 
 

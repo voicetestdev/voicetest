@@ -13,9 +13,8 @@ from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
 
 
-# The agent's turns run against the local ollama model in the service stack, so
-# these stream real tokens without any external LLM key.
-MODEL = "ollama_chat/qwen2.5:0.5b"
+# The agent's turns run against a scripted model stub, so these stream through the
+# real LiteLLM and DSPy path without an LLM key.
 
 pytestmark = pytest.mark.stack
 
@@ -53,7 +52,7 @@ class TestStreamingWithLLM:
     """Streaming tests that require a configured LLM provider."""
 
     @pytest.mark.asyncio
-    async def test_streaming_with_real_llm(self, simple_graph, simple_test_case):
+    async def test_streaming_with_real_llm(self, simple_graph, simple_test_case, stub_model):
         """Test streaming with actual LLM call."""
 
         tokens_received: list[tuple[str, str]] = []
@@ -64,9 +63,9 @@ class TestStreamingWithLLM:
         options = RunOptions(
             streaming=True,
             max_turns=2,
-            agent_model=MODEL,
-            simulator_model=MODEL,
-            judge_model=MODEL,
+            agent_model=stub_model,
+            simulator_model=stub_model,
+            judge_model=stub_model,
         )
 
         result = await TestExecutionService(SettingsService()).run_test(
@@ -83,10 +82,10 @@ class TestStreamingWithLLM:
 
 
 class TestCallLlmStreamingIntegration:
-    """Streaming through call_llm against a real model."""
+    """Streaming through call_llm and LiteLLM against a model server."""
 
     @pytest.mark.asyncio
-    async def test_call_llm_streaming_basic(self):
+    async def test_call_llm_streaming_basic(self, stub_model):
         """call_llm streams tokens and returns a parsed Prediction."""
 
         class SimpleSignature(dspy.Signature):
@@ -98,13 +97,14 @@ class TestCallLlmStreamingIntegration:
         tokens_received: list[str] = []
 
         result = await call_llm(
-            MODEL,
+            stub_model,
             SimpleSignature,
             on_token=tokens_received.append,
             stream_field="answer",
             predictor_class=dspy.Predict,
             question="What is 2+2?",
+            no_cache=True,
         )
 
-        assert "4" in result.answer or "four" in result.answer.lower()
-        assert "".join(tokens_received)
+        assert result.answer
+        assert "".join(tokens_received).strip() == result.answer

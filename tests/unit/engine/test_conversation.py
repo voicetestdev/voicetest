@@ -2544,3 +2544,237 @@ class TestConversationTransitionFallbackValidation:
 
         assert engine.current_node == "Cancel_Request"
         assert engine.originator_stack == ["greeting"]
+
+
+def _transfer_graph(transfer_prompt: str) -> AgentGraph:
+    return AgentGraph(
+        nodes={
+            "main": AgentNode(
+                id="main",
+                state_prompt="Help the caller.",
+                transitions=[
+                    Transition(
+                        target_node_id="nurse",
+                        condition=TransitionCondition(type="llm_prompt", value="Wants a nurse"),
+                    )
+                ],
+                node_type=NodeType.CONVERSATION,
+            ),
+            "nurse": AgentNode(
+                id="nurse",
+                state_prompt=transfer_prompt,
+                node_type=NodeType.TRANSFER,
+            ),
+        },
+        entry_node_id="main",
+        source_type="custom",
+    )
+
+
+class _Reply:
+    response = "Let me transfer you to a nurse now."
+    objectives_complete = True
+    transition_to = "nurse"
+
+
+class TestTerminalNodeSpeech:
+    @pytest.mark.asyncio
+    async def test_transfer_node_with_prompt_speaks_then_ends(self):
+        engine = ConversationEngine(
+            _transfer_graph("Tell the caller you are transferring them."),
+            model="openai/gpt-4o-mini",
+        )
+
+        with patch("voicetest.engine.conversation.call_llm", return_value=_Reply()):
+            await engine.add_user_message("Can I talk to a nurse?")
+            result = await engine.advance()
+
+        assert engine.current_node == "nurse"
+        assert result.response == "Let me transfer you to a nurse now."
+        assert result.end_call_invoked is True
+
+    @pytest.mark.asyncio
+    async def test_transfer_node_without_prompt_ends_silently(self):
+        engine = ConversationEngine(_transfer_graph(""), model="openai/gpt-4o-mini")
+
+        with patch("voicetest.engine.conversation.call_llm", return_value=_Reply()):
+            await engine.add_user_message("Can I talk to a nurse?")
+            result = await engine.advance()
+
+        assert result.response == ""
+        assert result.end_call_invoked is True
+
+
+class TestStaticTextNodes:
+    @pytest.mark.asyncio
+    async def test_static_text_is_spoken_verbatim_without_the_model(self):
+        graph = AgentGraph(
+            nodes={
+                "main": AgentNode(
+                    id="main",
+                    state_prompt="Hi {{name}}, thanks for calling.",
+                    instruction_type="static_text",
+                    node_type=NodeType.CONVERSATION,
+                ),
+            },
+            entry_node_id="main",
+            source_type="custom",
+        )
+        engine = ConversationEngine(
+            graph, model="openai/gpt-4o-mini", dynamic_variables={"name": "Alice"}
+        )
+        tokens: list[str] = []
+
+        async def on_token(token: str) -> None:
+            tokens.append(token)
+
+        with patch("voicetest.engine.conversation.call_llm") as mock_llm:
+            result = await engine.advance(on_token=on_token)
+
+        mock_llm.assert_not_called()
+        assert result.response == "Hi Alice, thanks for calling."
+        assert tokens == ["Hi Alice, thanks for calling."]
+        assert engine.transcript[-1].content == "Hi Alice, thanks for calling."
+
+
+class TestDeterministicGlobalConditions:
+    @staticmethod
+    def _graph(
+        go_back: bool = False, cool_down: int | None = None, condition: str = ""
+    ) -> AgentGraph:
+        unverified = [EquationClause(left="verified", operator="==", right="false")]
+        go_backs = (
+            [
+                GoBackCondition(
+                    id="back",
+                    condition=TransitionCondition(
+                        type="equation",
+                        value="verified == true",
+                        equations=[EquationClause(left="verified", operator="==", right="true")],
+                    ),
+                )
+            ]
+            if go_back
+            else []
+        )
+        return AgentGraph(
+            nodes={
+                "main": AgentNode(
+                    id="main", state_prompt="Help the caller.", node_type=NodeType.CONVERSATION
+                ),
+                "verify": AgentNode(
+                    id="verify",
+                    state_prompt="Verify the caller.",
+                    node_type=NodeType.CONVERSATION,
+                    global_node_setting=GlobalNodeSetting(
+                        condition=condition,
+                        equations=unverified,
+                        go_back_conditions=go_backs,
+                        cool_down=cool_down,
+                    ),
+                ),
+            },
+            entry_node_id="main",
+            source_type="retell",
+        )
+
+    @staticmethod
+    def _llm(offered: list[str]):
+        async def mock_call_llm(model, signature, **kwargs):
+            if "available_transitions" in kwargs:
+                offered.extend(t.target for t in kwargs["available_transitions"])
+
+            class MockResult:
+                objectives_complete = False
+                transition_to = "none"
+                response = "Okay."
+
+            return MockResult()
+
+        return mock_call_llm
+
+    @pytest.mark.asyncio
+    async def test_matching_equation_enters_global_node_without_asking_the_llm(self):
+        offered: list[str] = []
+        with patch("voicetest.engine.conversation.call_llm", side_effect=self._llm(offered)):
+            engine = ConversationEngine(
+                self._graph(), model="openai/gpt-4o-mini", dynamic_variables={"verified": "false"}
+            )
+            await engine.add_user_message("Hi")
+            await engine.advance()
+
+        assert engine.current_node == "verify"
+        assert offered == []
+
+    @pytest.mark.asyncio
+    async def test_equation_only_global_node_is_not_offered_to_the_llm(self):
+        offered: list[str] = []
+        with patch("voicetest.engine.conversation.call_llm", side_effect=self._llm(offered)):
+            engine = ConversationEngine(
+                self._graph(), model="openai/gpt-4o-mini", dynamic_variables={"verified": "true"}
+            )
+            await engine.add_user_message("Hi")
+            await engine.advance()
+
+        assert engine.current_node == "main"
+        assert "verify" not in offered
+
+    @pytest.mark.asyncio
+    async def test_equation_go_back_returns_to_the_originating_node(self):
+        offered: list[str] = []
+        variables = {"verified": "false"}
+        with patch("voicetest.engine.conversation.call_llm", side_effect=self._llm(offered)):
+            engine = ConversationEngine(
+                self._graph(go_back=True), model="openai/gpt-4o-mini", dynamic_variables=variables
+            )
+            await engine.add_user_message("Hi")
+            await engine.advance()
+            assert engine.current_node == "verify"
+            engine._dynamic_variables["verified"] = "true"
+            await engine.add_user_message("My date of birth is in March.")
+            await engine.advance()
+
+        assert engine.current_node == "main"
+
+    @staticmethod
+    async def _verify_and_return(engine: ConversationEngine) -> None:
+        await engine.add_user_message("Hi")
+        await engine.advance()
+        engine._dynamic_variables["verified"] = "true"
+        await engine.add_user_message("My date of birth is in March.")
+        await engine.advance()
+        assert engine.current_node == "main"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("cool_down", "expected"), [(None, "verify"), (2, "main")])
+    async def test_cool_down_blocks_reentering_a_global_node(self, cool_down, expected):
+        offered: list[str] = []
+        with patch("voicetest.engine.conversation.call_llm", side_effect=self._llm(offered)):
+            engine = ConversationEngine(
+                self._graph(go_back=True, cool_down=cool_down),
+                model="openai/gpt-4o-mini",
+                dynamic_variables={"verified": "false"},
+            )
+            await self._verify_and_return(engine)
+            engine._dynamic_variables["verified"] = "false"
+            await engine.add_user_message("Actually, check again.")
+            await engine.advance()
+
+        assert engine.current_node == expected
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("cool_down", "offered_again"), [(None, True), (2, False)])
+    async def test_cooling_global_node_is_not_offered_to_the_llm(self, cool_down, offered_again):
+        offered: list[str] = []
+        with patch("voicetest.engine.conversation.call_llm", side_effect=self._llm(offered)):
+            engine = ConversationEngine(
+                self._graph(go_back=True, cool_down=cool_down, condition="Caller asks to verify"),
+                model="openai/gpt-4o-mini",
+                dynamic_variables={"verified": "false"},
+            )
+            await self._verify_and_return(engine)
+            offered.clear()
+            await engine.add_user_message("Can you check my details?")
+            await engine.advance()
+
+        assert ("verify" in offered) is offered_again

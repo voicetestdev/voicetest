@@ -111,10 +111,10 @@ class TestReplayer:
         graph.default_model = "openai/agent-own"
 
         await replayer.replay_call(
-            graph, _call(), ReplayParams(options=RunOptions(agent_model="ollama_chat/qwen2.5:3b"))
+            graph, _call(), ReplayParams(options=RunOptions(agent_model="llamafile/qwen2.5-3b"))
         )
 
-        assert captured_runs[0]._engine.model == "ollama_chat/qwen2.5:3b"
+        assert captured_runs[0]._engine.model == "llamafile/qwen2.5-3b"
 
     async def test_replay_without_any_model_uses_the_default(self, replayer, graph, captured_runs):
         await replayer.replay_call(graph, _call(), ReplayParams(options=RunOptions()))

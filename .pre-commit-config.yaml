@@ -42,7 +42,7 @@ repos:
 
   # Security - Semgrep
   - repo: https://github.com/semgrep/pre-commit
-    rev: v1.152.0
+    rev: v1.190.0
     hooks:
       - id: semgrep
         args: ['--config', 'p/python', '--config', 'p/security-audit', '--error', '--skip-unknown-extensions']

@@ -35,7 +35,7 @@
         <th>Test</th>
         <th>Passed</th>
         <th>Verdict</th>
-        <th>Metric scores</th>
+        <th>Metrics</th>
       </tr>
     </thead>
     <tbody>
@@ -66,7 +66,7 @@
             {#each test.metrics as metric (metric.key)}
               <div class="metric" title="{metric.passed}/{metric.runs} passed">
                 <span class="metric-name">{metric.metric}</span>
-                <span class="metric-spread">{spread(metric)}</span>
+                <span class="metric-spread">{metric.passed}/{metric.runs}{spread(metric) ? ` · ${spread(metric)}` : ""}</span>
               </div>
             {/each}
           </td>

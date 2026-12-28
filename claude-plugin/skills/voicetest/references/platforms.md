@@ -7,8 +7,8 @@ Each importer auto-detects its format from the input file.
 ### retell (Retell AI)
 
 - **File patterns**: `*.json`
-- **Detection**: JSON with `general_prompt` and `states` array
-- **Variants**: `retell-llm` (LLM config) and `retell-cf` (Conversational Flow)
+- **Detection**: Conversation Flow JSON (`nodes`, `start_node_id`), or Retell LLM JSON with `general_prompt`
+- **Variants**: `retell-cf` (Conversation Flow) and `retell-llm` (single-prompt LLM config). Multi-prompt Retell LLM agents (with `states`) are not supported: convert them in Retell with "Convert to conversation flow" first.
 - **Source types**: `retell-llm`, `retell-cf`
 
 ### vapi (VAPI)
@@ -61,7 +61,7 @@ Common formats:
 
 - `mermaid` — Flowchart diagram (Markdown `.md`)
 - `livekit` — LiveKit Agents Python code (`.py`)
-- `retell-llm` — Retell LLM config (`.json`)
+- `retell-llm` — Retell LLM single-prompt config (`.json`)
 - `vapi` — VAPI config (`.json`)
 - `bland` — Bland AI config (`.json`)
 - `agentgraph` — voicetest native format (`.json`)

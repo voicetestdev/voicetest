@@ -1,12 +1,11 @@
 """End-to-end: a live cascade call records heard audio back into the transcript.
 
 Requires the local service stack (scripts/services.sh up). The agent's spoken
-reply comes from the local ollama model in that stack, so no external LLM key is
-needed and this runs unconditionally wherever the stack is up (including CI).
+reply comes from a scripted model stub, so no LLM key or model download is needed
+and this runs unconditionally wherever the stack is up (including CI).
   - LiveKit dev server   ws://localhost:7880
   - faster-whisper STT   http://localhost:8001
   - Kokoro TTS           http://localhost:8002
-  - ollama LLM           http://localhost:11434
 
 A caller participant publishes a synthesized utterance into a real call started
 by CallManager. The agent worker (cascade STT -> ConversationEngine -> TTS) plus
@@ -34,7 +33,6 @@ from voicetest.web.calls import LiveKitConfig
 
 
 LIVEKIT_URL = "ws://localhost:7880"
-AGENT_MODEL = "ollama_chat/qwen2.5:0.5b"
 
 pytestmark = pytest.mark.stack
 
@@ -92,7 +90,7 @@ def _heard_turns(transcript: list[dict]) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_live_call_records_heard_transcript():
+async def test_live_call_records_heard_transcript(stub_model):
     call_repo = MagicMock()
     call_repo.create.return_value = {
         "id": "smoke-call",
@@ -109,7 +107,7 @@ async def test_live_call_records_heard_transcript():
             agent_id="smoke-agent",
             graph=_greeting_graph(),
             call_repo=call_repo,
-            agent_model=AGENT_MODEL,
+            agent_model=stub_model,
         )
         call_id = call_info["call_id"]
         assert call_id is not None

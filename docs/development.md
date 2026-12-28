@@ -114,8 +114,10 @@ uv sync
 # Run unit tests
 uv run pytest tests/unit
 
-# Run integration tests (requires Ollama with qwen2.5:0.5b)
-uv run pytest tests/integration
+# Run integration tests against the local service stack: LiveKit, whisper, kokoro,
+# and a llama.cpp server for the tests that need a real model
+bash scripts/services.sh up
+uv run pytest -m stack tests/integration
 
 # Lint
 uv run ruff check voicetest/ tests/
@@ -258,7 +260,9 @@ The full tool-execution roadmap — mock-mode (consume `TestCase.tool_mocks`), l
 
 ### Retell terminal-tool conversion
 
-When importing Retell LLM-format agents, terminal tools (`end_call`, `transfer_call`) are converted to proper CF node types during export rather than remaining as tools in the tools array:
+The Retell LLM importer supports single-prompt agents only and rejects files with `states`. It keeps the general prompt in source metadata, leaves its one conversation node (`main`) without a prompt, and turns each terminal tool (`end_call`, `transfer_call`) into an end or transfer node reached by one edge from `main`, whose condition is the tool's description. The Retell LLM exporter reverses this, writing each edge's condition back as the tool's description, and refuses graphs with more than one conversation node.
+
+When such an agent is exported to Conversation Flow, terminal tools become CF node types rather than remaining as tools in the tools array:
 
 - `end_call` tools become `type=end` nodes in the Conversation Flow.
 - `transfer_call` tools become `type=transfer_call` nodes with `transfer_destination` and `transfer_option`.
@@ -311,7 +315,7 @@ voicetest/
 │   └── dist/                     # Built assets (bundled in package)
 ├── tests/
 │   ├── unit/                     # Unit tests
-│   ├── integration/              # Integration tests (Ollama)
+│   ├── integration/              # Integration tests (service stack)
 │   └── fixtures/                 # Sample agent/test JSON for tests
 └── docs/
 ```

@@ -9,6 +9,7 @@
   let agentName = $state("");
   let filePath = $state("");
   let selectedFile = $state<File | null>(null);
+  let selectedModules = $state<File[]>([]);
   let importing = $state(false);
   let loadingDemo = $state(false);
   let error = $state("");
@@ -29,8 +30,11 @@
   let dragging = $state(false);
 
   let fileInputRef = $state<HTMLInputElement | null>(null);
+  let folderInputRef = $state<HTMLInputElement | null>(null);
 
-  let hasInput = $derived(!!configText || !!selectedFile || !!filePath || !!fetchedGraph);
+  let hasInput = $derived(
+    !!configText || !!selectedFile || selectedModules.length > 0 || !!filePath || !!fetchedGraph,
+  );
   let showDemo = $derived($agents.length === 0 && !demoDismissed);
   let jsonToggleLabel = $derived(hasInput ? "View JSON" : "Paste or view JSON");
 
@@ -73,6 +77,7 @@
     agentName = "";
     filePath = "";
     selectedFile = null;
+    selectedModules = [];
     fetchedGraph = null;
     selectedRemoteAgent = null;
     apiKeyInput = "";
@@ -80,6 +85,7 @@
     error = "";
     showJson = false;
     if (fileInputRef) fileInputRef.value = "";
+    if (folderInputRef) folderInputRef.value = "";
   }
 
   function switchMethod(method: string) {
@@ -108,7 +114,7 @@
       error = "Please enter an agent name";
       return;
     }
-    if (!configText && !filePath && !selectedFile) {
+    if (!configText && !filePath && !selectedFile && selectedModules.length === 0) {
       error = "Please provide a file, path, or JSON config";
       return;
     }
@@ -116,7 +122,9 @@
     error = "";
     try {
       let agent;
-      if (selectedFile) {
+      if (selectedModules.length > 0) {
+        agent = await api.createAgentFromModules(selectedModules, agentName);
+      } else if (selectedFile) {
         agent = await api.createAgentFromFile(selectedFile, agentName);
       } else if (filePath) {
         agent = await api.createAgentFromPath(agentName, filePath);
@@ -154,19 +162,34 @@
     }
   }
 
+  function processFiles(files: File[]) {
+    const modules = files.filter((file) => file.name.toLowerCase().endsWith(".py"));
+    if (modules.length === 0) {
+      if (files[0]) processFile(files[0]);
+      return;
+    }
+    selectedModules = modules;
+    selectedFile = null;
+    configText = "";
+    filePath = "";
+    fetchedGraph = null;
+    if (!agentName) {
+      const folder = modules[0].webkitRelativePath.split("/")[0];
+      agentName = modules[0].webkitRelativePath.includes("/")
+        ? folder
+        : modules[0].name.replace(/\.py$/i, "");
+    }
+  }
+
   function handleFile(e: Event) {
     const input = e.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-    processFile(file);
+    processFiles(Array.from(input.files ?? []));
   }
 
   function handleDrop(e: DragEvent) {
     e.preventDefault();
     dragging = false;
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    processFile(file);
+    processFiles(Array.from(e.dataTransfer?.files ?? []));
   }
 
   function handleDragOver(e: DragEvent) {
@@ -188,9 +211,11 @@
   function changeFile() {
     configText = "";
     selectedFile = null;
+    selectedModules = [];
     agentName = "";
     fetchedGraph = null;
     if (fileInputRef) fileInputRef.value = "";
+    if (folderInputRef) folderInputRef.value = "";
   }
 
   async function loadRemoteAgents(platform: Platform) {
@@ -283,10 +308,14 @@
           {#if isActive}
             <div class="method-content">
               {#if method.id === "dropzone"}
-                {#if selectedFile || (configText && !configText.startsWith("[Binary file:"))}
+                {#if selectedModules.length > 0 || selectedFile || (configText && !configText.startsWith("[Binary file:"))}
                   <div class="file-status">
                     <span class="file-status-check">&#10003;</span>
-                    <span class="file-status-name">{selectedFile?.name || "file loaded"}</span>
+                    <span class="file-status-name">
+                      {selectedModules.length > 0
+                        ? `${selectedModules.length} Python module${selectedModules.length === 1 ? "" : "s"}`
+                        : selectedFile?.name || "file loaded"}
+                    </span>
                     <button class="change-button" onclick={changeFile}>Change</button>
                   </div>
                 {:else}
@@ -298,17 +327,27 @@
                     ondragover={handleDragOver}
                     ondragleave={handleDragLeave}
                   >
-                    <p>Drop a file here or click to upload</p>
+                    <p>Drop files here or click to upload</p>
                     <label class="choose-file-button">
                       <input
                         type="file"
-                        accept=".json,.xlsx,.xls"
+                        accept=".json,.xlsx,.xls,.py"
+                        multiple
                         onchange={handleFile}
                         bind:this={fileInputRef}
                       />
-                      Choose File
+                      Choose Files
                     </label>
-                    <span class="file-types">.json, .xlsx</span>
+                    <label class="choose-file-button">
+                      <input
+                        type="file"
+                        webkitdirectory
+                        onchange={handleFile}
+                        bind:this={folderInputRef}
+                      />
+                      Choose Folder
+                    </label>
+                    <span class="file-types">.json, .xlsx, or a LiveKit agent's .py modules</span>
                   </div>
                 {/if}
 
@@ -316,10 +355,10 @@
                 <input
                   type="text"
                   bind:value={filePath}
-                  placeholder="/path/to/agent.json"
+                  placeholder="/path/to/agent.json or a LiveKit agent folder"
                   onblur={handlePathBlur}
                 />
-                <p class="hint">File stays linked — changes sync on reload.</p>
+                <p class="hint">Stays linked: edits to the file or folder show up automatically.</p>
 
               {:else}
                 {@const platform = method.id}

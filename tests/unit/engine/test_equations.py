@@ -186,3 +186,25 @@ class TestEvaluateEquationVariableRight:
         clause = EquationClause(left="a", operator="!=", right="b")
         variables = {"a": "x", "b": "y"}
         assert evaluate_equation(clause, variables) is True
+
+
+class TestEvaluateEquationVariableReference:
+    def test_braced_right_side_reads_the_variable(self):
+        clause = EquationClause(left="stated_dob", operator="==", right="{{patient_dob}}")
+        variables = {"stated_dob": "1990-01-02", "patient_dob": "1990-01-02"}
+        assert evaluate_equation(clause, variables) is True
+
+    def test_braced_right_side_is_not_compared_as_text(self):
+        clause = EquationClause(left="a", operator="==", right="{{b}}")
+        assert evaluate_equation(clause, {"a": "{{b}}"}) is False
+
+    def test_unset_reference_matches_only_negations(self):
+        variables = {"a": "x"}
+        assert (
+            evaluate_equation(EquationClause(left="a", operator="==", right="{{b}}"), variables)
+            is False
+        )
+        assert (
+            evaluate_equation(EquationClause(left="a", operator="!=", right="{{b}}"), variables)
+            is True
+        )

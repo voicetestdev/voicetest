@@ -328,6 +328,7 @@ describe("RunsView stability", () => {
           verdict: "flaky",
           metrics: [
             { key: "Greets the caller", metric: "Greets the caller", runs: 3, passed: 2, mean: 0.6, min: 0.2, max: 0.9, stddev: 0.3 },
+            { key: "includes:hello", metric: "includes: hello", runs: 3, passed: 1, mean: null, min: null, max: null, stddev: null },
           ],
         },
         {
@@ -363,6 +364,16 @@ describe("RunsView stability", () => {
     expect(table.textContent).toContain("Flaky");
     expect(table.textContent).toContain("Stable pass");
     expect(table.textContent).toContain("0.20–0.90");
+  });
+
+  it("shows how many repeats passed each metric, including rules without a score", () => {
+    render(RunsView);
+
+    const metrics = Array.from(screen.getByRole("table", { name: "Stability" }).querySelectorAll(".metric")).map(
+      (m) => m.textContent?.replace(/\s+/g, " ").trim(),
+    );
+    expect(metrics).toContain("includes: hello 1/3");
+    expect(metrics).toContain("Greets the caller 2/3 · 0.60 (0.20–0.90)");
   });
 
   it("labels each result with its repeat", () => {

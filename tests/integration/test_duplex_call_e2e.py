@@ -1,12 +1,11 @@
 """End-to-end: a fully-simulated audio call (no human) records both sides' heard.
 
 Requires the local service stack (scripts/services.sh up). Both the agent's and
-the caller's spoken turns come from the local ollama model in that stack, so no
-external LLM key is needed:
+the caller's turns come from a scripted model stub, so no LLM key or model
+download is needed:
   - LiveKit dev server   ws://localhost:7880
   - faster-whisper STT   http://localhost:8001
   - Kokoro TTS           http://localhost:8002
-  - ollama LLM           http://localhost:11434
 
 CallManager.start_call with a persona launches both the agent worker and the
 simulated caller worker into one room, each observing its own published audio.
@@ -29,7 +28,6 @@ from voicetest.web.calls import LiveKitConfig
 
 
 LIVEKIT_URL = "ws://localhost:7880"
-MODEL = "ollama_chat/qwen2.5:0.5b"
 PERSONA = "## Goal\nAsk the assistant what time the store opens, then say thanks."
 
 pytestmark = pytest.mark.stack
@@ -79,7 +77,7 @@ def _heard(transcript: list[dict], role: str) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_simulated_audio_call_records_both_sides_heard():
+async def test_simulated_audio_call_records_both_sides_heard(stub_model):
     call_repo = MagicMock()
     call_repo.create.return_value = {
         "id": "duplex-call",
@@ -95,9 +93,9 @@ async def test_simulated_audio_call_records_both_sides_heard():
             agent_id="duplex-agent",
             graph=_greeting_graph(),
             call_repo=call_repo,
-            agent_model=MODEL,
+            agent_model=stub_model,
             persona=PERSONA,
-            simulator_model=MODEL,
+            simulator_model=stub_model,
             max_turns=3,
         )
         call_id = call_info["call_id"]

@@ -34,9 +34,9 @@ class RuleJudge:
                     metric=f"includes: {include}",
                     passed=passed,
                     reasoning=(
-                        f"Found '{include}' in transcript"
+                        f"Found '{include}' in what the agent said"
                         if passed
-                        else f"'{include}' not found in transcript"
+                        else f"'{include}' not found in what the agent said"
                     ),
                     confidence=1.0,
                 )
@@ -49,9 +49,9 @@ class RuleJudge:
                     metric=f"excludes: {exclude}",
                     passed=passed,
                     reasoning=(
-                        f"'{exclude}' correctly absent from transcript"
+                        f"'{exclude}' correctly absent from what the agent said"
                         if passed
-                        else f"Found forbidden string '{exclude}' in transcript"
+                        else f"Found forbidden string '{exclude}' in what the agent said"
                     ),
                     confidence=1.0,
                 )
@@ -69,7 +69,7 @@ class RuleJudge:
                         reasoning=(
                             f"Pattern '{pattern}' matched: {cast(re.Match[str], match).group()}"
                             if passed
-                            else f"Pattern '{pattern}' not found in transcript"
+                            else f"Pattern '{pattern}' not found in what the agent said"
                         ),
                         confidence=1.0,
                     )
@@ -87,12 +87,14 @@ class RuleJudge:
         return [tag_rule(r) for r in results]
 
     def _format_transcript(self, transcript: list[Message], use_heard: bool = False) -> str:
-        """Format transcript for text matching."""
+        """Join the agent's lines for text matching; caller and tool lines are left out."""
         lines: list[str] = []
         for msg in transcript:
+            if msg.role != "assistant":
+                continue
             content = msg.content
-            if use_heard and msg.role == "assistant":
+            if use_heard:
                 heard = msg.audio().heard
                 content = heard if heard is not None else content
-            lines.append(f"{msg.role.upper()}: {content}")
+            lines.append(content)
         return "\n".join(lines)

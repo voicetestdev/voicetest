@@ -63,6 +63,7 @@ class EvaluationSet(BaseModel):
 
 class CallOutcome(BaseModel):
     source_result_id: str
+    test_name: str | None = None
     target: bool = False
     baseline_result_id: str | None = None
     patched_result_id: str | None = None

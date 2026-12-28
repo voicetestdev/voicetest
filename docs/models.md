@@ -30,7 +30,7 @@ Set `global_model_precedence = true` under `[run]` to swap steps 2 and 3, so the
 | **Free / local development**        | `groq/llama-3.1-8b-instant` | `groq/llama-3.1-8b-instant` | `groq/llama-3.1-8b-instant`   |
 | **Highest quality** (production CI) | `openai/gpt-4o`             | `openai/gpt-4o-mini`        | `anthropic/claude-3-5-sonnet` |
 | **Cost-optimized**                  | `openai/gpt-4o-mini`        | `gemini/gemini-1.5-flash`   | `anthropic/claude-3-5-haiku`  |
-| **Fully offline** (Ollama)          | `ollama_chat/qwen2.5:14b`   | `ollama_chat/qwen2.5:7b`    | `ollama_chat/qwen2.5:14b`     |
+| **Fully offline** (local server)    | `llamafile/qwen2.5-14b`     | `llamafile/qwen2.5-7b`      | `llamafile/qwen2.5-14b`       |
 | **Claude Code passthrough**         | `claudecode/sonnet`         | `claudecode/haiku`          | `claudecode/sonnet`           |
 
 These are starting points. Validate against your own test suite before locking them in — model quality on voice-agent transcripts varies more than on general benchmarks.
@@ -102,7 +102,7 @@ Or per test case, for the simulator (used unless `global_model_precedence` is on
 - **LiteLLM format** — voicetest uses [LiteLLM](https://docs.litellm.ai/docs/providers) for all routing, so any provider LiteLLM supports works. Format: `provider/model-name`.
 - **Vertex AI region** — set `VERTEXAI_LOCATION=global` for newer Gemini models. See [Configuration: Vertex AI](configuration.md#vertex-ai).
 - **Claude Code passthrough** — use your existing Claude Code subscription instead of an API key. See [Claude Code Integration](claude-code.md).
-- **Ollama for local** — fully offline, free, and reproducible. Install [Ollama](https://ollama.ai/), pull the model, and use `ollama_chat/<model>` in voicetest. Bigger models give better quality at the cost of speed.
+- **Local models** — fully offline, free, and reproducible. Run any local model server LiteLLM supports and use its provider prefix in voicetest. The examples use llama.cpp's `llama-server` through LiteLLM's `llamafile/` provider (`LLAMAFILE_API_BASE` sets its URL). Bigger models give better quality at the cost of speed.
 
 ## Caching
 

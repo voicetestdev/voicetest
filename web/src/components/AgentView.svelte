@@ -26,6 +26,7 @@
     describeSourceFormat,
     sourceTypeName,
     describeStartSpeaker,
+    globalConditionText,
     resolveStartSpeakerWithSource,
     shortPath,
     startSpeakerOverrideFor,
@@ -447,7 +448,7 @@
       case "global_entry":
         return {
           title: `Global entry: ${edge.target}`,
-          text: target?.global_node_setting?.condition ?? "",
+          text: target?.global_node_setting ? globalConditionText(target.global_node_setting) : "",
           editable: editable && !!target,
           open: () => edge.target && openNodeModal(edge.target),
         };
@@ -879,7 +880,7 @@
     const gns = nodeData.global_node_setting;
     if (gns) {
       title = `Global: ${nodeData.metadata?.name || nodeId}`;
-      text += `\n\n--- Entry condition ---\n${gns.condition}`;
+      text += `\n\n--- Entry condition ---\n${globalConditionText(gns)}`;
       if (gns.go_back_conditions.length > 0) {
         const goBackTexts = gns.go_back_conditions.map(gb => gb.condition.value).join("\n");
         text += `\n\n--- Go-back conditions ---\n${goBackTexts}`;

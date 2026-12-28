@@ -25,10 +25,12 @@ from voicetest.services.versions import ORIGIN_MIGRATION
 from voicetest.services.versions import AgentVersionService
 from voicetest.storage.linked_file import check_file
 from voicetest.storage.linked_file import compute_etag
+from voicetest.storage.linked_file import python_modules
 from voicetest.storage.records import AgentRow
 from voicetest.storage.repositories import AgentRepository
 from voicetest.storage.repositories import backfill_node_types
 from voicetest.util.pathutil import resolve_file
+from voicetest.util.pathutil import resolve_path
 from voicetest.util.templating import extract_graph_variables
 from voicetest.util.templating import render_graph
 from voicetest.web.feeds import AgentFeed
@@ -96,8 +98,13 @@ class AgentService:
 
         absolute_path: str | None = None
         if path:
-            resolved = resolve_file(path)
-            resolved.read_text()  # validates access  # nosec - path validated by resolve_file()
+            resolved = resolve_path(path)
+            if resolved.is_dir():
+                if not python_modules(resolved):
+                    raise ValueError(f"No Python modules found in directory: {path}")
+            else:
+                resolved = resolve_file(path)
+                resolved.read_text()  # validates access  # nosec - path validated by resolve_file()
             absolute_path = str(resolved)
 
         import_source = cast(str | dict[str, Any], absolute_path if absolute_path else config)
@@ -272,16 +279,28 @@ class AgentService:
             if setting is None:
                 node.global_node_setting = None
                 return graph
+            existing = node.global_node_setting or GlobalNodeSetting()
+            kept = {
+                gb.id: gb.condition
+                for gb in existing.go_back_conditions
+                if gb.condition.type != "llm_prompt"
+            }
             go_backs = [
                 GoBackCondition(
                     id=gb["id"],
-                    condition=TransitionCondition(type="llm_prompt", value=gb["condition"]),
+                    condition=kept[gb["id"]]
+                    if gb["id"] in kept and kept[gb["id"]].value == gb["condition"]
+                    else TransitionCondition(type="llm_prompt", value=gb["condition"]),
                 )
                 for gb in setting.get("go_back_conditions", [])
             ]
             node.global_node_setting = GlobalNodeSetting(
                 condition=setting["condition"],
+                equations=existing.equations,
+                logical_operator=existing.logical_operator,
                 go_back_conditions=go_backs,
+                cool_down=existing.cool_down,
+                metadata=existing.metadata,
             )
             return graph
 

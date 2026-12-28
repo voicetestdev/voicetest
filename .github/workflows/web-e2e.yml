@@ -32,8 +32,15 @@ jobs:
       - name: Install Playwright browsers
         run: cd web && bunx playwright install --with-deps chromium
 
+      - name: Start test services (LiveKit, whisper, kokoro, llama.cpp)
+        run: bash scripts/services.sh up
+
       - name: Run E2E tests
         run: cd web && bunx playwright test --config=e2e/playwright.config.ts
+
+      - name: Stop test services
+        if: always()
+        run: bash scripts/services.sh down
 
       - uses: actions/upload-artifact@v4
         if: failure()

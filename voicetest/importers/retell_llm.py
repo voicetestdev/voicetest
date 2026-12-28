@@ -1,4 +1,4 @@
-"""Retell LLM (single/multi-prompt) JSON importer."""
+"""Retell LLM single-prompt JSON importer."""
 
 import json
 from pathlib import Path
@@ -16,9 +16,17 @@ from voicetest.models.agent import Transition
 from voicetest.models.agent import TransitionCondition
 
 
+TERMINAL_TOOL_TYPES = ("end_call", "transfer_call")
+
+MULTI_PROMPT_UNSUPPORTED = (
+    "Retell multi-prompt agents (Retell LLM with states) are no longer supported. "
+    "Convert the agent in Retell with 'Convert to conversation flow', then import the result."
+)
+
 _LLM_KEYS = {
     "llm_id",
     "model",
+    "model_temperature",
     "general_prompt",
     "begin_message",
     "general_tools",
@@ -35,7 +43,7 @@ def _extract_agent_envelope(config: dict[str, Any]) -> dict[str, Any]:
 class RetellLLMTool(BaseModel):
     """Retell LLM tool definition."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="allow")
 
     type: str
     name: str
@@ -44,27 +52,6 @@ class RetellLLMTool(BaseModel):
     parameters: dict[str, Any] | None = None
     transfer_destination: dict[str, Any] | None = None
     transfer_option: dict[str, Any] | None = None
-
-
-class RetellLLMEdge(BaseModel):
-    """Retell LLM state edge definition."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    destination_state_name: str
-    description: str = ""
-    parameters: dict[str, Any] | None = None
-
-
-class RetellLLMState(BaseModel):
-    """Retell LLM state definition."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    name: str
-    state_prompt: str = ""
-    edges: list[RetellLLMEdge] = []
-    tools: list[RetellLLMTool] = []
 
 
 class RetellLLMConfig(BaseModel):
@@ -77,11 +64,10 @@ class RetellLLMConfig(BaseModel):
     general_prompt: str = ""
     begin_message: str | None = None
     general_tools: list[RetellLLMTool] = []
-    states: list[RetellLLMState] = []
 
 
 class RetellLLMImporter:
-    """Import Retell LLM (single/multi-prompt) JSON."""
+    """Import Retell LLM single-prompt JSON."""
 
     @property
     def source_type(self) -> str:
@@ -90,7 +76,7 @@ class RetellLLMImporter:
     def get_info(self) -> ImporterInfo:
         return ImporterInfo(
             source_type="retell-llm",
-            description="Import Retell LLM (single/multi-prompt) JSON exports",
+            description="Import Retell LLM single-prompt JSON exports",
             file_patterns=["*.json"],
         )
 
@@ -134,95 +120,18 @@ class RetellLLMImporter:
         full_config = self._load_config(path_or_config)
         agent_envelope = _extract_agent_envelope(full_config)
         raw_config = self._unwrap_config(full_config)
+        if raw_config.get("states"):
+            raise ValueError(MULTI_PROMPT_UNSUPPORTED)
         llm_config = RetellLLMConfig.model_validate(raw_config)
 
-        nodes: dict[str, AgentNode] = {}
-
-        if llm_config.states:
-            for i, state in enumerate(llm_config.states):
-                transitions = [self._convert_edge(edge) for edge in state.edges]
-                tools = [self._convert_tool(t) for t in state.tools]
-                tools.extend([self._convert_tool(t) for t in llm_config.general_tools])
-
-                nodes[state.name] = AgentNode(
-                    id=state.name,
-                    state_prompt=state.state_prompt,
-                    transitions=transitions,
-                    tools=tools or [],
-                    metadata={"state_index": i},
-                    node_type=NodeType.CONVERSATION,
-                )
-
-            entry_node_id = llm_config.states[0].name
-        else:
-            tools = [self._convert_tool(t) for t in llm_config.general_tools]
-            nodes["main"] = AgentNode(
+        tools = [self._convert_tool(t) for t in llm_config.general_tools]
+        terminal_tools = [t for t in tools if t.type in TERMINAL_TOOL_TYPES]
+        nodes: dict[str, AgentNode] = {
+            "main": AgentNode(
                 id="main",
-                state_prompt=llm_config.general_prompt,
-                tools=tools or [],
-                transitions=[],
-                node_type=NodeType.CONVERSATION,
-            )
-            entry_node_id = "main"
-
-        nodes = self._synthesize_terminal_nodes(nodes)
-
-        source_metadata: dict[str, Any] = {
-            "llm_id": llm_config.llm_id,
-            "model": llm_config.model,
-            "begin_message": llm_config.begin_message,
-            "general_prompt": llm_config.general_prompt,
-        }
-        if agent_envelope:
-            source_metadata["agent_envelope"] = agent_envelope
-            if agent_envelope.get("start_speaker"):
-                source_metadata["start_speaker"] = agent_envelope["start_speaker"]
-
-        return AgentGraph(
-            nodes=nodes,
-            entry_node_id=entry_node_id,
-            source_type="retell-llm",
-            source_metadata=source_metadata,
-            default_model=llm_config.model,
-        )
-
-    def _synthesize_terminal_nodes(self, nodes: dict[str, AgentNode]) -> dict[str, AgentNode]:
-        """Convert end_call/transfer_call tools into synthetic nodes and edges.
-
-        For each end_call or transfer_call tool found on any node:
-        1. Create a synthetic node (no prompt) with the tool attached
-        2. Add an llm_prompt edge from the node to the synthetic node
-        3. Strip the tool from the original node"""
-        terminal_tools: dict[str, ToolDefinition] = {}
-        for node in nodes.values():
-            for tool in node.tools:
-                if tool.type in ("end_call", "transfer_call"):
-                    terminal_tools[tool.name] = tool
-
-        if not terminal_tools:
-            return nodes
-
-        synthetic: dict[str, AgentNode] = {}
-        for tool_name, tool_def in terminal_tools.items():
-            node_type = NodeType.END if tool_def.type == "end_call" else NodeType.TRANSFER
-            synthetic[tool_name] = AgentNode(
-                id=tool_name,
                 state_prompt="",
-                node_type=node_type,
-                tools=[tool_def],
-                transitions=[],
-            )
-
-        updated: dict[str, AgentNode] = {}
-        for node_id, node in nodes.items():
-            node_terminal = [t for t in node.tools if t.type in ("end_call", "transfer_call")]
-            if not node_terminal:
-                updated[node_id] = node
-                continue
-
-            new_transitions = list(node.transitions)
-            for tool in node_terminal:
-                new_transitions.append(
+                tools=[t for t in tools if t.type not in TERMINAL_TOOL_TYPES],
+                transitions=[
                     Transition(
                         target_node_id=tool.name,
                         condition=TransitionCondition(
@@ -231,18 +140,40 @@ class RetellLLMImporter:
                         ),
                         description=tool.description,
                     )
-                )
-
-            remaining_tools = [t for t in node.tools if t.type not in ("end_call", "transfer_call")]
-            updated[node_id] = node.model_copy(
-                update={
-                    "tools": remaining_tools,
-                    "transitions": new_transitions,
-                }
+                    for tool in terminal_tools
+                ],
+                node_type=NodeType.CONVERSATION,
+            )
+        }
+        for tool in terminal_tools:
+            nodes[tool.name] = AgentNode(
+                id=tool.name,
+                state_prompt="",
+                node_type=NodeType.END if tool.type == "end_call" else NodeType.TRANSFER,
+                tools=[tool],
+                transitions=[],
             )
 
-        updated.update(synthetic)
-        return updated
+        source_metadata: dict[str, Any] = {
+            "llm_id": llm_config.llm_id,
+            "model": llm_config.model,
+            "begin_message": llm_config.begin_message,
+            "general_prompt": llm_config.general_prompt,
+        }
+        if "model_temperature" in raw_config:
+            source_metadata["model_temperature"] = raw_config["model_temperature"]
+        if agent_envelope:
+            source_metadata["agent_envelope"] = agent_envelope
+            if agent_envelope.get("start_speaker"):
+                source_metadata["start_speaker"] = agent_envelope["start_speaker"]
+
+        return AgentGraph(
+            nodes=nodes,
+            entry_node_id="main",
+            source_type="retell-llm",
+            source_metadata=source_metadata,
+            default_model=llm_config.model,
+        )
 
     def _load_config(self, path_or_config: str | Path | dict[str, Any]) -> dict[str, Any]:
         """Load config from path or return dict directly."""
@@ -251,24 +182,13 @@ class RetellLLMImporter:
         path = Path(path_or_config)
         return json.loads(path.read_text())
 
-    def _convert_edge(self, edge: RetellLLMEdge) -> Transition:
-        """Convert Retell LLM edge to Transition."""
-        return Transition(
-            target_node_id=edge.destination_state_name,
-            condition=TransitionCondition(
-                type="llm_prompt",
-                value=edge.description,
-            ),
-            description=edge.description,
-        )
-
     def _convert_tool(self, tool: RetellLLMTool) -> ToolDefinition:
         """Convert Retell LLM tool to ToolDefinition.
 
         Retell's LLM format declares built-in actions (end_call, transfer_call)
         as type=custom. This method resolves the actual type from the tool name."""
         tool_type = _resolve_tool_type(tool.name, tool.type)
-        metadata: dict[str, Any] = {}
+        metadata: dict[str, Any] = dict(tool.model_extra or {})
         if tool.transfer_destination:
             metadata["transfer_destination"] = tool.transfer_destination
         if tool.transfer_option:
@@ -278,6 +198,7 @@ class RetellLLMImporter:
             description=tool.description,
             parameters=tool.parameters or {},
             type=tool_type,
+            url=tool.url,
             metadata=metadata,
         )
 

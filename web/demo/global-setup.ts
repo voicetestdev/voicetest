@@ -14,10 +14,10 @@ import demoTests from "../../voicetest/demo/tests.json" with { type: "json" };
 const BASE = "http://localhost:8000";
 
 const SHOWCASE_AGENTS = [
-  { name: "Acme Healthcare", config: healthcareAgent, source: "retell-llm", loadTests: true },
-  { name: "Meridian Insurance", config: insuranceAgent, source: "retell-llm", loadTests: false },
-  { name: "Skyline Travel", config: travelAgent, source: "retell-llm", loadTests: false },
-  { name: "TechCorp IT Support", config: helpdeskAgent, source: "retell-llm", loadTests: false },
+  { name: "Acme Healthcare", config: healthcareAgent, source: "retell", loadTests: true },
+  { name: "Meridian Insurance", config: insuranceAgent, source: "retell", loadTests: false },
+  { name: "Skyline Travel", config: travelAgent, source: "retell", loadTests: false },
+  { name: "TechCorp IT Support", config: helpdeskAgent, source: "retell", loadTests: false },
 ];
 
 async function api(method: string, path: string, body?: unknown, ignoreErrors = false): Promise<unknown> {

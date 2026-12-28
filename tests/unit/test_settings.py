@@ -59,12 +59,12 @@ class TestSettings:
     def test_custom_settings(self):
         settings = Settings.model_validate(
             {
-                "models": {"agent": "ollama/llama3", "simulator": "gemini/gemini-1.5-flash"},
+                "models": {"agent": "llamafile/qwen2.5-7b", "simulator": "gemini/gemini-1.5-flash"},
                 "run": {"max_turns": 10, "verbose": True},
             }
         )
 
-        assert settings.models.agent == "ollama/llama3"
+        assert settings.models.agent == "llamafile/qwen2.5-7b"
         assert settings.models.simulator == "gemini/gemini-1.5-flash"
         assert settings.models.judge is None  # default is None
         assert settings.run.max_turns == 10

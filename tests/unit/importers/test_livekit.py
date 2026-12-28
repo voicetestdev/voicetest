@@ -179,3 +179,109 @@ def main():
         importer = LiveKitImporter()
         with pytest.raises(ValueError, match="code"):
             importer.import_agent({"foo": "bar"})
+
+
+MODULES = {
+    "prompts.py": 'GREETING = "Greet the caller."\nBILLING = "Answer billing questions."\n',
+    "agents/base.py": """from livekit.agents import Agent, function_tool
+
+
+class SupportAgent(Agent):
+    @function_tool
+    async def lookup_account(self, account_id: str):
+        \"\"\"Look up the caller's account.\"\"\"
+        return {}
+""",
+    "agents/greeter.py": """from livekit.agents import function_tool
+
+from agents.base import SupportAgent
+from agents.billing import Billing
+from prompts import GREETING
+
+
+class Greeter(SupportAgent):
+    def __init__(self):
+        super().__init__(instructions=GREETING)
+
+    @function_tool
+    async def to_billing(self):
+        \"\"\"The caller has a billing question.\"\"\"
+        return Billing(), "Transferring you to billing."
+""",
+    "agents/billing.py": """from agents.base import SupportAgent
+from prompts import BILLING
+
+
+class Billing(SupportAgent):
+    def __init__(self):
+        super().__init__(instructions=BILLING)
+""",
+    "main.py": """from livekit.agents import AgentSession, JobContext
+
+from agents.greeter import Greeter
+
+
+async def entrypoint(ctx: JobContext):
+    session = AgentSession()
+    await session.start(agent=Greeter(), room=ctx.room)
+""",
+}
+
+
+@pytest.fixture
+def agent_directory(tmp_path):
+    for name, code in MODULES.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(code)
+    hidden = tmp_path / ".venv" / "lib" / "vendored.py"
+    hidden.parent.mkdir(parents=True)
+    hidden.write_text("from livekit.agents import Agent\n\nclass Vendored(Agent):\n    pass\n")
+    return tmp_path
+
+
+class TestLiveKitDirectoryImport:
+    def test_directory_is_detected(self, agent_directory):
+        assert LiveKitImporter().can_import(agent_directory) is True
+        assert LiveKitImporter().can_import({"files": MODULES}) is True
+
+    def test_agents_across_modules_become_nodes(self, agent_directory):
+        graph = LiveKitImporter().import_agent(agent_directory)
+
+        assert set(graph.nodes) == {"Greeter", "Billing"}
+        assert graph.entry_node_id == "Greeter"
+        assert graph.nodes["Greeter"].metadata["livekit_module"] == "agents/greeter.py"
+        assert graph.source_metadata["livekit_modules"] == sorted(MODULES)
+
+    def test_prompts_imported_from_other_modules(self, agent_directory):
+        graph = LiveKitImporter().import_agent(agent_directory)
+
+        assert graph.nodes["Greeter"].state_prompt == "Greet the caller."
+        assert graph.nodes["Billing"].state_prompt == "Answer billing questions."
+
+    def test_inherited_tools_and_cross_module_transitions(self, agent_directory):
+        graph = LiveKitImporter().import_agent(agent_directory)
+
+        greeter = graph.nodes["Greeter"]
+        assert {tool.name for tool in greeter.tools} == {"to_billing", "lookup_account"}
+        assert [t.target_node_id for t in greeter.transitions] == ["Billing"]
+        assert {tool.name for tool in graph.nodes["Billing"].tools} == {"lookup_account"}
+
+    def test_uploaded_files_import_like_the_directory(self, agent_directory):
+        from_files = LiveKitImporter().import_agent({"files": MODULES})
+        from_directory = LiveKitImporter().import_agent(agent_directory)
+
+        assert from_files.model_dump() == from_directory.model_dump()
+
+    def test_invalid_module_names_the_file(self):
+        with pytest.raises(ValueError, match="agents/broken.py"):
+            LiveKitImporter().import_agent({"files": {**MODULES, "agents/broken.py": "def ("}})
+
+    def test_hash_is_stable_across_imports(self, agent_directory):
+        first = LiveKitImporter().import_agent(agent_directory)
+        second = LiveKitImporter().import_agent(agent_directory)
+
+        assert (
+            first.source_metadata["original_code_hash"]
+            == (second.source_metadata["original_code_hash"])
+        )

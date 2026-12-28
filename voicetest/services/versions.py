@@ -20,6 +20,7 @@ from voicetest.models.diagnosis import PromptChange
 from voicetest.models.plot import AgentPlot
 from voicetest.rsi.apply import apply_changes
 from voicetest.rsi.diff import graph_diff
+from voicetest.storage.linked_file import read_source
 from voicetest.storage.records import AgentRow
 from voicetest.storage.records import AgentVersionRow
 from voicetest.storage.repositories import AgentRepository
@@ -320,7 +321,7 @@ class AgentVersionService:
             if current is None:
                 return _State(self._stored_graph(agent["id"]), None)
             return _State(self._version_graph(current["id"]), current)
-        source = path.read_bytes()
+        source = read_source(path)
         if current is not None and current["source_hash"] == _bytes_hash(source):
             return _State(self._version_graph(current["id"]), current, source, path)
         return _State(self._importers.import_agent(path), None, source, path, previous=current)

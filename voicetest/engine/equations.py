@@ -1,8 +1,12 @@
 """Deterministic equation evaluator for logic node transitions."""
 
+import re
 from typing import Any
 
 from voicetest.models.agent import EquationClause
+
+
+_REFERENCE = re.compile(r"^\{\{\s*(\w+)\s*\}\}$")
 
 
 def evaluate_equation(clause: EquationClause, variables: dict[str, Any]) -> bool:
@@ -19,8 +23,13 @@ def evaluate_equation(clause: EquationClause, variables: dict[str, Any]) -> bool
         return False
 
     actual = str(variables[clause.left])
-    # Resolve right side as a variable reference if it exists in variables
-    expected = str(variables[clause.right]) if clause.right in variables else clause.right
+    reference = _REFERENCE.match(clause.right.strip())
+    if reference:
+        if reference.group(1) not in variables:
+            return op in ("!=", "not_contains")
+        expected = str(variables[reference.group(1)])
+    else:
+        expected = str(variables[clause.right]) if clause.right in variables else clause.right
 
     if op == "==":
         return actual == expected

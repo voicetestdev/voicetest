@@ -1,5 +1,5 @@
 import type { FindingsFilter } from "./stores";
-import type { Anchor, AnchorKind, Finding, FindingStatus } from "./types";
+import type { Anchor, AnchorKind, Finding, FindingStatus, PhaseUsage } from "./types";
 
 export const ANCHOR_KIND_LABELS: Record<AnchorKind, string> = {
   general_prompt: "General prompt",
@@ -134,4 +134,14 @@ export function formatDate(value: string | null | undefined): string {
 
 export function formatTokens(total: number): string {
   return total >= 1000 ? `${(total / 1000).toFixed(1)}k` : String(total);
+}
+
+export function formatUsageTokens(usage: PhaseUsage): string {
+  if (usage.unknown_calls === 0) return `${formatTokens(usage.total_tokens)} tokens`;
+  if (usage.total_tokens === 0) return "tokens not reported";
+  return `${formatTokens(usage.total_tokens)}+ tokens`;
+}
+
+export function formatTolerance(tolerance: number): string {
+  return String(Number(tolerance.toPrecision(6)));
 }

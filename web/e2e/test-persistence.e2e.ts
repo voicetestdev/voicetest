@@ -40,14 +40,6 @@ test.describe("Test Case Persistence", () => {
     // Use retell-llm format which is auto-detectable
     const agent1Config = JSON.stringify({
       general_prompt: "You are a billing support agent.",
-      states: [
-        {
-          name: "greeting",
-          state_prompt: "Greet the customer and ask how you can help with billing.",
-          edges: [],
-          tools: [],
-        },
-      ],
     });
 
     // Fill in agent name
@@ -110,14 +102,6 @@ test.describe("Test Case Persistence", () => {
     // Use retell-llm format which is auto-detectable
     const agent2Config = JSON.stringify({
       general_prompt: "You are a technical support agent.",
-      states: [
-        {
-          name: "support",
-          state_prompt: "Help the customer with technical issues.",
-          edges: [],
-          tools: [],
-        },
-      ],
     });
 
     // Fill in agent name

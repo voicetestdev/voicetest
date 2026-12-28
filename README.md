@@ -34,7 +34,7 @@ pip install voicetest
 
 ## Quick start
 
-Try voicetest with a sample healthcare receptionist agent and 8 test cases:
+Try voicetest with a sample healthcare receptionist agent and 11 test cases:
 
 ```bash
 # Set up an API key (free, no credit card at https://console.groq.com)
@@ -124,7 +124,7 @@ audio_eval = false
 streaming = false
 ```
 
-Any [LiteLLM-compatible model](https://docs.litellm.ai/docs/providers) works — OpenAI, Anthropic, Google, Ollama, and more. See the [full configuration reference](https://voicetest.dev/docs/configuration/).
+Any [LiteLLM-compatible model](https://docs.litellm.ai/docs/providers) works — OpenAI, Anthropic, Google, local model servers, and more. See the [full configuration reference](https://voicetest.dev/docs/configuration/).
 
 ## Documentation
 
@@ -140,9 +140,13 @@ Full documentation is at [voicetest.dev/docs](https://voicetest.dev/docs/).
 | [Architecture](https://voicetest.dev/docs/architecture/)       | Engine internals, DI, storage                                |
 | [Development](https://voicetest.dev/docs/development/)         | Contributing, Docker setup, code quality                     |
 
+## Community
+
+Questions, ideas and contributor discussion happen in [GitHub Discussions](https://github.com/voicetestdev/voicetest/discussions). Report bugs as [issues](https://github.com/voicetestdev/voicetest/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
 ## Contact
 
-Questions, feedback, or partnerships: [hello@voicetest.dev](mailto:hello@voicetest.dev)
+Feedback or partnerships: [hello@voicetest.dev](mailto:hello@voicetest.dev)
 
 ## License
 

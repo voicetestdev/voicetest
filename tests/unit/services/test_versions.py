@@ -14,6 +14,7 @@ from voicetest.models.agent import AgentGraph
 from voicetest.models.anchor import Anchor
 from voicetest.models.anchor import AnchorKind
 from voicetest.models.diagnosis import PromptChange
+from voicetest.rsi.anchors import resolve
 from voicetest.services.agents import AgentService
 from voicetest.services.snippets import SnippetService
 from voicetest.services.versions import ACTOR
@@ -601,25 +602,28 @@ class TestLinkedWriteBackPreservesFile:
         shutil.copy(request.param, path)
         agent_id = agents.create_agent(name="Linked", path=str(path))["id"]
         _agent, graph, _version = versions.load(agent_id)
-        node_id = next(n for n, node in graph.nodes.items() if node.state_prompt)
-        return path, agent_id, node_id, graph.nodes[node_id].state_prompt
+        node_id = next((n for n, node in graph.nodes.items() if node.state_prompt), None)
+        anchor = (
+            Anchor(kind=AnchorKind.NODE_PROMPT, node_id=node_id)
+            if node_id
+            else Anchor(kind=AnchorKind.GENERAL_PROMPT)
+        )
+        return path, agent_id, anchor, resolve(anchor, graph).text
 
     def test_prompt_edit_keeps_every_field(self, agents, versions, linked):
-        path, agent_id, node_id, _prompt = linked
+        path, agent_id, anchor, _prompt = linked
         original = json.loads(path.read_text())
-        anchor = Anchor(kind=AnchorKind.NODE_PROMPT, node_id=node_id)
 
         agents.update_prompt(agent_id, "Edited prompt.", anchor=anchor)
 
         edited = json.loads(path.read_text())
         assert _leaf_paths(original) <= _leaf_paths(edited)
         assert set(original) <= set(edited)
-        assert versions.load(agent_id)[1].nodes[node_id].state_prompt == "Edited prompt."
+        assert resolve(anchor, versions.load(agent_id)[1]).text == "Edited prompt."
 
     def test_undoing_an_edit_restores_the_file(self, agents, linked):
-        path, agent_id, node_id, prompt = linked
+        path, agent_id, anchor, prompt = linked
         original = json.loads(path.read_text())
-        anchor = Anchor(kind=AnchorKind.NODE_PROMPT, node_id=node_id)
 
         agents.update_prompt(agent_id, "Edited prompt.", anchor=anchor)
         agents.update_prompt(agent_id, prompt, anchor=anchor)
@@ -627,7 +631,7 @@ class TestLinkedWriteBackPreservesFile:
         assert json.loads(path.read_text()) == original
 
     def test_model_edit_is_written(self, agents, versions, linked):
-        path, agent_id, _node_id, _prompt = linked
+        path, agent_id, _anchor, _prompt = linked
         original = json.loads(path.read_text())
 
         agents.update_agent(agent_id, default_model="openai/gpt-4.1")

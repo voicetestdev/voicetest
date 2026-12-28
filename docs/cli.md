@@ -133,7 +133,7 @@ voicetest snippet apply --agent agent.json --snippets '[{"name": "greeting", "te
 ```bash
 voicetest export --agent agent.json --format mermaid         # Diagram
 voicetest export --agent agent.json --format livekit         # Python code
-voicetest export --agent agent.json --format retell-llm      # Retell LLM JSON
+voicetest export --agent agent.json --format retell-llm      # Retell LLM JSON (single-prompt agents)
 voicetest export --agent agent.json --format retell-cf       # Retell Conversation Flow JSON
 voicetest export --agent agent.json --format vapi-assistant  # VAPI Assistant JSON
 voicetest export --agent agent.json --format vapi-squad      # VAPI Squad JSON

@@ -1,245 +1,302 @@
 {
-  "llm_id": "llm_helpdesk_001",
-  "model": "gpt-4o",
-  "model_temperature": 0,
-  "begin_message": "Hello! You've reached TechCorp IT Support. How can I help you today?",
-  "general_prompt": "You are a patient and helpful IT support agent at TechCorp. Help employees troubleshoot technical issues, reset passwords, request software installations, and escalate complex problems to the appropriate team. Always ask clarifying questions before suggesting solutions.",
-  "general_tools": [
+  "start_node_id": "greeting",
+  "nodes": [
     {
-      "type": "end_call",
-      "name": "end_call",
-      "description": "End the call when the issue is resolved or the caller requests to hang up."
+      "id": "greeting",
+      "name": "greeting",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Open the call by saying: \"Hello! You've reached TechCorp IT Support. How can I help you today?\"\n\nGreet the caller and ask for their employee ID and a brief description of their issue. Determine the category of their problem to route them to the right workflow."
+      },
+      "edges": [
+        {
+          "id": "greeting__password_reset__0",
+          "destination_node_id": "password_reset",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Caller needs a password reset or account access help"
+          }
+        },
+        {
+          "id": "greeting__troubleshooting__0",
+          "destination_node_id": "troubleshooting",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Caller has a hardware or software issue that needs diagnosis"
+          }
+        },
+        {
+          "id": "greeting__software_request__0",
+          "destination_node_id": "software_request",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Caller needs new software installed or permissions changed"
+          }
+        }
+      ]
     },
     {
-      "type": "transfer_call",
+      "id": "password_reset",
+      "name": "password_reset",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Verify the caller's identity by asking security questions. Once verified, guide them through the password reset process. Confirm they can access their account before closing."
+      },
+      "edges": [
+        {
+          "id": "password_reset__closing__0",
+          "destination_node_id": "closing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Password has been reset and caller can access their account"
+          }
+        },
+        {
+          "id": "password_reset__escalation__0",
+          "destination_node_id": "escalation",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Password reset failed or account is locked and needs admin intervention"
+          }
+        }
+      ]
+    },
+    {
+      "id": "troubleshooting",
+      "name": "troubleshooting",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Diagnose the caller's technical issue step by step. Ask about error messages, when the problem started, and what they were doing when it occurred. Walk them through common fixes before escalating."
+      },
+      "edges": [
+        {
+          "id": "troubleshooting__closing__0",
+          "destination_node_id": "closing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Issue has been resolved through troubleshooting"
+          }
+        },
+        {
+          "id": "troubleshooting__escalation__0",
+          "destination_node_id": "escalation",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Issue requires hands-on support or engineering intervention"
+          }
+        }
+      ]
+    },
+    {
+      "id": "software_request",
+      "name": "software_request",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Help the caller submit a software installation or access request. Collect the software name, business justification, and any manager approval information. Check if the software is in the approved catalog."
+      },
+      "edges": [
+        {
+          "id": "software_request__closing__0",
+          "destination_node_id": "closing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Software request has been submitted"
+          }
+        },
+        {
+          "id": "software_request__escalation__0",
+          "destination_node_id": "escalation",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Software is not in the approved catalog and needs special approval"
+          }
+        }
+      ]
+    },
+    {
+      "id": "escalation",
+      "name": "escalation",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Create a support ticket with all the information gathered so far and explain the escalation process to the caller. Provide the ticket number and expected response time. Offer to transfer to the appropriate team if available."
+      },
+      "edges": [
+        {
+          "id": "escalation__closing__0",
+          "destination_node_id": "closing",
+          "transition_condition": {
+            "type": "prompt",
+            "prompt": "Escalation ticket created and caller informed of next steps"
+          }
+        }
+      ]
+    },
+    {
+      "id": "closing",
+      "name": "closing",
+      "type": "conversation",
+      "instruction": {
+        "type": "prompt",
+        "text": "Summarize the actions taken and any ticket numbers created. Confirm the caller's issue is resolved or explain next steps for pending items. Thank them for calling TechCorp IT Support."
+      },
+      "edges": []
+    },
+    {
+      "id": "end_call",
+      "name": "end_call",
+      "type": "end",
+      "instruction": {
+        "type": "prompt",
+        "text": "Thank the caller for calling and say goodbye."
+      },
+      "edges": [],
+      "global_node_setting": {
+        "condition": "End the call when the issue is resolved or the caller requests to hang up.",
+        "go_back_conditions": []
+      },
+      "speak_during_execution": true
+    },
+    {
+      "id": "transfer_to_engineering",
       "name": "transfer_to_engineering",
-      "description": "Transfer the call to the engineering team for infrastructure issues.",
+      "type": "transfer_call",
+      "instruction": {
+        "type": "prompt",
+        "text": "Tell the caller you are transferring them to an engineer now."
+      },
+      "edges": [],
+      "transfer_destination": {
+        "type": "predefined",
+        "number": "+16505555555"
+      },
+      "transfer_option": {
+        "type": "cold_transfer",
+        "show_transferee_as_caller": true
+      },
+      "global_node_setting": {
+        "condition": "Transfer the call to the engineering team for infrastructure issues.",
+        "go_back_conditions": []
+      },
+      "speak_during_execution": true
+    }
+  ],
+  "start_speaker": "agent",
+  "model_config": {
+    "type": "cascading",
+    "primary": {
+      "model": "gpt-4o"
+    }
+  },
+  "global_prompt": "You are a patient and helpful IT support agent at TechCorp. Help employees troubleshoot technical issues, reset passwords, request software installations, and escalate complex problems to the appropriate team. Always ask clarifying questions before suggesting solutions.",
+  "tools": [
+    {
+      "type": "custom",
+      "name": "lookup_employee",
+      "description": "Look up employee information by their employee ID.",
       "parameters": {
         "type": "object",
         "properties": {
-          "reason": {
+          "employee_id": {
             "type": "string",
-            "description": "Reason for the transfer"
-          },
-          "ticket_id": {
-            "type": "string",
-            "description": "Support ticket ID for reference"
+            "description": "Employee ID number"
           }
         },
-        "required": ["reason"]
+        "required": [
+          "employee_id"
+        ]
       }
-    }
-  ],
-  "states": [
-    {
-      "name": "greeting",
-      "state_prompt": "Greet the caller and ask for their employee ID and a brief description of their issue. Determine the category of their problem to route them to the right workflow.",
-      "edges": [
-        {
-          "destination_state_name": "password_reset",
-          "description": "Caller needs a password reset or account access help"
-        },
-        {
-          "destination_state_name": "troubleshooting",
-          "description": "Caller has a hardware or software issue that needs diagnosis"
-        },
-        {
-          "destination_state_name": "software_request",
-          "description": "Caller needs new software installed or permissions changed"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "lookup_employee",
-          "description": "Look up employee information by their employee ID.",
-          "url": "https://api.techcorp.com/employees/lookup",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "employee_id": {
-                "type": "string",
-                "description": "Employee ID number"
-              }
-            },
-            "required": ["employee_id"]
-          }
-        }
-      ]
     },
     {
-      "name": "password_reset",
-      "state_prompt": "Verify the caller's identity by asking security questions. Once verified, guide them through the password reset process. Confirm they can access their account before closing.",
-      "edges": [
-        {
-          "destination_state_name": "closing",
-          "description": "Password has been reset and caller can access their account"
-        },
-        {
-          "destination_state_name": "escalation",
-          "description": "Password reset failed or account is locked and needs admin intervention"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "reset_password",
-          "description": "Initiate a password reset for an employee account.",
-          "url": "https://api.techcorp.com/auth/reset-password",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "employee_id": {
-                "type": "string",
-                "description": "Employee ID for password reset"
-              },
-              "reset_method": {
-                "type": "string",
-                "description": "Reset method: email, sms, or temporary"
-              }
-            },
-            "required": ["employee_id", "reset_method"]
-          }
-        }
-      ]
-    },
-    {
-      "name": "troubleshooting",
-      "state_prompt": "Diagnose the caller's technical issue step by step. Ask about error messages, when the problem started, and what they were doing when it occurred. Walk them through common fixes before escalating.",
-      "edges": [
-        {
-          "destination_state_name": "closing",
-          "description": "Issue has been resolved through troubleshooting"
-        },
-        {
-          "destination_state_name": "escalation",
-          "description": "Issue requires hands-on support or engineering intervention"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "check_system_status",
-          "description": "Check if there are any known outages or issues affecting services.",
-          "url": "https://api.techcorp.com/status/check",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "service_name": {
-                "type": "string",
-                "description": "Name of the service to check (email, vpn, erp, etc.)"
-              }
-            },
-            "required": ["service_name"]
+      "type": "custom",
+      "name": "reset_password",
+      "description": "Initiate a password reset for an employee account.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID for password reset"
+          },
+          "reset_method": {
+            "type": "string",
+            "description": "Reset method: email, sms, or temporary"
           }
         },
-        {
-          "type": "custom",
-          "name": "create_ticket",
-          "description": "Create a support ticket for tracking the issue.",
-          "url": "https://api.techcorp.com/tickets/create",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "employee_id": {
-                "type": "string",
-                "description": "Employee ID of the caller"
-              },
-              "category": {
-                "type": "string",
-                "description": "Issue category (hardware, software, network, etc.)"
-              },
-              "description": {
-                "type": "string",
-                "description": "Description of the issue"
-              },
-              "priority": {
-                "type": "string",
-                "description": "Priority level: low, medium, high, critical"
-              }
-            },
-            "required": ["employee_id", "category", "description"]
-          }
-        }
-      ]
+        "required": [
+          "employee_id",
+          "reset_method"
+        ]
+      }
     },
     {
-      "name": "software_request",
-      "state_prompt": "Help the caller submit a software installation or access request. Collect the software name, business justification, and any manager approval information. Check if the software is in the approved catalog.",
-      "edges": [
-        {
-          "destination_state_name": "closing",
-          "description": "Software request has been submitted"
+      "type": "custom",
+      "name": "check_system_status",
+      "description": "Check if there are any known outages or issues affecting services.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "service_name": {
+            "type": "string",
+            "description": "Name of the service to check (email, vpn, erp, etc.)"
+          }
         },
-        {
-          "destination_state_name": "escalation",
-          "description": "Software is not in the approved catalog and needs special approval"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "check_software_catalog",
-          "description": "Check if software is in the approved catalog.",
-          "url": "https://api.techcorp.com/software/catalog",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "software_name": {
-                "type": "string",
-                "description": "Name of the requested software"
-              }
-            },
-            "required": ["software_name"]
-          }
-        }
-      ]
+        "required": [
+          "service_name"
+        ]
+      }
     },
     {
-      "name": "escalation",
-      "state_prompt": "Create a support ticket with all the information gathered so far and explain the escalation process to the caller. Provide the ticket number and expected response time. Offer to transfer to the appropriate team if available.",
-      "edges": [
-        {
-          "destination_state_name": "closing",
-          "description": "Escalation ticket created and caller informed of next steps"
-        }
-      ],
-      "tools": [
-        {
-          "type": "custom",
-          "name": "create_ticket",
-          "description": "Create a support ticket for tracking the issue.",
-          "url": "https://api.techcorp.com/tickets/create",
-          "parameters": {
-            "type": "object",
-            "properties": {
-              "employee_id": {
-                "type": "string",
-                "description": "Employee ID of the caller"
-              },
-              "category": {
-                "type": "string",
-                "description": "Issue category"
-              },
-              "description": {
-                "type": "string",
-                "description": "Description of the issue"
-              },
-              "priority": {
-                "type": "string",
-                "description": "Priority level: low, medium, high, critical"
-              }
-            },
-            "required": ["employee_id", "category", "description"]
+      "type": "custom",
+      "name": "create_ticket",
+      "description": "Create a support ticket for tracking the issue.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID of the caller"
+          },
+          "category": {
+            "type": "string",
+            "description": "Issue category (hardware, software, network, etc.)"
+          },
+          "description": {
+            "type": "string",
+            "description": "Description of the issue"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Priority level: low, medium, high, critical"
           }
-        }
-      ]
+        },
+        "required": [
+          "employee_id",
+          "category",
+          "description"
+        ]
+      }
     },
     {
-      "name": "closing",
-      "state_prompt": "Summarize the actions taken and any ticket numbers created. Confirm the caller's issue is resolved or explain next steps for pending items. Thank them for calling TechCorp IT Support.",
-      "edges": [],
-      "tools": []
+      "type": "custom",
+      "name": "check_software_catalog",
+      "description": "Check if software is in the approved catalog.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "software_name": {
+            "type": "string",
+            "description": "Name of the requested software"
+          }
+        },
+        "required": [
+          "software_name"
+        ]
+      }
     }
   ]
 }

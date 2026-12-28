@@ -24,6 +24,8 @@ from voicetest.llm import _invoke_callback
 from voicetest.llm import call_llm
 from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
+from voicetest.models.agent import EquationClause
+from voicetest.models.agent import NodeType
 from voicetest.models.results import Message
 from voicetest.models.results import ToolCall
 from voicetest.models.test_case import RunOptions
@@ -242,8 +244,16 @@ class ConversationEngine:
         on_error: OnErrorCallback | None = None,
     ) -> TurnResult:
         """Evaluate transitions out of a conversation node."""
+        deterministic = self._deterministic_global_target(node)
+        if deterministic is not None:
+            result = TurnResult(response="")
+            await self._apply_transition(result, deterministic)
+            return result
+
         available_transitions = self._module.format_transitions(
-            self._current_node, originator_id=self._current_originator
+            self._current_node,
+            originator_id=self._current_originator,
+            cooling=self._cooling_globals(),
         )
         if not available_transitions:
             return TurnResult(response="")
@@ -305,6 +315,44 @@ class ConversationEngine:
         await self._apply_transition(result, target)
         return result
 
+    def _equations_match(self, equations: list[EquationClause], logical_operator: str) -> bool:
+        if not equations:
+            return False
+        combiner = all if logical_operator == "and" else any
+        return combiner(evaluate_equation(clause, self._dynamic_variables) for clause in equations)
+
+    def _cooling_globals(self) -> frozenset[str]:
+        latest = len(self._nodes_visited) - 1
+        cooling: set[str] = set()
+        for global_node in self.graph.global_nodes:
+            cool_down = global_node.global_node_setting.cool_down
+            if not cool_down or global_node.id not in self._nodes_visited:
+                continue
+            entered = latest - self._nodes_visited[::-1].index(global_node.id)
+            if latest - entered < cool_down:
+                cooling.add(global_node.id)
+        return frozenset(cooling)
+
+    def _deterministic_global_target(self, node: AgentNode) -> str | None:
+        originator = self._current_originator
+        if node.global_node_setting and originator:
+            for go_back in node.global_node_setting.go_back_conditions:
+                condition = go_back.condition
+                if condition.type == "equation" and self._equations_match(
+                    condition.equations, condition.logical_operator
+                ):
+                    return originator
+        if node.node_type != NodeType.CONVERSATION:
+            return None
+        cooling = self._cooling_globals()
+        for global_node in self.graph.global_nodes:
+            setting = global_node.global_node_setting
+            if global_node.id in cooling or global_node.id == node.id:
+                continue
+            if self._equations_match(setting.equations, setting.logical_operator):
+                return global_node.id
+        return None
+
     async def _generate_response(
         self,
         on_token: OnTokenCallback | None = None,
@@ -316,6 +364,11 @@ class ConversationEngine:
             raise ValueError(f"Unknown node: {self._current_node}")
 
         node = self.graph.nodes[self._current_node]
+        if node.instruction_type == "static_text":
+            if on_token:
+                await _invoke_callback(on_token, node.state_prompt)
+            return await self._finish_response(node, node.state_prompt)
+
         user_message = self._last_user_message()
 
         general_instructions = self._module.instructions
@@ -334,7 +387,9 @@ class ConversationEngine:
         # edges bust the response cache.
         cache_salt = None
         available_transitions = self._module.format_transitions(
-            self._current_node, originator_id=self._current_originator
+            self._current_node,
+            originator_id=self._current_originator,
+            cooling=self._cooling_globals(),
         )
         if available_transitions:
             cache_salt = hashlib.sha256(
@@ -353,7 +408,9 @@ class ConversationEngine:
             **response_kwargs,
         )
 
-        response = cast(str, result.response)
+        return await self._finish_response(node, cast(str, result.response))
+
+    async def _finish_response(self, node: AgentNode, response: str) -> TurnResult:
         turn_result = TurnResult(response=response)
 
         await self._append_message(

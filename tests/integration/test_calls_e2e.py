@@ -3,7 +3,7 @@
 These tests verify the complete audio pipeline:
 1. User publishes audio to LiveKit
 2. Agent transcribes via Whisper
-3. Agent generates response via Ollama
+3. Agent generates a response via the stack's local model server
 4. Agent speaks response via Kokoro
 5. Transcript appears via WebSocket
 
@@ -43,10 +43,10 @@ def docker_compose_running() -> bool:
         return False
 
 
-def ollama_available() -> bool:
-    """Check if Ollama is running on localhost."""
+def local_model_available() -> bool:
+    """Check if the stack's llama.cpp server is running on localhost."""
     try:
-        response = httpx.get("http://localhost:11434/api/tags", timeout=5)
+        response = httpx.get("http://localhost:8003/health", timeout=5)
         return response.status_code == 200
     except Exception:
         return False
@@ -58,8 +58,8 @@ pytestmark = [
         reason="Docker compose not running",
     ),
     pytest.mark.skipif(
-        not ollama_available(),
-        reason="Ollama not running on localhost:11434",
+        not local_model_available(),
+        reason="llama.cpp server not running on localhost:8003",
     ),
 ]
 
@@ -160,23 +160,23 @@ class TestKokoroTTS:
         assert len(response.content) > 0
 
 
-class TestOllamaLLM:
-    """Test Ollama LLM service directly."""
+class TestLocalModel:
+    """Test the stack's llama.cpp server directly."""
 
-    def test_ollama_chat_completion(self):
-        """Ollama can generate chat completions."""
+    def test_local_model_chat_completion(self):
+        """The local model server can generate chat completions."""
 
         response = httpx.post(
-            "http://localhost:11434/v1/chat/completions",
+            "http://localhost:8003/v1/chat/completions",
             json={
-                "model": "qwen2.5:0.5b",
+                "model": "local",
                 "messages": [{"role": "user", "content": "Say hello in one word."}],
                 "max_tokens": 10,
             },
             timeout=60,
         )
 
-        print(f"Ollama response: {response.status_code} - {response.text[:200]}")
+        print(f"Local model response: {response.status_code} - {response.text[:200]}")
 
         assert response.status_code == 200
         data = response.json()

@@ -266,6 +266,25 @@ export const api = {
   importAgentFile: (file: File, source?: string) =>
     postFile<AgentGraph>("/agents/import-file", file, source),
 
+  createAgentFromModules: async (files: File[], name?: string) => {
+    const headers = await getHeaders();
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append("files", file, file.webkitRelativePath || file.name);
+    }
+    const query = name ? `?name=${encodeURIComponent(name)}` : "";
+    const res = await fetch(`${globalConfig.baseUrl}/agents/upload${query}`, {
+      method: "POST",
+      headers,
+      body: formData,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || res.statusText);
+    }
+    return res.json() as Promise<AgentRecord>;
+  },
+
   createAgentFromFile: async (file: File, name?: string, source?: string) => {
     const headers = await getHeaders();
     const formData = new FormData();

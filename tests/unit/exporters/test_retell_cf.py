@@ -1,6 +1,7 @@
 """Tests for voicetest.exporters.retell_cf module."""
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -385,14 +386,6 @@ class TestTerminalToolSynthesis:
                     },
                 },
             ],
-            "states": [
-                {
-                    "name": "triage",
-                    "state_prompt": "Ask about the pet. If urgent, transfer_call_to_vet.",
-                    "edges": [],
-                    "tools": [],
-                },
-            ],
         }
 
         importer = RetellLLMImporter()
@@ -416,14 +409,6 @@ class TestTerminalToolSynthesis:
                     "type": "custom",
                     "name": "transfer_call_to_manager",
                     "description": "Transfer to the bakery manager",
-                },
-            ],
-            "states": [
-                {
-                    "name": "order",
-                    "state_prompt": "Take orders. If complaint, transfer_call_to_manager.",
-                    "edges": [],
-                    "tools": [],
                 },
             ],
         }
@@ -465,17 +450,6 @@ class TestTerminalToolSynthesis:
                         "number": "+18005559222",
                     },
                     "transfer_option": {"type": "warm_transfer"},
-                },
-            ],
-            "states": [
-                {
-                    "name": "intake",
-                    "state_prompt": (
-                        "Route the caller. For emergencies use transfer_call_to_er."
-                        " For prescriptions use transfer_call_to_pharmacy."
-                    ),
-                    "edges": [],
-                    "tools": [],
                 },
             ],
         }
@@ -969,14 +943,6 @@ class TestRetellCFExporter:
             "general_prompt": "You are a helpful agent.",
             "model": "gpt-4o",
             "general_tools": [],
-            "states": [
-                {
-                    "name": "main",
-                    "state_prompt": "Help the user.",
-                    "edges": [],
-                    "tools": [],
-                },
-            ],
         }
 
         importer = RetellLLMImporter()
@@ -1239,7 +1205,7 @@ class TestLogicSplitExport:
         assert "equations" in tc
         assert len(tc["equations"]) == 1
         eq = tc["equations"][0]
-        assert eq["left"] == "account_type"
+        assert eq["left"] == "{{account_type}}"
         assert eq["operator"] == "=="
         assert eq["right"] == "premium"
 
@@ -1702,3 +1668,33 @@ class TestRetellCFExporterGlobalNodes:
 
         assert emergency["global_node_setting"]["condition"] == "Emergency detected"
         assert emergency["global_node_setting"]["go_back_conditions"] == []
+
+
+class TestNodeSideEffectFieldsRoundTrip:
+    @pytest.fixture
+    def exported(self):
+        fixture = Path(__file__).parents[2] / "fixtures/retell/sample_config_branch_entry.json"
+        source = json.loads(fixture.read_text())["conversationFlow"]
+        result = export_retell_cf(RetellImporter().import_agent(fixture))
+        flow = result.get("conversationFlow", result)
+        return (
+            {node["id"]: node for node in source["nodes"]},
+            {node["id"]: node for node in flow["nodes"]},
+            source["tools"][0],
+            flow["tools"][0],
+        )
+
+    def test_function_node_fields(self, exported):
+        source_nodes, nodes, _, _ = exported
+        for key in ("tool_id", "tool_type", "wait_for_result", "speak_during_execution"):
+            assert nodes["post_to_pms"][key] == source_nodes["post_to_pms"][key]
+
+    def test_transfer_node_fields(self, exported):
+        source_nodes, nodes, _, _ = exported
+        for key in ("transfer_destination", "transfer_option", "edge"):
+            assert nodes["transfer_to_person"][key] == source_nodes["transfer_to_person"][key]
+
+    def test_tool_request_settings(self, exported):
+        _, _, source_tool, tool = exported
+        for key in ("method", "headers", "timeout_ms", "response_variables"):
+            assert tool[key] == source_tool[key]

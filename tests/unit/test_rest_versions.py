@@ -256,3 +256,55 @@ class TestRunsRecordVersions:
         run = resolved(RunService).get_run(run_id)
         assert run["purpose"] == "live"
         assert run["agent_version_id"] == version["id"]
+
+
+LIVEKIT_MODULES = {
+    "prompts.py": 'GREETING = "Greet the caller."\n',
+    "agents/greeter.py": (
+        "from livekit.agents import Agent\n"
+        "from prompts import GREETING\n\n\n"
+        "class Greeter(Agent):\n"
+        "    def __init__(self):\n"
+        "        super().__init__(instructions=GREETING)\n"
+    ),
+}
+
+
+class TestLiveKitModules:
+    def test_uploaded_folder_becomes_one_agent(self, db_client):
+        response = db_client.post(
+            "/api/agents/upload",
+            files=[
+                ("files", (f"support_bot/{name}", code, "text/x-python"))
+                for name, code in LIVEKIT_MODULES.items()
+            ],
+        )
+
+        assert response.status_code == 200, response.text
+        agent = response.json()
+        assert agent["name"] == "support_bot"
+        graph = db_client.get(f"/api/agents/{agent['id']}/graph").json()
+        assert graph["nodes"]["Greeter"]["state_prompt"] == "Greet the caller."
+
+    def test_upload_rejects_paths_outside_the_folder(self, db_client):
+        response = db_client.post(
+            "/api/agents/upload",
+            files=[("files", ("../evil.py", "x = 1", "text/x-python"))],
+        )
+
+        assert response.status_code == 400
+
+    def test_linked_directory_reloads_when_a_module_changes(self, db_client, tmp_path):
+        for name, code in LIVEKIT_MODULES.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(code)
+        agent_id = db_client.post(
+            "/api/agents", json={"name": "linked", "path": str(tmp_path)}
+        ).json()["id"]
+
+        (tmp_path / "prompts.py").write_text('GREETING = "Say hello."\n')
+        graph = db_client.get(f"/api/agents/{agent_id}/graph").json()
+
+        assert graph["nodes"]["Greeter"]["state_prompt"] == "Say hello."
+        assert [v["origin"] for v in _versions(db_client, agent_id)][0] == "file"

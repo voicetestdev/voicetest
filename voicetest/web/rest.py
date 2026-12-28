@@ -1,5 +1,6 @@
 """REST API for voicetest."""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from collections.abc import Mapping
 import contextlib
@@ -10,6 +11,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from pathlib import PurePosixPath
 import tempfile
 from typing import Annotated
 from typing import Any
@@ -19,6 +21,7 @@ from fastapi import APIRouter
 from fastapi import BackgroundTasks
 from fastapi import Depends
 from fastapi import FastAPI
+from fastapi import File
 from fastapi import Header
 from fastapi import HTTPException
 from fastapi import Query
@@ -142,6 +145,7 @@ from voicetest.web.coordinator import RunCoordinator
 from voicetest.web.feeds import AgentFeed
 from voicetest.web.feeds import PushFeed
 from voicetest.web.feeds import RunFeed
+from voicetest.web.linked_watch import LinkedAgentWatcher
 
 
 # Configure logging from env var set by CLI (carries across uvicorn --reload workers).
@@ -250,7 +254,16 @@ async def _lifespan(app: FastAPI):
     init_storage(app.state.container)
     settings = app.state.container.resolve(SettingsService).get_settings()
     setup_cache_from_settings(settings.cache)
-    yield
+    watcher = LinkedAgentWatcher(
+        app.state.container.resolve(AgentService), app.state.container.resolve(AgentFeed)
+    )
+    watch = asyncio.create_task(watcher.run())
+    try:
+        yield
+    finally:
+        watch.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watch
 
 
 app = FastAPI(
@@ -982,19 +995,50 @@ async def create_agent(request: CreateAgentRequest, http_request: Request) -> di
         raise HTTPException(status_code=400, detail=f"Permission denied: {request.path}") from None
 
 
+def _module_names(names: list[str]) -> tuple[list[str], str | None]:
+    cleaned: list[str] = []
+    for name in names:
+        parts = PurePosixPath(name.replace("\\", "/")).parts
+        parts = tuple(part for part in parts if part not in ("", "/", "."))
+        if not parts or ".." in parts:
+            raise HTTPException(status_code=400, detail=f"Invalid file name: {name}")
+        cleaned.append("/".join(parts))
+    folders = {name.split("/", 1)[0] for name in cleaned}
+    if len(folders) == 1 and all("/" in name for name in cleaned):
+        return [name.split("/", 1)[1] for name in cleaned], folders.pop()
+    return cleaned, None
+
+
 @router.post("/agents/upload")
 async def create_agent_from_file(
-    file: UploadFile,
     http_request: Request,
+    file: UploadFile | None = None,
+    files: Annotated[list[UploadFile] | None, File()] = None,
     name: str | None = None,
     source: str | None = None,
 ) -> dict[str, Any]:
-    """Create an agent from an uploaded file (XLSForm, JSON, etc.)."""
-    if not file.filename:
+    """Create an agent from an uploaded file (XLSForm, JSON, etc.) or several Python modules."""
+    agent_svc = _resolve(http_request, AgentService)
+    if files:
+        raw_names = [upload.filename or "" for upload in files]
+        if not all(raw_names):
+            raise HTTPException(status_code=400, detail="No filename provided")
+        names, folder = _module_names(raw_names)
+        modules = {
+            module: (await upload.read()).decode("utf-8", errors="replace")
+            for module, upload in zip(names, files, strict=True)
+        }
+        agent_name = name or folder or PurePosixPath(names[0]).stem
+        try:
+            graph = await agent_svc.import_agent({"files": modules}, source=source or "livekit")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from None
+        return cast(dict[str, Any], agent_svc.create_agent_from_graph(agent_name, graph))
+
+    if file is None or not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 
     agent_name = name or Path(file.filename).stem
-    agent_svc = _resolve(http_request, AgentService)
 
     try:
         async with _saved_upload(file) as tmp_path:
