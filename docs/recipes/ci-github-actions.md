@@ -58,7 +58,7 @@ jobs:
             --all \
             --output run.json
         env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,7 +68,7 @@ jobs:
 
 ## Why this layout
 
-- **`paths` filter** — the suite only runs when agent or tests change. Saves CI minutes and Groq tokens on unrelated PRs.
+- **`paths` filter** — the suite only runs when agent or tests change. Saves CI minutes and LLM tokens on unrelated PRs.
 - **`uv tool install`** — voicetest installs in seconds (versus minutes for a full `pip install`). The setup-uv action caches the binary across runs.
 - **`--output run.json`** — the run artifact is uploaded on every CI run, including failures. You can download it and re-open in `voicetest serve` for a full UI investigation.
 - **`if: always()`** — uploads the artifact even if the test step failed, which is exactly when you need it most.
@@ -98,18 +98,18 @@ jobs:
             --tests tests/receptionist.json \
             --all
         env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
 `fail-fast: false` keeps every platform's job running even when one fails — you want to know whether a regression hits Retell only or all three.
 
 ## Required repository secrets
 
-| Secret           | Why                                                                               |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `GROQ_API_KEY`   | Default judge / agent model provider. Free tier covers most CI volumes.           |
-| `OPENAI_API_KEY` | Optional. Use if your suite is configured for OpenAI models.                      |
-| `RETELL_API_KEY` | Only if you push the validated agent back to Retell on `main` merges (see below). |
+| Secret              | Why                                                                               |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `OPENAI_API_KEY`    | Default judge / agent model provider.                                             |
+| `ANTHROPIC_API_KEY` | Optional. Used as the default provider when no OpenAI key is set.                 |
+| `RETELL_API_KEY`    | Only if you push the validated agent back to Retell on `main` merges (see below). |
 
 ## Block bad merges
 

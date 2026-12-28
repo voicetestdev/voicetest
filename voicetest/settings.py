@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import shutil
 import tomllib
 
 from pydantic import BaseModel
@@ -17,7 +18,22 @@ from voicetest.models.results import ModelSource
 from voicetest.models.test_case import StartSpeaker
 
 
-DEFAULT_MODEL = "groq/llama-3.1-8b-instant"
+CLAUDE_CODE_MODEL = "claudecode/sonnet"
+HOSTED_DEFAULT_MODELS = {
+    "OPENAI_API_KEY": "openai/gpt-mini-latest",
+    "ANTHROPIC_API_KEY": "anthropic/claude-haiku-latest",
+    "GROQ_API_KEY": "groq/openai/gpt-oss-20b",
+}
+HOSTED_DEFAULT_MODEL = HOSTED_DEFAULT_MODELS["OPENAI_API_KEY"]
+
+
+def default_model() -> str:
+    if not os.environ.get("CI") and shutil.which("claude"):
+        return CLAUDE_CODE_MODEL
+    for key, model in HOSTED_DEFAULT_MODELS.items():
+        if os.environ.get(key):
+            return model
+    return HOSTED_DEFAULT_MODEL
 
 
 class ModelSettings(BaseModel):
@@ -262,7 +278,7 @@ def choose_model(
         return choice(configured, ModelSource.GLOBAL)
     if own:
         return choice(own, ModelSource.OWN)
-    return choice(DEFAULT_MODEL, ModelSource.DEFAULT)
+    return choice(default_model(), ModelSource.DEFAULT)
 
 
 def load_settings(path: Path | None = None) -> Settings:

@@ -188,9 +188,7 @@
   "start_speaker": "agent",
   "model_config": {
     "type": "cascading",
-    "primary": {
-      "model": "gpt-4o"
-    }
+    "primary": {}
   },
   "global_prompt": "You are a patient and helpful IT support agent at TechCorp. Help employees troubleshoot technical issues, reset passwords, request software installations, and escalate complex problems to the appropriate team. Always ask clarifying questions before suggesting solutions.",
   "tools": [

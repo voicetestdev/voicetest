@@ -102,9 +102,9 @@ Settings are stored in `.voicetest/settings.toml`:
 
 ```toml
 [models]
-agent = "groq/llama-3.1-8b-instant"
-simulator = "groq/llama-3.1-8b-instant"
-judge = "groq/llama-3.1-8b-instant"
+agent = "openai/gpt-mini-latest"
+simulator = "openai/gpt-mini-latest"
+judge = "openai/gpt-mini-latest"
 
 [run]
 max_turns = 20

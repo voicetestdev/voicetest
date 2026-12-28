@@ -145,9 +145,7 @@
   "start_speaker": "agent",
   "model_config": {
     "type": "cascading",
-    "primary": {
-      "model": "gpt-4o"
-    }
+    "primary": {}
   },
   "global_prompt": "You are a helpful medical receptionist at Acme Healthcare. Be professional, empathetic, and concise. Always verify patient identity before discussing medical information.",
   "tools": [

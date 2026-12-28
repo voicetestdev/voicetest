@@ -70,8 +70,9 @@ export default async function globalSetup() {
   await api("PUT", "/api/settings", {
     ...current,
     models: {
-      agent: "groq/llama-3.1-8b-instant",
-      judge: "groq/llama-3.1-8b-instant",
+      agent: "groq/openai/gpt-oss-20b",
+      simulator: "groq/openai/gpt-oss-20b",
+      judge: "groq/openai/gpt-oss-20b",
     },
   });
 }

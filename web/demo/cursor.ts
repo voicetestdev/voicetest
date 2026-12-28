@@ -3,7 +3,7 @@
  *
  * Playwright video doesn't capture the OS cursor, so this renders an
  * SVG arrow (macOS-style) that follows mousemove events. Sized relative
- * to the 1280×720 recording viewport.
+ * to the 1100×619 layout the recording is zoomed to.
  *
  * Also provides helpers for smooth mouse movement, clicking, and
  * scrolling so demos don't look robotic.
@@ -22,6 +22,7 @@ let currentY = 0;
 
 export async function installCursor(page: Page): Promise<void> {
   await page.addInitScript((svg: string) => {
+    const zoom = window.innerWidth / 1100;
     const el = document.createElement("div");
     el.id = "demo-cursor";
     el.innerHTML = svg;
@@ -37,12 +38,13 @@ export async function installCursor(page: Page): Promise<void> {
     });
 
     document.addEventListener("DOMContentLoaded", () => {
+      document.documentElement.style.zoom = String(zoom);
       document.body.appendChild(el);
     });
 
     window.addEventListener("mousemove", (e) => {
-      el.style.left = `${e.clientX}px`;
-      el.style.top = `${e.clientY}px`;
+      el.style.left = `${e.clientX / zoom}px`;
+      el.style.top = `${e.clientY / zoom}px`;
     });
 
     window.addEventListener("mousedown", () => {
@@ -55,8 +57,9 @@ export async function installCursor(page: Page): Promise<void> {
   }, CURSOR_SVG);
 
   // Park the cursor at center-top so the first move looks natural
-  currentX = 640;
-  currentY = 100;
+  const viewport = page.viewportSize();
+  currentX = (viewport?.width ?? 1280) / 2;
+  currentY = (viewport?.height ?? 720) / 7.2;
   await page.mouse.move(currentX, currentY);
 }
 

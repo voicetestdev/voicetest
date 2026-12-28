@@ -37,8 +37,8 @@ pip install voicetest
 Try voicetest with a sample healthcare receptionist agent and 11 test cases:
 
 ```bash
-# Set up an API key (free, no credit card at https://console.groq.com)
-export GROQ_API_KEY=gsk_...
+# Set up an API key
+export OPENAI_API_KEY=sk-...
 
 # Load demo and start web UI
 voicetest demo --serve
@@ -105,7 +105,7 @@ jobs:
       - run: uv tool install voicetest
       - run: voicetest run --agent agents/receptionist.json --tests agents/tests.json --all
         env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
 ## Configuration
@@ -114,9 +114,9 @@ Settings are stored in `.voicetest/settings.toml`:
 
 ```toml
 [models]
-agent = "groq/llama-3.1-8b-instant"
-simulator = "groq/llama-3.1-8b-instant"
-judge = "groq/llama-3.1-8b-instant"
+agent = "openai/gpt-mini-latest"
+simulator = "openai/gpt-mini-latest"
+judge = "openai/gpt-mini-latest"
 
 [run]
 max_turns = 20

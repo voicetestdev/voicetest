@@ -7,6 +7,8 @@ import logging
 from typing import cast
 import uuid
 
+import litellm
+
 from voicetest.engine.session import ConversationRunner
 from voicetest.judges.flow import FlowJudge
 from voicetest.judges.flow import FlowResult
@@ -31,9 +33,9 @@ from voicetest.models.test_case import TestCase
 from voicetest.rsi.metrics import tag_global
 from voicetest.rsi.metrics import tag_llm
 from voicetest.services.settings import SettingsService
-from voicetest.settings import DEFAULT_MODEL
 from voicetest.settings import ModelChoice
 from voicetest.settings import choose_model
+from voicetest.settings import default_model
 from voicetest.simulator.user_sim import SimulatorResponse
 from voicetest.simulator.user_sim import UserSimulator
 from voicetest.util.audio import AudioRoundTrip
@@ -376,7 +378,7 @@ class TestExecutionService:
                 status="error",
                 transcript=error_transcript,
                 duration_ms=duration_ms,
-                error_message=str(real_error),
+                error_message=str(real_error) + _missing_key_hint(choices),
                 models_used=models_used,
                 model_overrides=overrides,
                 judge_input=options.judge_input,
@@ -390,7 +392,7 @@ class TestExecutionService:
                 status="error",
                 transcript=error_transcript,
                 duration_ms=duration_ms,
-                error_message=str(e),
+                error_message=str(e) + _missing_key_hint(choices),
                 models_used=models_used,
                 model_overrides=overrides,
                 judge_input=options.judge_input,
@@ -428,6 +430,25 @@ class TestExecutionService:
         )
 
 
+def _missing_key_hint(choices: tuple[ModelChoice, ...]) -> str:
+    for choice in choices:
+        if choice.source != ModelSource.OWN:
+            continue
+        environment = cast(
+            dict[str, list[str]],
+            litellm.validate_environment(choice.model),  # pyright: ignore[reportUnknownMemberType]
+        )
+        missing = environment["missing_keys"]
+        if missing:
+            owner = "agent" if choice.role == ModelRole.AGENT else "test"
+            return (
+                f"\nThe {choice.role} model {choice.model} is set on the {owner} itself and needs "
+                f"{', '.join(missing)}, which is not set. Set it, pass --model, or turn on "
+                "global_model_precedence to use your configured models."
+            )
+    return ""
+
+
 def _model_override(choice: ModelChoice) -> ModelOverride | None:
     """Record why a role ran on a model other than the one it would otherwise get."""
     role = choice.role
@@ -437,7 +458,7 @@ def _model_override(choice: ModelChoice) -> ModelOverride | None:
             return None
         return ModelOverride(
             role=role,
-            requested=fallback or DEFAULT_MODEL,
+            requested=fallback or default_model(),
             actual=choice.model,
             reason=f"{role} model chosen for this run",
         )

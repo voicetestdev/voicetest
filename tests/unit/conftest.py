@@ -26,6 +26,7 @@ from voicetest.models.results import TestResult
 from voicetest.services import SettingsService
 from voicetest.services import build_app_services
 from voicetest.services.diagnosis import DiagnosisService
+from voicetest.settings import HOSTED_DEFAULT_MODELS
 from voicetest.storage import duckdb as duckdb_module
 from voicetest.storage import engine as engine_module
 from voicetest.storage.repositories import AgentRepository
@@ -80,6 +81,13 @@ def stub_guideline_writer():
         DiagnosisService, "propose_guideline", AsyncMock(return_value=STUB_GUIDELINE)
     ) as mock:
         yield mock
+
+
+@pytest.fixture(autouse=True)
+def _hosted_default_model(monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    for key in HOSTED_DEFAULT_MODELS:
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture(autouse=True)

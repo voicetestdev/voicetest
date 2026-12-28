@@ -195,6 +195,7 @@ def main(ctx: click.Context, json_mode: bool):
 @click.option("--test", "test_names", multiple=True, help="Run specific test(s) by name")
 @click.option("--max-turns", type=int, default=None, help="Maximum conversation turns")
 @click.option("--no-cache", is_flag=True, help="Bypass the LLM response cache")
+@click.option("--model", default=None, help="Override the agent, simulator, and judge model")
 @click.option(
     "--repeat",
     type=click.IntRange(1, MAX_REPEAT),
@@ -220,6 +221,7 @@ def run(
     test_names: tuple[str, ...],
     max_turns: int | None,
     no_cache: bool,
+    model: str | None,
     repeat: int,
     save_run: bool,
     agent_id: str | None,
@@ -229,7 +231,7 @@ def run(
         raise click.UsageError("--save-run requires --agent-id")
     json_mode = ctx.obj.get("json", False)
     if interactive:
-        _run_tui(agent, tests, source, verbose)
+        _run_tui(agent, tests, source, verbose, model)
     else:
         asyncio.run(
             _run_cli(
@@ -242,6 +244,7 @@ def run(
                 test_names,
                 max_turns,
                 no_cache=no_cache,
+                model=model,
                 repeat=repeat,
                 json_mode=json_mode,
                 save_run=save_run,
@@ -255,12 +258,16 @@ def _run_tui(
     tests: Path,
     source: str | None,
     verbose: bool,
+    model: str | None = None,
 ) -> None:
     """Launch interactive TUI."""
     svc = _services()
     settings = svc.settings.get_settings()
     setup_cache_from_settings(settings.cache)
     options = RunOptions(
+        agent_model=model,
+        simulator_model=model,
+        judge_model=model,
         max_turns=settings.run.max_turns,
         verbose=verbose or settings.run.verbose,
     )
@@ -286,6 +293,7 @@ async def _run_cli(
     max_turns: int | None,
     *,
     no_cache: bool = False,
+    model: str | None = None,
     repeat: int = 1,
     json_mode: bool = False,
     save_run: bool = False,
@@ -302,6 +310,8 @@ async def _run_cli(
     }
     if max_turns is not None:
         updates["max_turns"] = max_turns
+    if model:
+        updates.update(agent_model=model, simulator_model=model, judge_model=model)
     metrics_config = None
     if agent_id:
         metrics_config = svc.agents.get_metrics_config(agent_id)
@@ -322,6 +332,9 @@ async def _run_cli(
     _echo(f"  Source: {cast(AgentGraph, run_ctx.graph).source_type}")
     _echo(f"  Nodes: {len(cast(AgentGraph, run_ctx.graph).nodes)}")
     _echo(f"  Entry: {cast(AgentGraph, run_ctx.graph).entry_node_id}")
+    _, choices = svc.test_execution.choose_models(cast(AgentGraph, run_ctx.graph), options)
+    for choice in choices:
+        _echo(f"  {choice.role.capitalize()} model: {choice.model} ({choice.source})")
     _echo("")
 
     # Filter tests if specific ones requested

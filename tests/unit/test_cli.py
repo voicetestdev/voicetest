@@ -1193,12 +1193,11 @@ class TestCLISmokeTest:
             outcome = cli_runner.invoke(main, ["smoke-test", *args])
         return outcome, calls
 
-    def test_model_flag_overrides_the_demo_agent_and_test_models(self, cli_runner):
+    def test_model_flag_sets_all_three_models(self, cli_runner):
         outcome, calls = self._run(cli_runner, "--model", "llamafile/qwen2.5-3b")
 
         assert outcome.exit_code == 0
-        ((graph, _test_case, options),) = calls
-        assert graph.default_model
+        ((_graph, _test_case, options),) = calls
         assert (options.agent_model, options.simulator_model, options.judge_model) == (
             "llamafile/qwen2.5-3b",
             "llamafile/qwen2.5-3b",

@@ -10,7 +10,9 @@ from voicetest.models.events import JUDGE_INPUT_EVENTS
 from voicetest.models.events import JUDGE_INPUT_TRANSCRIPT
 from voicetest.models.results import ModelRole
 from voicetest.models.results import ModelSource
-from voicetest.settings import DEFAULT_MODEL
+from voicetest.settings import CLAUDE_CODE_MODEL
+from voicetest.settings import HOSTED_DEFAULT_MODEL
+from voicetest.settings import HOSTED_DEFAULT_MODELS
 from voicetest.settings import Settings
 from voicetest.settings import choose_model
 from voicetest.settings import load_settings
@@ -289,13 +291,13 @@ class TestChooseModel:
     @pytest.mark.parametrize(
         ("configured", "own", "precedence", "expected"),
         [
-            (None, None, False, (DEFAULT_MODEL, ModelSource.DEFAULT)),
+            (None, None, False, (HOSTED_DEFAULT_MODEL, ModelSource.DEFAULT)),
             ("global/m", None, False, ("global/m", ModelSource.GLOBAL)),
             (None, "own/m", False, ("own/m", ModelSource.OWN)),
             ("global/m", "own/m", False, ("own/m", ModelSource.OWN)),
             ("global/m", "own/m", True, ("global/m", ModelSource.GLOBAL)),
             (None, "own/m", True, ("own/m", ModelSource.OWN)),
-            (None, None, True, (DEFAULT_MODEL, ModelSource.DEFAULT)),
+            (None, None, True, (HOSTED_DEFAULT_MODEL, ModelSource.DEFAULT)),
         ],
     )
     def test_own_model_wins_unless_global_precedence(self, configured, own, precedence, expected):
@@ -304,6 +306,36 @@ class TestChooseModel:
         choice = choose_model(ModelRole.AGENT, settings, own=own)
 
         assert (choice.model, choice.source) == expected
+
+    @pytest.mark.parametrize(
+        ("ci", "claude_path", "keys", "expected"),
+        [
+            (None, "/usr/local/bin/claude", ["OPENAI_API_KEY"], CLAUDE_CODE_MODEL),
+            (None, None, [], HOSTED_DEFAULT_MODEL),
+            ("true", "/usr/local/bin/claude", [], HOSTED_DEFAULT_MODEL),
+            ("true", None, ["ANTHROPIC_API_KEY"], HOSTED_DEFAULT_MODELS["ANTHROPIC_API_KEY"]),
+            ("true", None, ["GROQ_API_KEY"], HOSTED_DEFAULT_MODELS["GROQ_API_KEY"]),
+            (
+                "true",
+                None,
+                ["GROQ_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+                HOSTED_DEFAULT_MODELS["OPENAI_API_KEY"],
+            ),
+        ],
+    )
+    def test_default_follows_claude_code_then_available_provider_key(
+        self, monkeypatch, ci, claude_path, keys, expected
+    ):
+        monkeypatch.delenv("CI", raising=False)
+        if ci:
+            monkeypatch.setenv("CI", ci)
+        for key in keys:
+            monkeypatch.setenv(key, "test-key")
+        monkeypatch.setattr("voicetest.settings.shutil.which", lambda _name: claude_path)
+
+        choice = choose_model(ModelRole.AGENT, _settings())
+
+        assert (choice.model, choice.source) == (expected, ModelSource.DEFAULT)
 
     @pytest.mark.parametrize("precedence", [False, True])
     def test_override_beats_everything(self, precedence):

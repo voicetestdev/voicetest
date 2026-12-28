@@ -804,7 +804,7 @@
             id="test-llm-model"
             type="text"
             bind:value={newTest.llm_model}
-            placeholder="e.g., groq/llama-3.1-8b-instant (leave empty for default)"
+            placeholder="e.g., groq/openai/gpt-oss-20b (leave empty for default)"
           />
           <span class="field-hint">Override the agent model for this specific test</span>
         </div>
