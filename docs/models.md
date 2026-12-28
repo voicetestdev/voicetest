@@ -19,19 +19,19 @@ Each role can be configured independently. For every role, voicetest picks the m
 1. A model chosen for this run: `RunOptions(agent_model=...)` and friends, or a `--model` flag on the CLI.
 1. The agent's own model (`default_model`, usually from the imported config) for the agent, or the test's `llm_model` for the simulator.
 1. The global model in `settings.toml`.
-1. The built-in default, `groq/llama-3.1-8b-instant`.
+1. The built-in default: `claudecode/sonnet` when the Claude Code CLI is installed and the run is not in CI (`CI` is unset). Otherwise it follows the first provider key that is set: `OPENAI_API_KEY` → `openai/gpt-mini-latest`, `ANTHROPIC_API_KEY` → `anthropic/claude-haiku-latest`, `GROQ_API_KEY` → `groq/openai/gpt-oss-20b`. With no key set it is `openai/gpt-mini-latest`.
 
 Set `global_model_precedence = true` under `[run]` to swap steps 2 and 3, so the global models win over agent and test models. A model chosen for the run still wins.
 
 ## Quick recommendations
 
-| Use case                            | Agent                       | Simulator                   | Judge                         |
-| ----------------------------------- | --------------------------- | --------------------------- | ----------------------------- |
-| **Free / local development**        | `groq/llama-3.1-8b-instant` | `groq/llama-3.1-8b-instant` | `groq/llama-3.1-8b-instant`   |
-| **Highest quality** (production CI) | `openai/gpt-4o`             | `openai/gpt-4o-mini`        | `anthropic/claude-3-5-sonnet` |
-| **Cost-optimized**                  | `openai/gpt-4o-mini`        | `gemini/gemini-1.5-flash`   | `anthropic/claude-3-5-haiku`  |
-| **Fully offline** (local server)    | `llamafile/qwen2.5-14b`     | `llamafile/qwen2.5-7b`      | `llamafile/qwen2.5-14b`       |
-| **Claude Code passthrough**         | `claudecode/sonnet`         | `claudecode/haiku`          | `claudecode/sonnet`           |
+| Use case                            | Agent                     | Simulator                 | Judge                         |
+| ----------------------------------- | ------------------------- | ------------------------- | ----------------------------- |
+| **Free / local development**        | `groq/openai/gpt-oss-20b` | `groq/openai/gpt-oss-20b` | `groq/openai/gpt-oss-20b`     |
+| **Highest quality** (production CI) | `openai/gpt-4o`           | `openai/gpt-4o-mini`      | `anthropic/claude-3-5-sonnet` |
+| **Cost-optimized**                  | `openai/gpt-4o-mini`      | `gemini/gemini-1.5-flash` | `anthropic/claude-3-5-haiku`  |
+| **Fully offline** (local server)    | `llamafile/qwen2.5-14b`   | `llamafile/qwen2.5-7b`    | `llamafile/qwen2.5-14b`       |
+| **Claude Code passthrough**         | `claudecode/sonnet`       | `claudecode/haiku`        | `claudecode/sonnet`           |
 
 These are starting points. Validate against your own test suite before locking them in — model quality on voice-agent transcripts varies more than on general benchmarks.
 

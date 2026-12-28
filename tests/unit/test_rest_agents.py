@@ -9,7 +9,7 @@ from voicetest.models.agent import AgentGraph
 from voicetest.models.agent import AgentNode
 from voicetest.models.agent import NodeType
 from voicetest.services.agents import AgentService
-from voicetest.settings import DEFAULT_MODEL
+from voicetest.settings import HOSTED_DEFAULT_MODEL
 from voicetest.storage.repositories import AgentRepository
 
 
@@ -278,7 +278,7 @@ class TestAgentsCRUD:
         assert body == {
             "agent": None,
             "global": None,
-            "effective": DEFAULT_MODEL,
+            "effective": HOSTED_DEFAULT_MODEL,
             "source": "default",
         }
 

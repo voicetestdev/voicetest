@@ -66,7 +66,7 @@ export default async function globalSetup() {
   }
 
   // Configure groq model — merge into existing settings to preserve env keys
-  const current = (await api("GET", "/api/settings")) as { run: Record<string, unknown> };
+  const current = (await api("GET", "/api/settings")) as Record<string, unknown>;
   await api("PUT", "/api/settings", {
     ...current,
     models: {
@@ -74,6 +74,5 @@ export default async function globalSetup() {
       simulator: "groq/openai/gpt-oss-20b",
       judge: "groq/openai/gpt-oss-20b",
     },
-    run: { ...current.run, global_model_precedence: true },
   });
 }

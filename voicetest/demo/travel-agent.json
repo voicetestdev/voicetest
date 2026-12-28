@@ -130,9 +130,7 @@
   "start_speaker": "agent",
   "model_config": {
     "type": "cascading",
-    "primary": {
-      "model": "gpt-4o"
-    }
+    "primary": {}
   },
   "global_prompt": "You are a friendly and knowledgeable travel booking agent at Skyline Travel. Help customers plan trips, book flights and hotels, and provide destination recommendations. Always confirm booking details before finalizing. Be enthusiastic but professional.",
   "tools": [

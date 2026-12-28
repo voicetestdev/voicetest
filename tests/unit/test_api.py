@@ -19,7 +19,7 @@ from voicetest.models.test_case import RunOptions
 from voicetest.models.test_case import TestCase
 from voicetest.services.settings import SettingsService
 from voicetest.services.testing.execution import TestExecutionService
-from voicetest.settings import DEFAULT_MODEL
+from voicetest.settings import HOSTED_DEFAULT_MODEL
 from voicetest.settings import Settings
 
 
@@ -95,6 +95,36 @@ def _override(result, role):
     return next((o for o in result.model_overrides if o.role == role), None)
 
 
+class TestMissingKeyHint:
+    @pytest.fixture
+    def failing_run(self, simple_graph, simple_test_case):
+        simple_graph.default_model = "openai/gpt-4o"
+
+        async def run():
+            with patch(
+                "voicetest.services.testing.execution.ConversationRunner.run",
+                AsyncMock(side_effect=RuntimeError("provider rejected the call")),
+            ):
+                return await run_test(simple_graph, simple_test_case, RunOptions())
+
+        return run
+
+    async def test_error_names_the_key_the_agents_own_model_needs(self, failing_run):
+        result = await failing_run()
+
+        assert result.status == "error"
+        assert "provider rejected the call" in result.error_message
+        assert "OPENAI_API_KEY" in result.error_message
+        assert "global_model_precedence" in result.error_message
+
+    async def test_no_hint_when_the_key_is_present(self, failing_run, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+        result = await failing_run()
+
+        assert result.error_message == "provider rejected the call"
+
+
 class TestAgentModelPrecedence:
     async def test_no_global_no_agent_default_uses_system_default(
         self, simple_graph, simple_test_case
@@ -102,7 +132,7 @@ class TestAgentModelPrecedence:
         result = await run_test(simple_graph, simple_test_case, RunOptions(), _mock_mode=True)
 
         assert result.models_used is not None
-        assert result.models_used.agent == DEFAULT_MODEL
+        assert result.models_used.agent == HOSTED_DEFAULT_MODEL
 
     async def test_no_global_with_agent_default_uses_agent_default(
         self, simple_graph, simple_test_case
@@ -198,7 +228,7 @@ class TestSimulatorModelPrecedence:
         result = await run_test(simple_graph, simple_test_case, RunOptions(), _mock_mode=True)
 
         assert result.models_used is not None
-        assert result.models_used.simulator == DEFAULT_MODEL
+        assert result.models_used.simulator == HOSTED_DEFAULT_MODEL
 
     async def test_no_global_with_test_model_uses_test_model(self, simple_graph, simple_test_case):
         simple_test_case.llm_model = "openai/gpt-4o-mini"
@@ -254,7 +284,7 @@ class TestJudgeModel:
         result = await run_test(simple_graph, simple_test_case, RunOptions(), _mock_mode=True)
 
         assert result.models_used is not None
-        assert result.models_used.judge == DEFAULT_MODEL
+        assert result.models_used.judge == HOSTED_DEFAULT_MODEL
 
     async def test_global_set_uses_global(self, simple_graph, simple_test_case):
         run = _run_with(judge="anthropic/claude-3-opus")
@@ -285,9 +315,9 @@ class TestCombinedPrecedence:
         result = await run_test(simple_graph, simple_test_case, RunOptions(), _mock_mode=True)
 
         assert result.models_used is not None
-        assert result.models_used.agent == DEFAULT_MODEL
-        assert result.models_used.simulator == DEFAULT_MODEL
-        assert result.models_used.judge == DEFAULT_MODEL
+        assert result.models_used.agent == HOSTED_DEFAULT_MODEL
+        assert result.models_used.simulator == HOSTED_DEFAULT_MODEL
+        assert result.models_used.judge == HOSTED_DEFAULT_MODEL
 
     async def test_agent_and_test_models_win_over_global(self, simple_graph, simple_test_case):
         simple_graph.default_model = "openai/gpt-4o"
