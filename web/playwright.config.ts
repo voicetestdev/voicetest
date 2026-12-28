@@ -6,9 +6,10 @@ export default defineConfig({
   timeout: 60000,
   use: {
     baseURL: "http://localhost:8000",
+    viewport: { width: 2560, height: 1440 },
     video: {
       mode: "on",
-      size: { width: 1280, height: 720 },
+      size: { width: 2560, height: 1440 },
     },
     launchOptions: {
       slowMo: 100,

@@ -43,24 +43,11 @@ test("record web UI demo", async ({ page }) => {
   await click(page.locator("button:has-text('Run Selected')"));
   await page.waitForTimeout(500);
 
-  // Click Runs tab to ensure navigation (workaround for auto-switch issue)
-  await click(page.locator('button.tab-item:has-text("Runs")'));
-  await page.waitForTimeout(1000);
-
-  // Poll for the results list to appear
-  for (let i = 0; i < 20; i++) {
-    const resultsList = await page.locator(".result-select-btn").count();
-    if (resultsList > 0) break;
-    await page.waitForTimeout(500);
-  }
-
-  // Wait a moment then click the first test result to show conversation
-  await page.waitForTimeout(500);
   const resultBtn = page.locator(".result-select-btn").first();
-  if ((await resultBtn.count()) > 0) {
-    await click(resultBtn);
-  }
+  await resultBtn.waitFor({ timeout: 10000 });
+  await page.waitForTimeout(500);
+  await click(resultBtn);
 
-  // Watch the conversation flow
-  await page.waitForTimeout(8000);
+  await page.locator(".status-badge.running").waitFor({ state: "detached", timeout: 40000 });
+  await page.waitForTimeout(4000);
 });
