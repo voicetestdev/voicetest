@@ -74,7 +74,9 @@ class FixLoopRunner:
             ),
         )
         try:
-            outcome = await FixLoop(self._replayer, self._diagnosis, store).run(job.input)
+            outcome = await FixLoop(
+                self._replayer, self._diagnosis, store, on_finding=store.advance_finding
+            ).run(job.input)
         except asyncio.CancelledError:
             self._end(store, FixLoopStatus.CANCELLED, CANCELLED_ERROR)
             raise

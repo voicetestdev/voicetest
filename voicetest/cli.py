@@ -65,7 +65,6 @@ from voicetest.rsi.formatting import DynamicVariableContext
 from voicetest.rsi.formatting import variable_values
 from voicetest.rsi.loop import EvaluationCall
 from voicetest.rsi.loop import FixLoop
-from voicetest.rsi.loop import LoopInput
 from voicetest.rsi.loop import MemoryFixStore
 from voicetest.rsi.loop import build_evaluation_set
 from voicetest.rsi.loop import check_targets_rejudgeable
@@ -75,9 +74,9 @@ from voicetest.runner import TestRunContext
 from voicetest.services import AppServices
 from voicetest.services import build_app_services
 from voicetest.services.fix_loops import FixLoopJob
+from voicetest.services.fix_loops import loop_input
 from voicetest.services.fix_loops import loop_params
 from voicetest.services.replay import Replayer
-from voicetest.services.replay import ReplayParams
 from voicetest.services.runs import PURPOSE_TEST
 from voicetest.services.testing.execution import resolve_run_options
 from voicetest.services.testing.stability import stability_from_results
@@ -2685,11 +2684,16 @@ async def _diagnose(
     fixed_graph = None
     if auto_fix:
         cases_by_name = {tc.name: tc for tc in test_cases}
-        calls = [_result_call(i, r, cases_by_name) for i, r in enumerate(test_results)]
-        target_call = calls[test_results.index(target)]
-        targets = [
-            EvaluationCall(call=target_call, target_keys=frozenset(failed_keys(failed_metrics)))
+        calls = [
+            EvaluationCall.from_result(
+                r,
+                call_id=r.test_id or f"result-{i}",
+                target_keys=failed_keys(failed_metrics) if r is target else (),
+                test_case=cases_by_name.get(r.test_name),
+            )
+            for i, r in enumerate(test_results)
         ]
+        targets = [c for c in calls if c.target_keys]
         try:
             check_targets_rejudgeable(targets, None)
         except NotRejudgeableError as e:
@@ -2699,7 +2703,7 @@ async def _diagnose(
         eval_calls, evaluation = build_evaluation_set(
             loop_id,
             targets,
-            [c for c in calls if c is not target_call],
+            [c.call for c in calls if not c.target_keys],
             settings.diagnosis.max_calls,
         )
         store = MemoryFixStore(graph)
@@ -2710,25 +2714,22 @@ async def _diagnose(
         )
         try:
             outcome = await loop.run(
-                LoopInput(
-                    loop_id=loop_id,
-                    base_graph=graph,
-                    base_version_id=None,
-                    diagnosis=diagnosis_result.diagnosis,
-                    suggestion=diagnosis_result.fix,
-                    failed_metrics=failed_metrics,
-                    calls=eval_calls,
-                    evaluation_set=evaluation,
+                loop_input(
+                    loop_id,
+                    graph,
+                    eval_calls,
+                    evaluation,
+                    diagnosis_result.diagnosis,
                     params=FixLoopParams(
                         max_iterations=max_iterations,
                         score_tolerance=settings.diagnosis.score_tolerance,
                         max_calls=settings.diagnosis.max_calls,
                         save_on_fixed=True,
                     ),
-                    replay=ReplayParams(options=options),
+                    options=options,
+                    suggestion=diagnosis_result.fix,
                     judge_model=judge_model,
                     dynamic_variables=dynamic_variables,
-                    apply_variables=target_variables,
                 )
             )
         except RuntimeError as e:
@@ -2763,24 +2764,6 @@ async def _diagnose(
 
     if not auto_fix or fixed_graph is None:
         raise SystemExit(1)
-
-
-def _result_call(
-    index: int, result: TestResult, cases_by_name: dict[str, TestCase]
-) -> dict[str, Any]:
-    case = cases_by_name.get(result.test_name)
-    return {
-        "id": result.test_id or f"result-{index}",
-        "test_name": result.test_name,
-        "status": result.status,
-        "source_kind": result.source_kind,
-        "test_case_id": result.test_name if case else None,
-        "transcript_json": [m.model_dump(mode="json") for m in result.transcript],
-        "metrics_json": [m.model_dump() for m in result.metric_results],
-        "dynamic_variables": result.dynamic_variables or (case.dynamic_variables if case else {}),
-        "judge_input": result.judge_input,
-        "call_ref": result.call_ref,
-    }
 
 
 def _location_label(location: FaultLocation | PromptChange, graph: AgentGraph) -> str:

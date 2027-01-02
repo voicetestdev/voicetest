@@ -33,6 +33,7 @@ from voicetest.models.fix_loop import SavedAttempt
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.test_case import RunOptions
+from voicetest.models.test_case import StartSpeaker
 from voicetest.rsi.formatting import DynamicVariableContext
 from voicetest.rsi.formatting import variable_values
 from voicetest.rsi.loop import EvaluationCall
@@ -40,6 +41,7 @@ from voicetest.rsi.loop import LoopInput
 from voicetest.rsi.loop import build_evaluation_set
 from voicetest.rsi.loop import check_targets_rejudgeable
 from voicetest.rsi.loop import reply_turn
+from voicetest.rsi.loop import target_metrics
 from voicetest.rsi.metrics import is_rejudgeable
 from voicetest.rsi.metrics import with_identity
 from voicetest.services.agents import AgentService
@@ -84,6 +86,47 @@ def loop_params(settings_service: SettingsService, **overrides: Any) -> FixLoopP
         **{k: v for k, v in overrides.items() if v is not None},
     }
     return FixLoopParams(**values)
+
+
+def loop_input(
+    loop_id: str,
+    graph: AgentGraph,
+    calls: list[EvaluationCall],
+    evaluation_set: EvaluationSet,
+    diagnosis: Diagnosis,
+    *,
+    params: FixLoopParams,
+    options: RunOptions,
+    suggestion: FixSuggestion | None = None,
+    base_version_id: str | None = None,
+    metrics: MetricsConfig | None = None,
+    start_speaker: StartSpeaker | None = None,
+    judge_model: str | None = None,
+    dynamic_variables: DynamicVariableContext | None = None,
+    initial_usage: UsageReport | None = None,
+    guidelines: str | None = None,
+    skill_revision_id: str | None = None,
+) -> LoopInput:
+    targets = [c for c in calls if c.target_keys]
+    return LoopInput(
+        loop_id=loop_id,
+        base_graph=graph,
+        base_version_id=base_version_id,
+        diagnosis=diagnosis,
+        suggestion=suggestion,
+        failed_metrics=target_metrics(targets),
+        calls=calls,
+        evaluation_set=evaluation_set,
+        params=params,
+        replay=ReplayParams(options=options, metrics_snapshot=metrics, start_speaker=start_speaker),
+        metrics_snapshot=metrics,
+        judge_model=judge_model,
+        dynamic_variables=dynamic_variables,
+        apply_variables=variable_values(targets[0].call.get("dynamic_variables")),
+        initial_usage=initial_usage,
+        guidelines=guidelines,
+        skill_revision_id=skill_revision_id,
+    )
 
 
 @dataclass
@@ -366,7 +409,7 @@ class FixLoopService:
             diagnosis = _finding_diagnosis(finding)  # pyright: ignore[reportPossiblyUnboundVariable]
 
         _agent, graph, version = self._versions.load(agent_id)
-        failed = self._target_metrics(targets)
+        failed = target_metrics(targets)
         selection = self._guidelines.select(
             agent_id,
             metric_keys=cast(list[str], [m.key for m in failed]),
@@ -398,25 +441,20 @@ class FixLoopService:
             agent_id=agent_id,
             finding_id=finding["id"],  # pyright: ignore[reportPossiblyUnboundVariable, reportUnknownArgumentType]
             guidelines=selection,
-            input=LoopInput(
-                loop_id=loop_id,
-                base_graph=graph,
-                base_version_id=version["id"],
-                diagnosis=diagnosis,
-                suggestion=suggestion,
-                failed_metrics=failed,
-                calls=calls,
-                evaluation_set=evaluation,
+            input=loop_input(
+                loop_id,
+                graph,
+                calls,
+                evaluation,
+                diagnosis,
                 params=params,
-                replay=ReplayParams(
-                    options=options,
-                    metrics_snapshot=snapshot,
-                    start_speaker=self._agents.get_start_speaker(agent_id),
-                ),
-                metrics_snapshot=snapshot,
+                options=options,
+                suggestion=suggestion,
+                base_version_id=version["id"],
+                metrics=snapshot,
+                start_speaker=self._agents.get_start_speaker(agent_id),
                 judge_model=judge_model,
                 dynamic_variables=self._variable_context(first["run_id"], values),
-                apply_variables=values,
                 initial_usage=usage,
                 guidelines=selection.text,
                 skill_revision_id=revision["id"],
@@ -591,16 +629,6 @@ class FixLoopService:
                 if wanted is None or result["id"] in wanted:
                     others.append(result)
         return others
-
-    def _target_metrics(self, targets: list[EvaluationCall]) -> list[MetricResult]:
-        metrics: list[MetricResult] = []
-        for target in targets:
-            rows: list[JsonObject] = target.call.get("metrics_json") or []
-            for raw in rows:
-                metric = with_identity(MetricResult.model_validate(raw))
-                if metric.key in target.target_keys:
-                    metrics.append(metric)
-        return metrics
 
     def _variable_context(
         self, run_id: str | None, values: dict[str, str]

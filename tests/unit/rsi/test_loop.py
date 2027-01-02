@@ -187,9 +187,9 @@ def _refund_fixed(prompt: str) -> bool:
     return "refunds" in prompt
 
 
-async def _run(replayer, fixer, inp, store=None):
+async def _run(replayer, fixer, inp, store=None, **loop_kwargs):
     store = store or MemoryFixStore(GRAPH)
-    outcome = await FixLoop(replayer, fixer, store).run(inp)
+    outcome = await FixLoop(replayer, fixer, store, **loop_kwargs).run(inp)
     return outcome, store
 
 
@@ -198,14 +198,18 @@ class TestFixLoop:
         replayer = FakeReplayer(
             lambda prompt, call_id, n: ([_metric(REFUND, True), _metric(POLITE, True)], [])
         )
+        finding: list[tuple[str, str | None]] = []
         outcome, store = await _run(
-            replayer, FakeFixer(), _input([_target()], suggestion=_fix(REFUNDS))
+            replayer,
+            FakeFixer(),
+            _input([_target()], suggestion=_fix(REFUNDS)),
+            on_finding=lambda status, version_id: finding.append((status, version_id)),
         )
 
         assert outcome.verdict == LoopVerdict.NOT_REPRODUCED
         assert outcome.stop_reason == StopReason.NOT_REPRODUCED
         assert outcome.attempts == []
-        assert store.finding_status == "not_reproduced"
+        assert finding == [("not_reproduced", None)]
         assert len(replayer.batches) == 1
         assert store.loop["status"] == FixLoopStatus.COMPLETED
 
@@ -215,7 +219,13 @@ class TestFixLoop:
 
         fixer = FakeFixer(revisions=[_fix(REFUNDS)])
         inp = _input([_target()], suggestion=_fix(WARM), save_on_fixed=True)
-        outcome, store = await _run(FakeReplayer(behaviour), fixer, inp)
+        finding: list[tuple[str, str | None]] = []
+        outcome, store = await _run(
+            FakeReplayer(behaviour),
+            fixer,
+            inp,
+            on_finding=lambda status, version_id: finding.append((status, version_id)),
+        )
 
         assert [a.verdict for a in outcome.attempts] == [
             AttemptVerdict.NO_CHANGE,
@@ -228,7 +238,7 @@ class TestFixLoop:
         assert store.saved_graph is not None
         assert _prompt(store.saved_graph) == REFUNDS
         assert outcome.attempts[1].saved_version_id == outcome.saved_version_id
-        assert store.finding_history == ["fix_proposed", "fixed"]
+        assert finding == [("fix_proposed", None), ("fixed", outcome.saved_version_id)]
         usage = outcome.attempts[1].usage
         assert usage is not None
         assert PHASE_REVISE in usage.phases

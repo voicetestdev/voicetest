@@ -39,7 +39,6 @@ from voicetest.models.diagnosis import FixSuggestion
 from voicetest.models.diagnosis import PromptChange
 from voicetest.models.diagnosis import SkippedChange
 from voicetest.models.finding import FindingStatus
-from voicetest.models.finding import check_transition
 from voicetest.models.fix_loop import CallOutcome
 from voicetest.models.fix_loop import EvaluationSet
 from voicetest.models.fix_loop import FixAttemptRecord
@@ -50,6 +49,7 @@ from voicetest.models.fix_loop import StopReason
 from voicetest.models.results import Message
 from voicetest.models.results import MetricResult
 from voicetest.models.results import TestResult
+from voicetest.models.test_case import TestCase
 from voicetest.rsi.apply import apply_changes
 from voicetest.rsi.compare import attempt_verdict
 from voicetest.rsi.compare import compare_call
@@ -139,11 +139,12 @@ class FixStore(Protocol):
 
     def save_attempt(self, attempt: FixAttemptRecord) -> None: ...
 
-    def advance_finding(self, status: str, fixed_by_version_id: str | None = None) -> None: ...
-
     def promote(
         self, base_version_id: str | None, changes: list[PromptChange], attempt_id: str
     ) -> str | None: ...
+
+
+FindingObserver = Callable[[str, str | None], None]
 
 
 @dataclass
@@ -155,6 +156,33 @@ class EvaluationCall:
     @property
     def result_id(self) -> str:
         return self.call["id"]
+
+    @classmethod
+    def from_result(
+        cls,
+        result: TestResult,
+        *,
+        call_id: str | None = None,
+        target_keys: Collection[str] = (),
+        test_case: TestCase | None = None,
+    ) -> "EvaluationCall":
+        return cls(
+            call={
+                "id": call_id or result.test_id or str(uuid4()),
+                "test_name": result.test_name,
+                "status": result.status,
+                "source_kind": result.source_kind,
+                "test_case_id": test_case.name if test_case else None,
+                "transcript_json": [m.model_dump(mode="json") for m in result.transcript],
+                "metrics_json": [m.model_dump() for m in result.metric_results],
+                "nodes_visited": result.nodes_visited,
+                "dynamic_variables": result.dynamic_variables
+                or (test_case.dynamic_variables if test_case else {}),
+                "judge_input": result.judge_input,
+                "call_ref": result.call_ref,
+            },
+            target_keys=frozenset(target_keys),
+        )
 
 
 @dataclass
@@ -208,6 +236,10 @@ def _metrics(call: Mapping[str, Any]) -> list[MetricResult]:
         with_identity(m if isinstance(m, MetricResult) else MetricResult.model_validate(m))
         for m in cast(list[Any], call.get("metrics_json") or [])
     ]
+
+
+def target_metrics(targets: Sequence[EvaluationCall]) -> list[MetricResult]:
+    return [m for t in targets for m in _metrics(t.call) if m.key in t.target_keys]
 
 
 def check_targets_rejudgeable(calls: list[EvaluationCall], snapshot: MetricsConfig | None) -> None:
@@ -392,10 +424,18 @@ class _Stop(Exception):
 
 
 class FixLoop:
-    def __init__(self, replayer: LoopReplayer, fixer: Fixer, store: FixStore):
+    def __init__(
+        self,
+        replayer: LoopReplayer,
+        fixer: Fixer,
+        store: FixStore,
+        *,
+        on_finding: FindingObserver | None = None,
+    ):
         self._replayer = replayer
         self._fixer = fixer
         self._store = store
+        self._on_finding = on_finding
 
     async def run(self, inp: LoopInput) -> LoopOutcome:
         store = self._store
@@ -437,8 +477,10 @@ class FixLoop:
             raise _Stop(StopReason.CANCELLED)
 
     def _advance(self, status: FindingStatus, fixed_by_version_id: str | None = None) -> None:
+        if self._on_finding is None:
+            return
         try:
-            self._store.advance_finding(status.value, fixed_by_version_id)
+            self._on_finding(status.value, fixed_by_version_id)
         except InvalidTransitionError as e:
             _logger.info("Finding not moved to %s: %s", status.value, e)
 
@@ -653,15 +695,13 @@ class FixLoop:
 
 
 class MemoryFixStore:
-    def __init__(self, graph: AgentGraph, finding_status: str = FindingStatus.OPEN.value):
+    def __init__(self, graph: AgentGraph):
         self.graph = graph
         self.saved_graph: AgentGraph | None = None
         self.loop: dict[str, Any] = {}
         self.attempts: dict[str, FixAttemptRecord] = {}
         self.candidates: dict[str, AgentGraph] = {}
         self.runs: dict[str, dict[str, Any]] = {}
-        self.finding_status = finding_status
-        self.finding_history: list[str] = []
         self.heartbeats = 0
         self.cancelled = False
 
@@ -704,10 +744,6 @@ class MemoryFixStore:
 
     def save_attempt(self, attempt: FixAttemptRecord) -> None:
         self.attempts[attempt.id] = attempt.model_copy(deep=True)
-
-    def advance_finding(self, status: str, fixed_by_version_id: str | None = None) -> None:
-        self.finding_status = check_transition(self.finding_status, status, "system").value
-        self.finding_history.append(self.finding_status)
 
     def promote(
         self, base_version_id: str | None, changes: list[PromptChange], attempt_id: str

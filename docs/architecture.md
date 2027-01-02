@@ -108,6 +108,8 @@ The pure logic lives in the `voicetest/rsi` package, free of storage and transpo
 
 Services wrap it with storage: `DiagnosisService` calls the judge, `FindingService` stores findings and evidence, `FixLoopService` builds a loop's evaluation set and job, `Replayer` replays calls, and `GuidelineService` proposes guidelines and renders the skill.
 
+`loop_input` in `services/fix_loops.py` assembles a loop's input from a graph, its evaluation calls and a diagnosis. `FixLoopService` uses it for stored loops, and `voicetest diagnose --auto-fix` uses it with an in-memory store. Finding updates go to an optional `on_finding` callback on `FixLoop`; the in-memory path leaves it out.
+
 `FixLoopRunner` drives one queued job through `FixLoop`. The REST endpoint schedules it as a background task; `voicetest fix-loop` runs it in the foreground. Replays are stored as runs with purpose `fix_baseline` and `fix_attempt`. Cancellation goes through `RunCoordinator`, which keeps a cancel flag per loop running in the process; the `cancelling` status is also stored, so a cancel from another process is seen before the next replay. A heartbeat marks a loop whose process stopped as `error`. Each change of state is published as a `fix_loop_updated` event on the agent's runs feed (`/api/agents/{id}/runs/ws`), which the UI uses for the live fix-loop chip.
 
 The Web UI, REST API, and CLI all read and write through the same repository layer; no surface holds private state.
